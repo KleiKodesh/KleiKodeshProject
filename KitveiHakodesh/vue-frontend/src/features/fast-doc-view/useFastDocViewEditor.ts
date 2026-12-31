@@ -28,26 +28,23 @@ import { documentRefusal, editRefusalReason, failureText, isRefusal } from './fa
 import type { ParagraphBefore, ParagraphsNow } from './fastDocViewReopened'
 import { newCaretState, type CaretFormat, type Edge, type Place, type TypingKind, type UntoldChange, type VirtualSelection } from './fastDocViewCaretState'
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
-import { afterEmptyDrawnPart, alignDrawing, placesAt, placesBehindAll, thingsNear, placesBefore, heldForWord, domPositionBeside, placeOverThing, placeOverUndrawn, stepOverThing, stepOverBreak, fieldPartsBefore, CELL_MARK, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret as putCaret, splitDrawnParagraph, meetsLinkEdge, alignDrawn, readDrawing, readsAs, type MovedInText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER, takeOwnLineOfTyped, moveToLineEnd, paragraphWithLocked, isOnMarksLine, moveIntoBreaksRun } from '@/features/notebooks/notebookDomText'
-import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, MARK_LINE_CLASS, PAGE_MARK_LINE_CLASS, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
+import { afterEmptyDrawnPart, alignDrawing, placesAt, placesBefore, heldForWord, fieldPartsBefore, CELL_MARK, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret as putCaret, splitDrawnParagraph, meetsLinkEdge, alignDrawn, readDrawing, readsAs, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER, takeOwnLineOfTyped, moveToLineEnd, isOnMarksLine, moveIntoBreaksRun } from '@/features/notebooks/notebookDomText'
+import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, MARK_LINE_CLASS, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
 import { rootTypedInto } from './fastDocViewTypedRoots'
-import { caretAfterTextChange, caretAfterTextChanges, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, shownAfter, spliceAfter, textChangeAt, textChangeBack, textChangeBetween, textChangesBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
+import { caretAfterTextChanges, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, shownAfter, spliceAfter, textChangeAt, textChangeBack, textChangeBetween, textChangesBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawWithoutLook, drawRunFormat, isWrittenAlike, type DrawnRunFormat } from './fastDocViewFormatDrawing'
 import { drawParagraphFormat, isListed, isRightToLeft } from './fastDocViewParagraphDrawing'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
-import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
+import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
 import { FastDocViewDrawnEditTakenBack, FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsChanged, RefusedEdit, type FastDocViewBeforeEdit } from './fastDocViewEditing'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { placeMarksDrawn, placeMarksIn } from './fastDocViewPlaceMarks'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
-import { caretBox, drawnCaretBox, hasLineBeside, nearestOnLine, positionOffLine, shownTextEdge } from './fastDocViewCaretLines'
-import { cellRanges, useFastDocViewCellSelection, type CellMove } from './useFastDocViewCellSelection'
-import { edgeRowParagraph, isOnBlockEdgeLine, offsetAt, paragraphAt, tableLineStep } from './fastDocViewTableLines'
-import { TextWithThings } from './fastDocViewTextWithThings'
-import { FastDocViewTypingInFlight, characterStep, drawnTextMatch, moveOverDrawnRows } from './fastDocViewTypingInFlight'
-import { FastDocViewStaleFetchError } from './useFastDocViewDocument'
+import { caretBox, drawnCaretBox } from './fastDocViewCaretLines'
+import { cellRanges, useFastDocViewCellSelection } from './useFastDocViewCellSelection'
+import { FastDocViewTypingInFlight, drawnTextMatch } from './fastDocViewTypingInFlight'
 import { type EditorOptions, type TypedTextFields, type CapturedSelection, type WaitingRange, type CapturedCut, elementOfNode, ALL_PLACES, NAVIGATION_KEYS, MODIFIER_KEYS, type ModelComposition, type FastDocViewReplayedInput, type DrawnFormat, type ShownParagraph, type TakeBack, type SentEdit, type EditTurn, type UndrawnRow, type LeftRange } from './fastDocViewEditorParts'
 import { isTextKind, samePlace, placeOnly, whereItIs, withCell, sidesOfRange, sideOf, caretOverCells, replacedOffset } from './fastDocViewPlaces'
 import { useFastDocViewPlacesInFile } from './useFastDocViewPlacesInFile'
@@ -58,6 +55,9 @@ import { useFastDocViewNoteCommands } from './useFastDocViewNoteCommands'
 import { useFastDocViewCopyAndCut } from './useFastDocViewCopyAndCut'
 import { useFastDocViewDragAndDrop } from './useFastDocViewDragAndDrop'
 import { useFastDocViewPaste } from './useFastDocViewPaste'
+import { useFastDocViewCaretSteps } from './useFastDocViewCaretSteps'
+import { useFastDocViewLineMoves } from './useFastDocViewLineMoves'
+import { useFastDocViewMovesInTurn } from './useFastDocViewMovesInTurn'
 
 export function useFastDocViewEditor(options: EditorOptions) {
   const { session, fastDocument, host } = options
@@ -3165,267 +3165,19 @@ export function useFastDocViewEditor(options: EditorOptions) {
     modelCaretFor, caretMoves: () => caretMoves, selectionActs: () => selectionActs, run, inTurn, captureFormatTarget, selectPlaces,
   })
 
-  /** The kind of a block that is drawn, also when its reading is not kept any more. */
-  function kindDrawn(block: number): string | undefined {
-    const kind = kindAt(block)
-    if (kind !== undefined) return kind
-    const drawn = blockElement(block)
-    return drawn ? drawn.querySelector('td') ? 'table' : drawn.querySelector(PARAGRAPH_SELECTOR) ? 'paragraph' : 'other' : undefined
-  }
-  /** The drawing of `place` to put the caret in: the one that shows it (`from`: the copy the caret is in, when it does). */
-  function shownRoot({ block, offset, places }: Place, from: HTMLElement | null = null): HTMLElement | null {
-    const own = from && rowBlock(from.closest<HTMLElement>(BLOCK_ROW)!) === block ? from : null
-    const at = own && domPositionBeside(own, offset, places ?? 0)
-    if (at && (options.isShownAt?.(at.node, at.offset) ?? true)) return own
-    const copy = options.copyShowing?.(block, offset)
-    return copy === undefined ? blockElement(block) : copy
-  }
+  const {
+    kindDrawn, shownRoot, isRtlAt, lockedAtCaret, caretRoot, isDrawnCharacterAtCaret, caretStepHere, placeCaretFrom, stepTo, wordMoveHere,
+  } = useFastDocViewCaretSteps({
+    options, host, hostWindow, caretState, kindAt, blockElement, placeOf, endOfDrawn, nextParagraph, previousParagraph, typing: () => typing, textKnownHere, revealCaretLine,
+    bringIn, placeCaret, landWhenDrawn: (...all) => landWhenDrawn(...all), cellMoveHere: (...all) => cellMoveHere(...all), wordStep: (...all) => wordStep(...all),
+  })
 
-  /**
-   * A move over a page's edge or into a table: `land` puts the caret, or gives null while its line is not drawn. Then
-   * 'waiting': `reveal` brings it (called before each frame), the caret lands once it is; keys wait for it and go after it,
-   * the user's own move meanwhile wins (as caretToEdge).
-   */
-  function landWhenDrawn(land: () => Place | null, reveal: (frame: number) => void, extend: boolean): 'moved' | 'waiting' {
-    if (land()) return 'moved'
-    const moves = caretMoves
-    caretState.awaitingCaret++
-    selectionRests()
-    caretState.landing = (async () => {
-      try {
-        let place: Place | null = null
-        for (let frame = 0; frame < 40 && host.value && caretMoves === moves && !place; frame++) {
-          reveal(frame)
-          await nextFrame()
-          if (caretMoves === moves) place = land()
-        }
-        if (caretMoves !== moves) return
-        if (!place) console.warn('[FastDocView] the caret was not moved: the line it goes to was not drawn')
-        else if (extend) selectionIsDrawn()      // a selection made: the drawing's
-        else { caretState.modelCaret = place; caretState.modelCaretMoves = moves; caretState.lastCaret = place }
-      } catch (error) {
-        console.error('[FastDocView] moving the caret failed', error)
-      } finally { caretState.awaitingCaret-- }
-    })()
-    return 'waiting'
-  }
-
-  /** The place across that Up / Down keeps over short lines and cells (VS Code cursor.ts leftoverVisibleColumns), while the caret stays where they left it. */
-  let lineGoal: { x: number; node: Node | null; offset: number } | null = null
-  /** The same while the browser moves the caret by lines itself (where it lands is not known before): of the move just before this one only. */
-  let browserLineGoal: { x: number; moves: number } | null = null
-  /** Shift and a key where the selection's moving end goes from cell to cell. False: it does not, the text's move. `x`: the place across it keeps. */
-  function cellMoveHere(move: CellMove, x?: number): 'moved' | false {
-    const root = caretState.virtual ? null : caretRoot(), selection = hostWindow.getSelection()
-    if (!root) return false
-    const node = selection!.focusNode!, offset = selection!.focusOffset
-    const isGoalHere = lineGoal && lineGoal.node === node && lineGoal.offset === offset
-    const across = move !== 'up' && move !== 'down' ? null : x ?? (isGoalHere ? lineGoal!.x : shownCaretBox(node, offset)?.left ?? null)
-    const to = cells.step(move, (move === 'right') !== isRtlAt(root, node), across)
-    if (to === null) return false
-    if (to === 'stays') return 'moved'
-    if (options.isShownAt?.(to.node, to.offset) ?? true) {
-      selection!.extend(to.node, to.offset)
-      cells.keepEnds()      // (in the key, as crsrsh.cxx SwCursorShell::UpdateCursor: the next one may come before its selectionchange)
-      revealCaretLine()
-    } else {      // (the row is on another page)
-      const place = placeOf(to.node, to.offset)
-      stepTo(() => place, true)
-    }
-    if (across !== null) lineGoal = { x: across, node: selection!.focusNode, offset: selection!.focusOffset }
-    return 'moved'
-  }
-
-  /**
-   * Up / Down where the browser goes wrong: in a table's cell and into a table from the paragraph beside it
-   * (fastDocViewTableLines.ts), and from a page's first or last line, whose next line another page shows. False: the
-   * browser's own move does it. 'waiting': see landWhenDrawn. Without Shift a selection is left from its start (Up) or its
-   * end (Down), as VS Code cursorMoveOperations.ts moveUp / moveDown. On the document's last (first) line to that line's end
-   * (start), the place across kept unless the caret was there already (cursorMoveOperations.ts vertical, allowMoveOnEdgeLine).
-   */
-  function lineMoveHere(down: boolean, extend: boolean): 'moved' | 'waiting' | false {
-    const selection = hostWindow.getSelection()
-    if (!selection?.rangeCount) return false
-    if (extend && cells.isOver()) return cellMoveHere(down ? 'down' : 'up')
-    const range = selection.getRangeAt(0)
-    const [node, offset] = extend || selection.isCollapsed ? [selection.focusNode!, selection.focusOffset]
-      : down ? [range.endContainer, range.endOffset] : [range.startContainer, range.startOffset]
-    const at = placeOf(node, offset)
-    const row = elementOfNode(node)?.closest<HTMLElement>(BLOCK_ROW)
-    const root = row && rowTextRoot(row)
-    if (!at || !root?.contains(node)) return false
-    const isPaged = root.matches('.paged-block')
-    const isTable = kindDrawn(at.block) === 'table'
-    // the text beside (bookmarks and the like between are blocks of their own)
-    const next = (block: number) => { do block += down ? 1 : -1; while (block >= 0 && block < count() && kindAt(block) === 'other'); return block }
-    let beside = next(at.block)
-    if (!isTable && !isPaged && kindAt(beside) !== 'table') return false
-    // a selection from outside a table goes over it, and the tables after it, to its place across in the text there (swcrsr.cxx SwCursor::IsSelOvr, then UpDown's own place across; run)
-    const isOverTable = extend && !isTable && kindDrawn(beside) === 'table'
-    if (isOverTable) while (beside >= 0 && beside < count() && kindDrawn(beside) === 'table') beside = next(beside)
-    const box = shownCaretBox(node, offset)
-    if (!box) return false
-    const isGoalHere = lineGoal && lineGoal.node === node && lineGoal.offset === offset
-    const x = isGoalHere ? lineGoal!.x : browserLineGoal?.moves === caretMoves ? browserLineGoal.x : box.left
-    browserLineGoal = null
-    // the browser's own move, the place across kept: the browser knows only the one it began with itself
-    const browserMove = (): 'moved' | false => {
-      if (!isPaged || isTable) return false
-      if (Math.abs(x - box.left) < 1) { browserLineGoal = { x, moves: caretMoves + 1 }; return false }
-      selection.modify(extend ? 'extend' : 'move', down ? 'forward' : 'backward', 'line')
-      const landed = caretRoot()
-      if (landed && options.isShownAt?.(selection.focusNode!, selection.focusOffset) !== false) {
-        const nearest = nearestOnLine(selection.focusNode!, selection.focusOffset, x)
-        if (extend) selection.extend(nearest.node, nearest.offset)
-        else selection.collapse(nearest.node, nearest.offset)
-      }
-      lineGoal = { x, node: selection.focusNode, offset: selection.focusOffset }
-      revealCaretLine()
-      return 'moved'
-    }
-    // (most lines of a long paragraph: no need to look at them)
-    const page = isPaged && !isTable ? root.closest('.paged-page-body')?.getBoundingClientRect() : null
-    if (page && hasLineBeside(node, box, page, down)) return browserMove()
-    // pages side by side: the place across is taken from each page's own edge
-    const edgeOf = (element: Element) => (element.closest('.paged-page-body') ?? host.value!).getBoundingClientRect().left
-    const across = x - edgeOf(root)
-    // where it goes: a paragraph of the block by its start, a line of the paragraph by a place on it, or (null) the text beside
-    let target: { start: number } | { on: number } | null = null
-    const step = isTable ? tableLineStep(root, node, offset, down, x, extend) : { to: isOnBlockEdgeLine(root, node, offset, down) ? 'out' as const : 'native' as const }
-    if (step.to === 'cells') return cellMoveHere(down ? 'down' : 'up', x)
-    if (step.to === 'paragraph') target = { start: step.start }
-    else if (step.to === 'native') {
-      const line = isPaged ? positionOffLine(node, offset, box, down) : null
-      if (!line || (options.isShownAt?.(line.node, line.offset) ?? true)) return browserMove()
-      target = { on: domOffset(root, line.node, line.offset) }
-    } else if (!isTable && !isOverTable && kindDrawn(beside) === 'paragraph') {
-      // the text beside on this page: the browser's move
-      const here = root.parentElement?.closest('.paged-page-body')?.querySelector<HTMLElement>(`.paged-block[data-block="${beside}"]`)
-      if (!isPaged) return false
-      // (the line of a paragraph's mark after a break, or of a picture alone, holds no text: the browser goes over it)
-      if (here && domText(here).length > 0 && !here.querySelector(`.${PAGE_MARK_LINE_CLASS}`)
-          && options.copyShowing?.(beside, down ? 0 : domText(here).length) === here) return browserMove()
-    }
-    if (!target && (beside < 0 || beside >= count())) {
-      if (isTable) return 'moved'      // nothing there: the caret stays in its cell
-      const edge = down ? endOfDrawn(at.block, root) : { block: at.block, offset: 0 }, wasThere = samePlace(at, edge)
-      placeCaretFrom(root, edge, extend)
-      lineGoal = wasThere ? null : { x, node: selection.focusNode, offset: selection.focusOffset }
-      revealCaretLine()
-      return 'moved'
-    }
-    const land = (): Place | null => {
-      let drawn: HTMLElement | null, put: number, places: number | undefined
-      const kind = target ? null : kindDrawn(beside)
-      if (kind === 'other') beside = next(beside)
-      if (!target && kind !== 'table') {
-        const text = blockElement(beside)
-        if (!text || kindDrawn(beside) === 'other') return null
-        ;({ offset: put, places } = down || text.classList.contains('paged-break-only') ? { offset: 0, places: 0 } : endOfDrawn(beside, text))
-        drawn = shownRoot({ block: beside, offset: put })
-      } else if (target && 'on' in target) drawn = shownRoot({ block: at.block, offset: put = target.on })
-      else {
-        let start = target?.start
-        if (start === undefined) {
-          const table = blockElement(beside)?.querySelector<HTMLTableElement>('table:not(.paged-repeated-header)')
-          const cell = table && edgeRowParagraph(table, edgeOf(table) + across, !down)
-          if (!cell) return null
-          start = domOffset(table.closest<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)!, cell, 0)
-        }
-        drawn = shownRoot({ block: target ? at.block : beside, offset: put = start })      // (the row may be on another page's copy)
-        const paragraph = drawn && paragraphAt(drawn, start)
-        if (!drawn || !paragraph) return null
-        put = offsetAt(drawn, paragraph, edgeOf(drawn) + across, !down)
-      }
-      if (!drawn) return null
-      const on = kind === 'table' || (target && 'start' in target) ? null : domPosition(drawn, put)
-      if (on) { const nearest = nearestOnLine(on.node, on.offset, edgeOf(drawn) + across); put = domOffset(drawn, nearest.node, nearest.offset); places = placesBefore(drawn, nearest.node, nearest.offset).places }
-      placeCaretFrom(drawn, { block: rowBlock(drawn.closest<HTMLElement>(BLOCK_ROW)!), offset: put, places }, extend)
-      selectionMade.value = null
-      lineGoal = { x: edgeOf(drawn) + across, node: selection.focusNode, offset: selection.focusOffset }
-      revealCaretLine()
-      return { block: target ? at.block : beside, offset: put }
-    }
-    return landWhenDrawn(land, (frame) => {
-      if (!target) { if (frame === 0) bringIn(beside) }
-      else host.value!.scrollTop += (down ? 1 : -1) * host.value!.clientHeight / 2
-    }, extend)
-  }
-
-  /**
-   * Page Up / Page Down in the Pages view: line by line as Up / Down is made, up to one window's height, and the pages scroll
-   * by what the caret went (LibreOffice viewport.cxx SwView::PageDownCursor, by GetPageScrollDownOffset: the visible height);
-   * `lines` at the most (VS Code coreCommands.ts CursorMoveBasedCommand: pageSize wrapped lines). `left`: out of a header or footer, the caret stood there
-   * (`top` and `x` on the screen, `place` in the pages) and the window's height counts from there.
-   */
-  function pageMoveHere(down: boolean, extend: boolean, lines: number, left?: { top: number; x: number; place: number }): boolean {
-    const root = host.value
-    if (!root || !caretRoot()?.matches('.paged-block')) return false
-    const caretTop = () => {
-      const selection = hostWindow.getSelection()
-      return selection?.focusNode ? shownCaretBox(selection.focusNode, selection.focusOffset)?.top ?? null : null
-    }
-    const screen = left?.top ?? caretTop(), from = left?.place ?? (screen === null ? null : root.scrollTop + screen)
-    if (left) { const { focusNode: node, focusOffset: offset } = hostWindow.getSelection()!; lineGoal = { x: left.x, node, offset } }
-    const moves = caretMoves
-    /**
-     * As far as the page plainly shows text, in one step: the place under the point that many lines away (LibreOffice
-     * move.cxx SwWrtShell::PushCursor: GetContentPos of the caret's point moved by the offset). Returns the lines left.
-     */
-    const goShown = (left: number): number => {
-      const selection = hostWindow.getSelection()!, drawn = caretRoot(), node = selection.focusNode
-      const body = drawn?.closest('.paged-page-body'), page = body?.getBoundingClientRect()
-      const edge = page && drawn ? shownTextEdge(drawn, page, down) : null
-      const box = node && shownCaretBox(node, selection.focusOffset)
-      if (!node || !body || !page || !box || edge === null || from === null || (!extend && !selection.isCollapsed)) return left
-      const far = from - root.scrollTop + (down ? 1 : -1) * root.clientHeight * 0.9
-      const room = down ? Math.min(edge, far) - box.bottom : box.top - Math.max(edge, far)
-      const lines = Math.min(left, Math.floor(room / box.height) - 1)
-      if (lines < 2) return left
-      const x = lineGoal && lineGoal.node === node && lineGoal.offset === selection.focusOffset ? lineGoal.x : box.left
-      const y = box.top + box.height / 2 + (down ? 1 : -1) * lines * box.height
-      // the point into the window, to be found there (the pages are scrolled to the caret at the end)
-      const view = root.getBoundingClientRect(), top = root.scrollTop
-      root.scrollTop += y - (view.top + view.height / 2)
-      const hit = hostWindow.document.caretPositionFromPoint(x, y - (root.scrollTop - top))
-      if (!hit || !body.contains(hit.offsetNode) || !placeOf(hit.offsetNode, hit.offset) || !(options.isShownAt?.(hit.offsetNode, hit.offset) ?? true)) return left
-      if (extend) selection.extend(hit.offsetNode, hit.offset)
-      else selection.collapse(hit.offsetNode, hit.offset)
-      lineGoal = { x, node: hit.offsetNode, offset: hit.offset }
-      return left - lines
-    }
-    const go = (left: number): void => {
-      let last: Element | null = null
-      for (; left > 0; left--) {
-        const page = caretRoot()?.closest('.paged-page-body') ?? null
-        if (page !== last) { last = page; left = goShown(left); if (left <= 0) break }
-        const at = caretTop()
-        if (at !== null && from !== null && Math.abs(root.scrollTop + at - from) >= root.clientHeight * 0.9) break
-        const { focusNode, focusOffset } = hostWindow.getSelection()!
-        const moved = lineMoveHere(down, extend)
-        // the document's first or last line, at its edge: no line is left
-        if (moved === 'moved' && hostWindow.getSelection()!.focusNode === focusNode && hostWindow.getSelection()!.focusOffset === focusOffset) break
-        if (moved === false) hostWindow.getSelection()?.modify(extend ? 'extend' : 'move', down ? 'forward' : 'backward', 'line')
-        else if (moved === 'waiting') {
-          caretState.awaitingCaret++
-          void caretState.landing!.then(() => { caretState.awaitingCaret--; if (caretMoves === moves) go(left - 1) })
-          return
-        }
-      }
-      const at = caretTop()
-      if (at !== null && screen !== null) root.scrollTop += at - screen
-      revealCaretLine()
-    }
-    go(lines)
-    return true
-  }
-
-  /** The lines of a window's height. */
-  function pageLines(): number {
-    const root = host.value?.querySelector<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
-    const line = root ? parseFloat(hostWindow.getComputedStyle(root).lineHeight) || 20 : 20
-    return Math.max(1, Math.floor((host.value?.clientHeight ?? 600) / line) - 1)
-  }
+  const {
+    landWhenDrawn, cellMoveHere, lineMoveHere, pageMoveHere, pageLines,
+  } = useFastDocViewLineMoves({
+    options, host, hostWindow, caretState, nextFrame, kindAt, count, blockElement, placeOf, endOfDrawn, shownCaretBox, revealCaretLine, bringIn, selectionMade, cells,
+    selectionRests, caretMoves: () => caretMoves, selectionIsDrawn, kindDrawn, shownRoot, isRtlAt, caretRoot, placeCaretFrom, stepTo,
+  })
 
   /** The trail's account of a range's ends: the node, the copy of the block (its place among all drawn) and its page. */
   function rangeDrawnIn(target: AbstractRange) {
@@ -3796,67 +3548,15 @@ export function useFastDocViewEditor(options: EditorOptions) {
   /** What an input made in its turn acts on, where the one before it left it (its rows may still be drawn again); null: it is not in its turn, or the drawing tells. */
   const rangeInTurn = () => replay.typingNow ? modelRangeFor(caretMoves) : null
 
-  /**
-   * A move from a selection whose ends may not be drawn (VS Code cursorMoveOperations.ts): Left / Right end at its start or its end (moveLeft, moveRight), by the direction of the paragraph its
-   * caret is in (cursorMoveCommands.ts _moveLeft, _moveRight: getTextDirection of the cursor's line); Up goes from its start and Down from its end (moveUp, moveDown), the others from the caret. Not the
-   * browser's move: it goes by what is drawn, on a page also by the paragraphs hidden there.
-   */
-  function moveFromVirtual({ start, end, isBackward }: VirtualSelection, move: NonNullable<ReturnType<typeof caretMoveOf>>): void {
-    const { direction, granularity } = move, isStep = granularity === 'character', moves = caretMoves
-    const ends = [start, end].map((edge) => typeof edge === 'string' ? edge : { ...edge }) as [Edge, Edge], caret = ends[isBackward ? 0 : 1]!
-    const isToEnd = async () => isStep ? (direction === 'right') !== await isRtlIn(caret) : granularity === 'line' ? direction === 'forward' : !isBackward
-    caretToEdge(async () => ends[await isToEnd() ? 1 : 0], moves, ends)
-    if (!isStep) queue({ type: 'action', data: null, action: () => moveInTurn(move, moves) })
-  }
-  /** The direction of the paragraph `edge` is in, read from the file where it is not drawn. */
-  async function isRtlIn(edge: Edge): Promise<boolean> {
-    const place = typeof edge === 'string' ? await placeOfEdge(edge) : edge
-    if (elementShowing(place)) return placeIsRtl(place)
-    const { html, kind } = fastDocument.blockAt(place.block) ?? (await fastDocument.readBlocks(place.block, 1))[0] ?? {}
-    if (html === undefined) return placeIsRtl(place)
-    const root = elementOfHtml(html), paragraphs = root.querySelectorAll(PARAGRAPH_SELECTOR)
-    const node = kind === 'table' ? domPosition(root, place.offset)?.node ?? [...paragraphs].at(-1) : paragraphs[0]
-    const told = node && elementOfNode(node)?.closest('[dir]')
-    return told ? told.getAttribute('dir') === 'rtl' : placeIsRtl(place)
-  }
-
-  /** The caret to an end of the document or of a virtual selection (Ctrl+Home / Ctrl+End, a move from Select All; landed there: the rows are windowed). `ends`: the places it may be, moved with the edits meanwhile. */
-  function caretToEdge(edgeNow: Edge | (() => Promise<Edge>), moves: number, ends: readonly Edge[] = []): void {
-    const kept = ends.filter((edge) => typeof edge !== 'string').map((place): WaitingRange => ({ places: [place, place], isLoose: true }))
-    for (const one of kept) waiting.add(one)
-    landAtEdge(edgeNow, moves).catch((error) => console.error('[FastDocView] moving the caret to the edge failed', error)).finally(() => { for (const one of kept) waiting.delete(one) })
-  }
-  async function landAtEdge(edgeNow: Edge | (() => Promise<Edge>), moves: number): Promise<void> {
-    caretState.awaitingCaret++      // keys typed from the key on wait for the caret at the edge
-    selectionRests()
-    // `moves`: counted at the key: a move since is the user's caret, not overridden
-    try {
-      sendTyping()
-      if (caretMoves === moves) caretState.virtual = null
-      // the keys queued before this one first (VS Code: Ctrl+End reads the model, which already holds every key typed):
-      // the document's end is read after them, else a key still queued lands after the caret (an Enter split it off)
-      await inputs.catch(() => {})
-      const readEdge = async (): Promise<[Edge, Place]> => {
-        const edge = typeof edgeNow === 'function' ? await edgeNow() : edgeNow
-        return [edge, edge === 'documentStart' ? { block: 0, offset: 0 } : edge === 'documentEnd' ? await documentEnd() : { ...placeOnly(edge), isLost: edge.isLost }]
-      }
-      const [edge, place] = await readEdge().catch((error: unknown) => {
-        if (!(error instanceof FastDocViewStaleFetchError)) throw error
-        return readEdge()      // an edit landed meanwhile: once more
-      })
-      if (caretMoves !== moves) {      // the user put the caret elsewhere since: the keys typed before that go here
-        leaveAt(moves, [place, place])
-        return
-      }
-      // the model's caret moves there (VS Code: Ctrl+End sets the cursor in the model): keys typed from here go after it
-      caretState.modelCaret = place
-      caretState.modelCaretMoves = moves
-      if (typeof edge === 'string') options.scrollToIndex(place.block, edge === 'documentEnd' ? 'end' : 'start')
-      await placeCaretWhenDrawn(place)
-    } finally {
-      caretState.awaitingCaret--
-    }
-  }
+  const {
+    moveFromVirtual, caretToEdge, caretMoveOf, wordStep, textWithThingsOf, moveInTurn,
+  } = useFastDocViewMovesInTurn({
+    options, fastDocument, host, hostWindow, caretState, kindAt, count, blockElement, elementShowing, selectionPlaces, documentEnd, placeOfEdge, elementOfHtml,
+    textOfCaretBlock, sendTyping, textKnownHere, queue, placeCaretWhenDrawn, caretSoon, waiting, selectionMade, caretOutOfBodyMarkup, caretOutOfLabel, selectionRests,
+    inputs: () => inputs, modelCaretFor, modelSelectionFor, modelRangeFor, inOrder, isBefore, caretMoves: () => caretMoves, leftAt, leaveAt, leftPlaces, selectionIsDrawn,
+    isSelectedBackward, run, isRtlAt, lockedAtCaret, caretStepHere, wordMoveHere, cellMoveHere, lineMoveHere, pageMoveHere, pageLines,
+    compositionStart: () => compositionStart, isSavedWord,
+  })
 
   const {
     pasteContent,
@@ -3896,190 +3596,6 @@ export function useFastDocViewEditor(options: EditorOptions) {
   function commandInTurn(command: () => void): void {
     if (isSelectionToCome()) queue({ type: 'action', data: null, action: () => { if (!isLeftLost()) command() }, refusals, isRepeat: isKeyRepeat })
     else command()
-  }
-
-  /**
-   * A navigation key's move as the selection can make it (Selection.modify), or null. VS Code moves the model's cursor
-   * (cursorMoveCommands.ts CursorMoveCommands.moveTo / _moveLeft / moveToBeginningOfLine / moveToEndOfLine, cursor.ts
-   * setStates): here the drawing is the model's once the queued inputs are in, so the move runs in turn after them.
-   */
-  function caretMoveOf(event: KeyboardEvent): { alter: 'move' | 'extend'; direction: 'left' | 'right' | 'backward' | 'forward'; granularity: 'character' | 'word' | 'line' | 'lineboundary'; times: number } | null {
-    const alter = event.shiftKey ? 'extend' : 'move'
-    const control = event.ctrlKey || event.metaKey
-    switch (event.key) {
-      case 'ArrowLeft': return { alter, direction: 'left', granularity: control ? 'word' : 'character', times: 1 }
-      case 'ArrowRight': return { alter, direction: 'right', granularity: control ? 'word' : 'character', times: 1 }
-      case 'ArrowUp': return control ? null : { alter, direction: 'backward', granularity: 'line', times: 1 }
-      case 'ArrowDown': return control ? null : { alter, direction: 'forward', granularity: 'line', times: 1 }
-      case 'Home': return control ? null : { alter, direction: 'backward', granularity: 'lineboundary', times: 1 }
-      case 'End': return control ? null : { alter, direction: 'forward', granularity: 'lineboundary', times: 1 }
-      case 'PageUp': return { alter, direction: 'backward', granularity: 'line', times: pageLines() }
-      case 'PageDown': return { alter, direction: 'forward', granularity: 'line', times: pageLines() }
-      default: return null
-    }
-  }
-
-  /** The direction of `node`'s own paragraph (its dir: the text root around it has the section's), as the browser moves the caret in it. */
-  function isRtlAt(root: Element, node: Node): boolean {
-    const paragraph = elementOfNode(node)?.closest(PARAGRAPH_SELECTOR)
-    return hostWindow.getComputedStyle(paragraph && root.contains(paragraph) ? paragraph : root).direction === 'rtl'
-  }
-  function placeIsRtl(place: Place): boolean {
-    const root = elementShowing(place)
-    if (!root) return hostWindow.getComputedStyle(host.value ?? hostWindow.document.body).direction === 'rtl'
-    // a table's cells have their own; elsewhere the block's one paragraph (its text is not walked)
-    const node = kindAt(place.block) === 'table' ? domPosition(root, place.offset)?.node ?? [...root.querySelectorAll(PARAGRAPH_SELECTOR)].at(-1) : root.querySelector(PARAGRAPH_SELECTOR)
-    return isRtlAt(root, node ?? root)
-  }
-
-  /**
-   * A navigation key taken in turn (inputs were still pending): it starts from the caret the inputs left in the model
-   * (cursor.ts: moves read the model's cursor state, cursorMoveCommands.ts). A character step is computed in the model; a
-   * row, page, line-edge or word move uses the drawn rows of that paragraph, from the DOM caret placed at the model's
-   * caret first. The result is the model caret again with the count the move was queued with (modelCaretMoves =
-   * movesBefore), so the keys after it take the model path to the same place.
-   */
-  /**
-   * Ctrl+Left / Ctrl+Right from `from`: VS Code's word moves (wordOperations.ts CursorWordLeft = WordStartFast, CursorWordEndRight
-   * = WordEnd; cursorWordOperations.ts moveWordLeft / moveWordRight) on the model's text. The keys are visual: in a
-   * right-to-left paragraph Left goes forward (as the browser moves the caret). Null when a text is not known here.
-   */
-  function wordMoveFrom(from: Place, direction: 'left' | 'right' | 'backward' | 'forward'): Place | null {
-    const forward = direction === 'forward' ? true : direction === 'backward' ? false : (direction === 'right') !== placeIsRtl(from)
-    return wordStep(from, forward, textKnownHere)
-  }
-  /** The paragraph's drawing may show a change that its text does not have, or not yet have one. */
-  const movedInText: MovedInText = (drawn, now) => {
-    const change = textChangeBetween(drawn, now)
-    return (at) => caretAfterTextChange(at, change)
-  }
-  /** `place` over the picture or the like beside it; null: none is there, as far as its paragraph is drawn. */
-  function overThing(place: Place, forward: boolean): Place | null {
-    const element = blockElement(place.block)
-    const text = textKnownHere(place.block)
-    const places = element && stepOverThing(element, place.offset, place.places ?? 0, forward, text, text === undefined ? undefined : movedInText)
-    return places === null ? null : { block: place.block, offset: place.offset, ...(places && { places }) }
-  }
-  /** A word's move; a picture or the like is a word of its own (as in deleteWordFrom). */
-  function wordStep(from: Place, forward: boolean, textOf: (block: number) => string | undefined): Place | null {
-    const read = new Map<number, TextWithThings | undefined>()
-    const lineOf = (block: number) => {
-      if (!read.has(block)) { const text = textOf(block); read.set(block, text === undefined ? undefined : textWithThingsOf(block, text, block === from.block ? from.offset : block < from.block ? text.length : 0)) }
-      return read.get(block)
-    }
-    const at = { block: from.block, offset: lineOf(from.block)?.indexOf(from) ?? from.offset }, text = (block: number) => lineOf(block)?.text
-    const to = forward ? wordRight(at, text, fastDocument.blockCount.value) : wordLeft(at, text)
-    return to && { block: to.block, ...lineOf(to.block)!.placeAt(to.offset) }
-  }
-  /** `text`, the model's of `block`, with a letter for each picture or the like as far as the paragraph is drawn: read once, for all the letters of a word at `offset` (in a table those beside it alone). */
-  function textWithThingsOf(block: number, text: string, offset: number): TextWithThings {
-    const element = blockElement(block)
-    return new TextWithThings(text, element ? thingsNear(element, text, offset, movedInText) : [])
-  }
-
-  /** A character or word move from `range`, its caret at `caret`, in the model's text; null: not such a move, or a text is not known here. */
-  function modelMove(move: NonNullable<ReturnType<typeof caretMoveOf>>, range: [Place, Place], caret = range[1]): Place | null {
-    if (move.alter !== 'move') return null
-    // VS Code's WordOperations over the paragraphs' model text (fastDocViewWordOperations.ts wordLeft / wordRight)
-    if (move.granularity === 'word') return wordMoveFrom(caret, move.direction)
-    if (move.granularity !== 'character') return null
-    const forward = move.direction === 'forward' ? true : move.direction === 'backward' ? false
-      : (move.direction === 'right') !== placeIsRtl(caret)
-    // from a selection the first step goes to its end on that side (cursorMoveOperations.ts moveLeft / moveRight: hasSelection)
-    const isSelection = !range[0].isLost && !samePlace(...range)
-    let place: Place | null = isSelection ? range[forward ? 1 : 0] : caret
-    for (let i = isSelection ? 1 : 0; i < move.times && place; i++) {
-      const from: Place = place, to = overThing(from, forward) ?? characterStep(from, forward, textKnownHere, fastDocument.blockCount.value)
-      if (!to || forward || (to.block === from.block && to.offset === from.offset)) { place = to; continue }
-      // going back, behind all that stands there
-      const element = blockElement(to.block), text = textKnownHere(to.block), places = element ? placesBehindAll(element, to.offset, text, text === undefined ? undefined : movedInText) : 0
-      place = { ...to, ...(places && { places }) }
-    }
-    return place
-  }
-  function moveInTurn(move: NonNullable<ReturnType<typeof caretMoveOf>>, movesBefore: number): void {
-    const left = leftPlaces(movesBefore)
-    if (left) {      // the user has moved the caret since: only the keys after this move go by it
-      const isBackward = leftAt.get(movesBefore)!.isBackward, caret = left[isBackward ? 0 : 1], from = left[isBackward ? 1 : 0]
-      run(async () => {
-        const { block } = caret
-        for (const beside of [block - 1, block, block + 1])
-          if (beside >= 0 && beside < count() && isTextKind(kindAt(beside)) && textKnownHere(beside) === undefined) await textOfCaretBlock(beside)
-        if (move.alter === 'extend') {      // (the selection's start stays: cursorCommon.ts SingleCursorState.move)
-          const to = caret.isLost || from.isLost ? null : modelMove({ ...move, alter: 'move' }, [caret, caret], caret)
-          // (over a table's cells, or out of its table, the keys select cells: not told by the text alone)
-          const isPlain = !!to && [from, caret, to].every(({ block }) => kindAt(block) !== 'table' || block === from.block)
-            && (kindAt(from.block) !== 'table' || !crossesCellParagraph((textKnownHere(from.block) ?? CELL_MARK).slice(Math.min(from.offset, to.offset), Math.max(from.offset, to.offset))))
-          leaveAt(movesBefore, isPlain ? inOrder(from, to!) : null, isPlain && isBefore(to!, from))
-          return null
-        }
-        const place = caret.isLost ? null : modelMove(move, left, caret)
-        leaveAt(movesBefore, place && [place, place])
-        return null
-      }, true, { places: left, isLoose: true })
-      return
-    }
-    const from = modelCaretFor(movesBefore), range = modelRangeFor(movesBefore)
-    const setModel = (place: Place) => {
-      caretState.modelCaret = place
-      caretState.modelCaretMoves = movesBefore
-      caretState.virtual = null
-      selectionMade.value = null
-      // a word begun behind the move, before it was made: it goes here
-      const at = compositionStart?.behind === movesBefore && !isSavedWord(compositionStart) ? modelRangeFor(movesBefore) : null
-      if (at) Object.assign(compositionStart!, { places: [{ ...at[0] }, { ...at[1] }], selected: null })
-    }
-    const place = range && modelMove(move, range, from!)
-    if (place) {
-      editTrail('move in turn, model', () => ({ from, to: place }))
-      setModel(place)
-      caretSoon(place)
-      return
-    }
-    const isSelection = !!range && !range[0].isLost && !samePlace(...range)
-    const selection = selectionPlaces(false)
-    const isShown = (places: readonly [Place, Place] | null) => !!selection && !!places && samePlace(selection[0], places[0]) && samePlace(selection[1], places[1])
-    const isShownAsMade = !range || isSelectedBackward() === !!range[0].isPoint      // (selected from its other end, its caret would move the wrong one)
-    // a selection an undo put back and drawn is extended as it is drawn (cursorCommon.ts SingleCursorState.move: selectionStart stays, the
-    // position moves); drawn in part (its start scrolled away): its end moves alone, and it is selected from its start again
-    const atModel = move.alter === 'extend' && isSelection ? !caretState.virtual && isShownAsMade && (isShown(range) || isShown(selectionMade.value)) : !!from && isShown([from, from])
-    const anchor = move.alter === 'extend' && isSelection && !atModel ? placeOnly(modelSelectionFor(movesBefore)!.from) : null
-    // up from a selection: from its start (cursorMoveOperations.ts moveUp)
-    const origin = move.alter === 'move' && isSelection && move.granularity === 'line' && move.direction === 'backward' ? range[0] : from
-    const domMove = () => {
-      const selection = hostWindow.getSelection()
-      const extend = move.alter === 'extend' && !anchor, down = move.direction === 'forward', locked = lockedAtCaret()
-      const line = move.granularity === 'line' && (move.times === 1 ? lineMoveHere(down, extend) : pageMoveHere(down, extend, move.times) && (caretState.awaitingCaret > 0 ? 'waiting' : 'moved'))
-      if (line === 'waiting') { caretState.virtual = null; return }      // the model's caret is set where it lands
-      const isStep = (move.direction === 'left' || move.direction === 'right')
-        && (move.granularity === 'character' ? caretStepHere(move.direction, extend) : move.granularity === 'word' && wordMoveHere(move.direction, extend))
-        || (extend && move.granularity === 'lineboundary' && !!cellMoveHere(move.direction === 'forward' ? 'textEnd' : 'textStart'))
-      if (!line && !isStep)
-        if (move.granularity === 'lineboundary' && locked) moveToLineEnd(selection!, locked, down, extend)
-        else for (let i = 0; i < move.times; i++) selection?.modify(anchor ? 'move' : move.alter, move.direction, move.granularity)
-      caretOutOfLabel()
-      let places = selectionPlaces()
-      if (!places) { selectionIsDrawn(); caretState.virtual = null; return }
-      // a move landing in body-level markup (the final section break): the caret goes to the paragraph before's end, where
-      // a key can be typed (Word keeps the caret out of the section mark; VS Code's cursor is always on a text position)
-      if (move.alter === 'move' || anchor) {
-        const place = caretOutOfBodyMarkup(places[1])
-        if (place) places = [place, place]
-      }
-      if (anchor) {
-        const place = { ...placeOnly(places[1]), from: anchor }
-        setModel(place)
-        caretSoon(place)
-      } else if (move.alter === 'move') setModel(places[1])
-      else { selectionIsDrawn(); caretState.virtual = null }   // a selection made: the DOM's, as a user's own selection
-      editTrail('move in turn, drawn rows', () => ({ from, to: places }))
-    }
-    moveOverDrawnRows({
-      from: origin, atModel, domMove, setModel, caretSoon,
-      placeAt: (place) => placeCaretWhenDrawn(place),
-      isMoved: () => caretMoves !== movesBefore,
-      gaveUp: () => console.warn('[FastDocView] a queued move was not made: the caret\'s row was not drawn', { from, move }),
-    }).catch((error: unknown) => console.error('[FastDocView] a queued move failed', { from, error }))
   }
 
   /** The key puts text in or takes some out where the caret is (an IME's key: 'Process'). */
@@ -4210,147 +3726,6 @@ export function useFastDocViewEditor(options: EditorOptions) {
       // the caret's line start / end and word moves, not the scroller's or the page's jumps
       event.stopPropagation()
     }
-  }
-
-  /** The drawn caret's paragraph when a box or the like stands in it, where the browser's Home and End go wrong (moveToLineEnd). */
-  function lockedAtCaret(): Element | null {
-    const root = caretRoot()
-    return root && paragraphWithLocked(root, hostWindow.getSelection()!.focusNode!)
-  }
-  /** The text root of the block the drawn caret (a selection's moving end) is in. */
-  function caretRoot(): HTMLElement | null {
-    const node = hostWindow.getSelection()?.focusNode
-    const row = node && host.value?.contains(node) ? elementOfNode(node)?.closest<HTMLElement>(BLOCK_ROW) : null
-    const root = row && rowTextRoot(row)
-    return root?.contains(node!) ? root : null
-  }
-  /** Whether a page or column break, or a field, is right beside the drawn caret (no walk over the block's text). */
-  function isDrawnCharacterAtCaret(forward: boolean): boolean {
-    const selection = hostWindow.getSelection()
-    const root = caretRoot()
-    return !!root && drawnCharacterBeside(root, selection!.focusNode!, selection!.focusOffset, forward)
-  }
-
-  /** A character step the browser gets wrong, made as the model's (VS Code cursorMoveOperations.ts). False: the browser's move. */
-  const caretStepHere = (direction: 'left' | 'right', extend: boolean) => (extend && (!!cellMoveHere(direction) || stepToTable(direction))) || edgeStepHere(direction, extend) || drawnCharacterStepHere(direction, extend)
-
-  /** A selection from outside a table stepping into it: the browser stops beside the table first, at a place that is none of the text. (Then over it: putBeyondTables.) */
-  function stepToTable(direction: 'left' | 'right'): boolean {
-    const selection = hostWindow.getSelection(), root = caretRoot()
-    if (!root || !selection?.focusNode || root.querySelector('td')) return false
-    const forward = (direction === 'right') !== isRtlAt(root, selection.focusNode), block = rowBlock(root.closest<HTMLElement>(BLOCK_ROW)!)
-    const beside = forward ? nextParagraph(block) : previousParagraph(block)
-    if (beside < 0 || kindDrawn(beside) !== 'table' || domOffset(root, selection.focusNode, selection.focusOffset) !== (forward ? domText(root).length : 0)) return false
-    return stepBeside(block, forward, true)
-  }
-
-  /** Puts the caret at `offset` of `root`; `extend`: the selection's moving end alone. */
-  function placeCaretFrom(root: HTMLElement, { offset, places }: Place, extend: boolean): void {
-    const selection = hostWindow.getSelection()!
-    const [anchorNode, anchorOffset] = [selection.anchorNode, selection.anchorOffset]
-    placeCaret(root, offset, places)
-    if (extend && anchorNode?.isConnected) selection.setBaseAndExtent(anchorNode, anchorOffset, selection.focusNode!, selection.focusOffset)
-  }
-
-  /** A break alone in its paragraph: the place after it has no line on a page, a step goes over it. */
-  const isBreakAlone = (block: Element) => block.classList.contains('paged-break-only')
-  /**
-   * Left / Right in the Pages view where the text goes on in another block or on another page: a page holds the blocks after
-   * its end too, hidden, and the browser's caret goes from the page's first line into those, the end of a later paragraph.
-   */
-  function edgeStepHere(direction: 'left' | 'right', extend: boolean): boolean {
-    const selection = hostWindow.getSelection()
-    const root = caretRoot()
-    const node = selection?.focusNode
-    if (!selection || !node || !root?.matches('.paged-block') || (!extend && !selection.isCollapsed)) return false
-    const forward = (direction === 'right') !== isRtlAt(root, node)
-    if (node.nodeType === Node.TEXT_NODE && (forward ? selection.focusOffset < (node as Text).data.length : selection.focusOffset > 0)) return false
-    const block = rowBlock(root)
-    if (kindDrawn(block) === 'other') return false
-    const offset = domOffset(root, node, selection.focusOffset), text = domText(root)
-    // (over a picture or the like at the paragraph's end or start first)
-    if (placeOverThing(root, node, selection.focusOffset, forward)) return false
-    if (forward ? offset < text.length && !isBreakAlone(root) : offset > 0) {
-      // over a cell's edge to a row another page shows
-      const to = { block, offset: offset + (forward ? 1 : -1) }
-      if (!crossesCellParagraph(text.charAt(Math.min(offset, to.offset))) || shownRoot(to, root) === root) return false
-      return stepTo(() => to, extend)
-    }
-    return stepBeside(block, forward, extend)
-  }
-  /** The caret into the text before or after `block`: its end or start. False: there is none. */
-  function stepBeside(block: number, forward: boolean, extend: boolean): boolean {
-    let beside = forward ? nextParagraph(block) : previousParagraph(block)
-    if (beside === block || beside < 0) return false
-    return stepTo(() => {
-      if (kindDrawn(beside) === 'other') beside = forward ? nextParagraph(beside) : previousParagraph(beside)
-      const drawn = beside < 0 ? null : blockElement(beside)
-      return drawn && (forward || isBreakAlone(drawn) ? { block: beside, offset: 0 } : endOfDrawn(beside, drawn))
-    }, extend)
-  }
-  /** The caret (`extend`: the selection's moving end) to `place`, now or once its line is drawn. */
-  function stepTo(place: () => Place | null, extend: boolean): true {
-    const from = caretRoot()
-    const land = () => {
-      const wanted = place()
-      // (after a break alone in its paragraph no page has a line)
-      const to = wanted && blockElement(wanted.block)?.classList.contains('paged-break-only') ? { block: wanted.block, offset: 0 } : wanted
-      const root = to && shownRoot(to, from?.isConnected ? from : null)
-      if (!to || !root) return null
-      placeCaretFrom(root, to, extend)
-      // always: the caret may have been scrolled away since the last key (VS Code reveals after every move: wordOperations.ts
-      // MoveWordCommand.runEditorCommand revealPosition, coreCommands.ts CursorMoveImpl revealAllCursors)
-      revealCaretLine()
-      return to
-    }
-    landWhenDrawn(land, (frame) => { const to = place(); if (frame === 0 && to) bringIn(to.block, to.offset) }, extend)
-    return true
-  }
-
-  /**
-   * Left / Right over a page or column break, a field, a picture or the like: one character of the text (LibreOffice's CH_TXTATR; VS Code cursorMoveOperations.ts leftPosition /
-   * rightPosition), where the browser's caret first stops at a second place with the same offset. False: the browser's move.
-   */
-  function drawnCharacterStepHere(direction: 'left' | 'right', extend: boolean): boolean {
-    const selection = hostWindow.getSelection()
-    const root = caretRoot()
-    if (!selection?.focusNode || !root || (!extend && !selection.isCollapsed)) return false
-    const forward = (direction === 'right') !== isRtlAt(root, selection.focusNode)
-    const block = rowBlock(root.closest<HTMLElement>(BLOCK_ROW)!), over = placeOverThing(root, selection.focusNode, selection.focusOffset, forward)
-    if (over) return stepTo(() => ({ block, ...over }), extend)
-    const beyond = placeOverUndrawn(root, selection.focusNode, selection.focusOffset, forward)
-    if (beyond) selection.setBaseAndExtent(extend ? selection.anchorNode! : beyond.node, extend ? selection.anchorOffset : beyond.offset, beyond.node, beyond.offset)
-    if (!isDrawnCharacterAtCaret(forward)) return false
-    const offset = stepOverBreak(root, domOffset(root, selection.focusNode, selection.focusOffset), forward)
-    // (only hidden breaks to the paragraph's edge: on into the text beside)
-    if (offset === null) return stepBeside(block, forward, extend) || stepTo(() => forward ? endOfDrawn(block, root) : { block, offset: 0 }, extend)
-    return stepTo(() => ({ block, offset }), extend)
-  }
-
-  /**
-   * A word move now (nothing queued) from the drawn caret or the selection's moving end (VS Code wordOperations.ts
-   * MoveWordCommand: from the position, also with something selected; `extend` moves the position alone). Its own word ends on every platform (the browser's Ctrl+Right goes over the space on
-   * Windows: Chromium's editing_behavior.h ShouldSkipSpaceWhenMovingRight). False when the browser's move is kept.
-   */
-  function wordMoveHere(direction: 'left' | 'right', extend: boolean): boolean {
-    const selection = hostWindow.getSelection()
-    const root = caretRoot()
-    const at = root && placeOf(selection!.focusNode!, selection!.focusOffset)
-    if (!at) return false
-    // the drawn caret's text is the model's here (typing drawn and buffered included)
-    // (a paragraph not read yet: as it is drawn)
-    const drawnText = (block: number) => { const drawn = kindDrawn(block) === 'paragraph' ? blockElement(block) : null; return drawn ? domText(drawn) : undefined }
-    const textOf = (block: number) => typing?.block === block ? typing.text : textKnownHere(block) ?? drawnText(block)
-    const forward = (direction === 'right') !== isRtlAt(root, selection!.focusNode!)
-    if (extend && cellMoveHere(forward ? 'wordRight' : 'wordLeft')) return true
-    const from = forward && root.classList.contains('paged-break-only') ? { block: at.block, offset: domText(root).length } : at
-    const place = wordStep(from, forward, textOf)
-    // the text beside not known here: never the browser's move over a page's edge (edgeStepHere)
-    if (!place) return edgeStepHere(direction, extend)
-    if (!blockElement(place.block) && !options.copyShowing) return false
-    editTrail('word move', () => ({ from, to: place }))
-    if (!extend) caretState.isUsersSelection = false      // (put by the text)
-    return stepTo(() => place, extend)      // at once (VS Code: setCursorStates, then reveal)
   }
 
   // Listened on the scroller's own element, before its viewport (capture): Home / End stay the caret's.

@@ -1,7 +1,7 @@
 import type { FastDocViewEditingSession, FastDocViewBeforeEdit } from './fastDocViewEditing'
-import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat, TypedTextFields, CapturedSelection, EditorOptions, FastDocViewReplayedInput, EditTurn, LeftRange } from './fastDocViewEditorParts'
+import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat, TypedTextFields, CapturedSelection, EditorOptions, FastDocViewReplayedInput, EditTurn, LeftRange, ModelComposition } from './fastDocViewEditorParts'
 import type { HostWindow } from '@/composables/detachedWindow/hostWindow'
-import type { Place, CaretState, VirtualSelection, TypingKind, CaretFormat } from './fastDocViewCaretState'
+import type { Place, CaretState, VirtualSelection, TypingKind, CaretFormat, Edge } from './fastDocViewCaretState'
 import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewEditPlaces, FastDocViewPastedParagraph, FastDocViewSelectionSides } from '@/webview-host/notebooksApi'
 import type { Ref, ShallowRef } from 'vue'
 import type { FastDocViewInputReplay } from './fastDocViewInputReplay'
@@ -117,4 +117,38 @@ export interface EditorFunctions {
   opensOfRow: (block: number) => number
   noteKeyLost: (isRepeat: boolean, count?: number) => void
   virtualToTake: () => VirtualSelection | null
+  endOfDrawn: (block: number, root: Element) => Place
+  landWhenDrawn: (land: () => Place | null, reveal: (frame: number) => void, extend: boolean) => 'moved' | 'waiting'
+  cellMoveHere: (move: CellMove, x?: number) => 'moved' | false
+  wordStep: (from: Place, forward: boolean, textOf: (block: number) => string | undefined) => Place | null
+  shownCaretBox: (node: Node, offset: number) => DOMRect | null
+  selectionRests: () => void
+  selectionIsDrawn: () => void
+  kindDrawn: (block: number) => string | undefined
+  shownRoot: ({ block, offset, places }: Place, from?: HTMLElement | null) => HTMLElement | null
+  isRtlAt: (root: Element, node: Node) => boolean
+  caretRoot: () => HTMLElement | null
+  placeCaretFrom: (root: HTMLElement, { offset, places }: Place, extend: boolean) => void
+  stepTo: (place: () => Place | null, extend: boolean) => true
+  documentEnd: () => Promise<Place>
+  placeOfEdge: (edge: Edge) => Promise<Place>
+  elementOfHtml: (html: string) => Element
+  textOfCaretBlock: (block: number) => Promise<string | undefined>
+  placeCaretWhenDrawn: (place: Place, text?: string, fromText?: string, sent?: number) => Promise<boolean>
+  caretSoon: (place: Place, sent?: number) => void
+  caretOutOfBodyMarkup: (at: Place) => Place | null
+  caretOutOfLabel: (before?: boolean) => boolean
+  modelSelectionFor: (moves: number) => { from: Place; caret: Place } | null
+  inOrder: (from: Place, caret: Place) => [Place, Place]
+  isBefore: (a: Place, b: Place) => boolean
+  leaveAt: (moves: number, places: readonly [Place, Place] | null, isBackward?: boolean) => LeftRange
+  isSelectedBackward: () => boolean
+  lockedAtCaret: () => Element | null
+  caretStepHere: (direction: "left" | "right", extend: boolean) => boolean
+  wordMoveHere: (direction: "left" | "right", extend: boolean) => boolean
+  lineMoveHere: (down: boolean, extend: boolean) => "moved" | "waiting" | false
+  pageMoveHere: (down: boolean, extend: boolean, lines: number, left?: { top: number; x: number; place: number; }) => boolean
+  pageLines: () => number
+  compositionStart: () => ModelComposition | null
+  isSavedWord: (waited: WaitingRange) => waited is ModelComposition & { places: [Place, Place]; saved: string }
 }
