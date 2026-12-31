@@ -33,6 +33,8 @@ public static unsafe class ExplorerPlaces
         }
         foreach (var drive in DriveInfo.GetDrives())
         {
+            // A card reader with no card in it: Explorer leaves it out too.
+            if (drive.DriveType == DriveType.Removable && !drive.IsReady) continue;
             string letter = drive.Name.TrimEnd('\\');
             // A network drive is not asked for its name: one that is off would hold everything up.
             string name = drive.DriveType == DriveType.Network ? "" : ShellFileInfo.DisplayName(drive.Name);

@@ -10,14 +10,14 @@ namespace KitveiHakodesh.Core.LocalFiles.Explorer;
 
 public sealed class ExplorerAction
 {
-    /// <summary>verb, rename, newFolder, transfer, paste, cutPaths, delete, undo, redo, holdsOther, watch, entries.</summary>
+    /// <summary>verb, rename, newFolder, transfer, paste, cutPaths, delete, undo, redo, holdsOther, watch, watchDrives, entries.</summary>
     public string Kind = "";
     public string Folder = "";
     /// <summary>The items meant; verb: one.</summary>
     public List<string> Paths = new();
     /// <summary>The verb, or the new name.</summary>
     public string Text = "";
-    /// <summary>watch: the version known.</summary>
+    /// <summary>watch, watchDrives: the version known.</summary>
     public int Id;
     /// <summary>transfer: copy. delete: for good. undo, redo: also a folder holding files not shown.</summary>
     public bool Flag;
@@ -89,6 +89,7 @@ public static class ExplorerActions
                 var change = await ExplorerFolderWatch.Next(a.Folder, a.Id).ConfigureAwait(false);
                 return new ExplorerAnswer { Ok = true, Version = change.Version, IsWhole = change.IsWhole, Names = change.Names };
             }
+            case "watchDrives": return new ExplorerAnswer { Ok = true, Version = await ExplorerDriveWatch.Next(a.Id).ConfigureAwait(false) };
             // Paths: names in the folder.
             case "entries": return new ExplorerAnswer { Ok = true, Names = await Task.Run(() => ExplorerFolderListing.Now(a.Folder, a.Paths.Select(name => new KeyValuePair<string, bool>(name, true)))).ConfigureAwait(false) };
             default: throw new ArgumentException("unknown file explorer action: " + a.Kind);

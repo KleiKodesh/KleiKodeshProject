@@ -7,6 +7,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import CopiedIcon from './CopiedIcon.vue'
 import FileExplorerIcon from './FileExplorerIcon.vue'
 import { samePath } from './explorerPaths'
+import { useDriveWatch } from './useDriveWatch'
 import { useFolderTree, type TreeRow } from './useFolderTree'
 
 /** Explorer's navigation pane: the reader's own and frequent folders, then This PC with the drives and their folders. The arrow unfolds, the name opens. */
@@ -26,8 +27,9 @@ function drop(row: TreeRow, event: DragEvent) {
   emit('dropOn', row.path, event)
 }
 
-const { rows, toggle, togglePin, start, above } = useFolderTree(toRef(props, 'path'), t('fileExplorer.thisPc'), t('fileExplorer.quickAccess'))
+const { rows, toggle, togglePin, start, above, readDrives } = useFolderTree(toRef(props, 'path'), t('fileExplorer.thisPc'), t('fileExplorer.quickAccess'))
 onMounted(start)
+useDriveWatch(() => void readDrives())
 
 const scroller = ref<WindowedScrollerApi | null>(null)
 // One stretch changes when a folder unfolds or folds: the scroller is told which, so the rows on screen hold still.

@@ -71,7 +71,7 @@ export interface ExplorerChanged { name: string; entry?: ExplorerEntry | null; i
 interface Answer { ok: boolean; text?: string | null; version: number; isWhole: boolean; names?: ExplorerChanged[] }
 interface Asked { kind: string; folder?: string; paths?: string[]; text?: string; id?: number; flag?: boolean }
 
-const act = (asked: Asked, signal?: AbortSignal) => desktopOp<Answer>('explorerDo', { folder: '', paths: [], text: '', id: 0, flag: false, ...asked }, signal, { background: asked.kind === 'watch' })
+const act = (asked: Asked, signal?: AbortSignal) => desktopOp<Answer>('explorerDo', { folder: '', paths: [], text: '', id: 0, flag: false, ...asked }, signal, { background: asked.kind.startsWith('watch') })
 
 /** Runs a Windows command by its name; false when Windows does not offer it here. */
 export const explorerVerb = async (folder: string, paths: string[], verb: string) => (await act({ kind: 'verb', folder, paths, text: verb })).ok
@@ -94,5 +94,7 @@ export const explorerHoldsOther = async (paths: string[]) => (await act({ kind: 
  * question holds one of the browser's few connections, and those of folders left behind held up every other request.
  */
 export const explorerWatch = async (folder: string, known: number, signal: AbortSignal) => act({ kind: 'watch', folder, id: known }, signal)
+/** How many times drives came or went: at once when it is not `known`, else after a change or 20 seconds. */
+export const explorerWatchDrives = async (known: number, signal: AbortSignal) => (await act({ kind: 'watchDrives', id: known }, signal)).version
 /** These names in the folder, as they are now. */
 export const explorerEntries = async (folder: string, names: string[]) => (await act({ kind: 'entries', folder, paths: names })).names ?? []

@@ -43,6 +43,7 @@ import { useFileExplorer, type ExplorerItem } from './useFileExplorer'
 import { clearFileIcons } from './useFileIcons'
 import { useRecentFiles } from './useRecentFiles'
 import { useQuickFolders } from './useQuickFolders'
+import { useDriveWatch } from './useDriveWatch'
 import { useFolderWatch } from './useFolderWatch'
 import { useFoundItems, type FoundItem } from './useFoundItems'
 
@@ -86,6 +87,8 @@ const isAtDrives = computed(() => /^[a-z]:\\$/i.test(entries.value[0]?.path ?? '
 const showsQuick = computed(() => isQuickPage.value || (inPanel && isAtDrives.value))
 readWhile(() => showsQuick.value)
 useFolderWatch(folderPath, explorer)
+// This PC shows the drives; a folder that could not be read may be on the one that came back, an open one on the one that went.
+useDriveWatch(() => { if (!isQuickPage.value) void refresh() })
 const quick = computed<ExplorerItem[]>(() => (showsQuick.value ? [...ownFolders.value, ...frequent.value] : [])
   .filter((folder) => !arranged.value.some((drive) => samePath(drive.path, folder.path)))
   .map(({ name, path }) => ({ name, path, isFolder: true, size: 0, modifiedMs: 0, typeName: '' })))

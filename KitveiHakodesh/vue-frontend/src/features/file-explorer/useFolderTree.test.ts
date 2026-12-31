@@ -1,9 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
-const app = vi.hoisted(() => ({ frequent: [] as object[], own: [] as object[] }))
+const app = vi.hoisted(() => ({ frequent: [] as object[], own: [] as object[], drives: ['C', 'D'] }))
 const disk = vi.hoisted(() => ({ asked: [] as string[], folders: {} as Record<string, string[]> }))
 vi.mock('@/webview-host/fileExplorerApi', () => ({
-  explorerPlaces: async () => [...app.own, { path: 'C:\\', name: 'C', kind: 'drive' }, { path: 'D:\\', name: 'D', kind: 'drive' }],
+  explorerPlaces: async () => [...app.own, ...app.drives.map((name) => ({ path: `${name[0]}:\\`, name, kind: 'drive' }))],
   explorerList: async (path: string) => {
     disk.asked.push(path)
     const names = disk.folders[path]
@@ -20,7 +20,7 @@ import { useFolderTree } from './useFolderTree'
 
 const settle = async () => { await nextTick(); await new Promise((done) => setTimeout(done)) }
 const shown = (tree: ReturnType<typeof useFolderTree>) => tree.rows.value.map((r) => '.'.repeat(r.depth) + r.name)
-beforeEach(() => { app.own = []; app.frequent = [{ path: 'D:\\Books', name: 'Books' }]; disk.asked = []; disk.folders = { 'D:\\': ['Books', 'Other'], 'D:\\Books': ['Gemara', 'Halacha'], 'D:\\Books\\Gemara': [] } })
+beforeEach(() => { app.own = []; app.drives = ['C', 'D']; app.frequent = [{ path: 'D:\\Books', name: 'Books' }]; disk.asked = []; disk.folders = { 'D:\\': ['Books', 'Other'], 'D:\\Books': ['Gemara', 'Halacha'], 'D:\\Books\\Gemara': [] } })
 
 it('nothing is read until a folder unfolds; files are not in the tree', async () => {
   const tree = useFolderTree(ref(''), 'PC')
@@ -80,4 +80,17 @@ it("the reader's own folders come first, and once", async () => {
   const tree = useFolderTree(ref(''), 'PC')
   await tree.start()
   expect(shown(tree)).toEqual(['Desk', 'Books', 'Other', 'PC', '.C', '.D'])
+})
+it('a drive that comes joins, one that goes leaves with all under it, and another card in its place starts folded', async () => {
+  const tree = useFolderTree(ref(''), 'PC')
+  await tree.start(); await tree.toggle('D:\\')
+  app.drives = ['C', 'D', 'E']
+  await tree.readDrives()
+  expect(shown(tree)).toEqual(['Books', 'PC', '.C', '.D', '..Books', '..Other', '.E'])
+  app.drives = ['C']
+  await tree.readDrives()
+  expect(shown(tree)).toEqual(['Books', 'PC', '.C'])
+  app.drives = ['C', 'D2']
+  await tree.readDrives()
+  expect(shown(tree)).toEqual(['Books', 'PC', '.C', '.D2'])
 })

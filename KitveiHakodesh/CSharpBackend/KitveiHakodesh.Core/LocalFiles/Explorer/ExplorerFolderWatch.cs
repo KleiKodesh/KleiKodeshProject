@@ -21,11 +21,14 @@ public static class ExplorerFolderWatch
 {
     /// <summary>More names than this at once: the folder is read whole.</summary>
     private const int NamesKept = 200;
-    private const int WaitMs = 20_000, SettleMs = 250, KeepMs = 3_000;
+    private const int WaitMs = 20_000, SettleMs = 250, KeepMs = 3_000, RemovalMs = 10_000;
 
     private sealed class Watched
     {
         public FileSystemWatcher? Watcher;
+        /// <summary>Told before the folder's drive is removed.</summary>
+        public IDisposable? Removal;
+        public void Stop() { Watcher?.Dispose(); Removal?.Dispose(); }
         public int Version, Waiting;
         /// <summary>For a page that knows an older version than this, which names changed is not known.</summary>
         public int KnownSince;
@@ -58,7 +61,7 @@ public static class ExplorerFolderWatch
             var started = Start(folder);
             lock (Folders)
             {
-                if (Folders.TryGetValue(folder, out watched)) started.Watcher?.Dispose();
+                if (Folders.TryGetValue(folder, out watched)) started.Stop();
                 else Folders[folder] = watched = started;
             }
         }
@@ -93,7 +96,7 @@ public static class ExplorerFolderWatch
             if (watched.Waiting > 0 || (DateTime.UtcNow - watched.Asked).TotalMilliseconds < KeepMs || !Folders.TryGetValue(folder, out var now) || now != watched) return;
             Folders.Remove(folder);
         }
-        watched.Watcher?.Dispose();
+        watched.Stop();
     }
 
     /// <summary>Before something is done to these: they, and what is in them, are no longer watched. Who asked is told, and asks again.</summary>
@@ -109,7 +112,22 @@ public static class ExplorerFolderWatch
                     if ((folder.TrimEnd('\\') + "\\").StartsWith(inside, StringComparison.OrdinalIgnoreCase)) { released.Add(Folders[folder]); Folders[folder].Bump(); Folders.Remove(folder); }
             }
         }
-        foreach (var watched in released) watched.Watcher?.Dispose();
+        foreach (var watched in released) watched.Stop();
+    }
+
+    /// <summary>Windows is about to remove the drive: the watching stops at once, and nobody is told, for a question asked now would take hold of the
+    /// drive again. A while later the page is told: it reads the folder, or sees that the drive is gone.</summary>
+    private static void PauseForRemoval(string folder, Watched watched)
+    {
+        watched.Watcher?.Dispose();
+        _ = Task.Delay(RemovalMs).ContinueWith(_ =>
+        {
+            lock (Folders)
+            {
+                watched.Bump(null, true);
+                if (Folders.TryGetValue(folder, out var now) && now == watched) Folders.Remove(folder);
+            }
+        }, TaskScheduler.Default);
     }
 
     private static Watched Start(string folder)
@@ -127,6 +145,7 @@ public static class ExplorerFolderWatch
             watcher.Error += (_, _) => Bump(null, true);
             watcher.EnableRaisingEvents = true;
             watched.Watcher = watcher;
+            watched.Removal = ExplorerDriveWatch.BeforeRemoval(folder, () => PauseForRemoval(folder, watched));
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException) { }   // a drive that cannot tell: refreshed by hand
         return watched;

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using KitveiHakodesh.Core.LocalFiles;
 using KitveiHakodesh.Core.LocalFiles.Explorer;
 
@@ -11,6 +12,28 @@ internal static class ExplorerListingCheck
     {
         Console.WriteLine((ok ? "  PASS " : "  FAIL ") + name);
         if (!ok) _failures++;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern int DefineDosDeviceW(int flags, string device, string? target);
+
+    /// <summary>A drive letter of the test's own comes and goes (as `subst` does it); and a watched folder is let go when Windows asks.</summary>
+    private static void Drives(string dir)
+    {
+        string letter = Enumerable.Range('D', 23).Select(c => (char)c + ":").Last(d => !DriveInfo.GetDrives().Any(one => one.Name.StartsWith(d, StringComparison.OrdinalIgnoreCase)));
+        bool Told(ref int version) { int known = version; version = ExplorerDriveWatch.Next(known).Result; return version != known; }
+        int version = ExplorerDriveWatch.Next(0).Result;
+        Check(DefineDosDeviceW(0, letter, dir) != 0, "a drive letter for the test");
+        try { Check(Told(ref version) && ExplorerPlaces.List().Any(p => p.Path == letter + "\\"), "a drive that came is told of, and listed"); }
+        finally { DefineDosDeviceW(2, letter, null); }
+        Check(Told(ref version) && ExplorerPlaces.List().All(p => p.Path != letter + "\\"), "a drive that went is told of, and not listed");
+
+        string watched = Path.Combine(dir, "folder10");
+        int known = ExplorerFolderWatch.Next(watched, 0).Result.Version;
+        var waiting = ExplorerFolderWatch.Next(watched, known);
+        Check(ExplorerDriveWatch.AskRemovalForTest() == 1, "the watched folder is told before its drive is removed");
+        File.WriteAllText(Path.Combine(watched, "after.pdf"), "x");
+        Check(!waiting.Wait(1500), "asked to let the drive go: the folder is not watched any more, and nobody asks for it again");
+        Check(waiting.Wait(12000) && waiting.Result.IsWhole && ExplorerDriveWatch.AskRemovalForTest() == 0, "a while later the page is told to read it");
     }
 
     /// <summary>An index of the test's own, told that the drive was read whole.</summary>
@@ -68,6 +91,7 @@ internal static class ExplorerListingCheck
         Check((pictures.Length == 0 || ExplorerFolderListing.IsLeftOut(pictures)) && !ExplorerFolderListing.IsLeftOut(documents) && !ExplorerFolderListing.IsLeftOut(Path.Combine(dir, "Music")), "Pictures left out; Documents and a user's own Music folder shown");
         Check(!ExplorerFolderListing.IsLeftOut(Path.Combine(dir, "Windows")), "a user's folder named Windows is shown");
 
+        Drives(dir);
         string unused = Enumerable.Range('D', 23).Select(c => (char)c + @":\").First(d => !Directory.Exists(d));
         Check(ExplorerFolderListing.List(Path.Combine(dir, "gone")).Error == "notFound", "missing folder");
         Check(ExplorerFolderListing.List(unused + "x").Error == "unavailable", "missing drive");

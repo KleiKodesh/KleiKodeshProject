@@ -276,6 +276,9 @@
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ExplorerOperationSink.cs">
       <Link>Core\LocalFiles\Explorer\ExplorerOperationSink.cs</Link>
     </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ExplorerDriveWatch.cs">
+      <Link>Core\LocalFiles\Explorer\ExplorerDriveWatch.cs</Link>
+    </Compile>
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ExplorerFolderWatch.cs">
       <Link>Core\LocalFiles\Explorer\ExplorerFolderWatch.cs</Link>
     </Compile>

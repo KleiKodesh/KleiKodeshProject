@@ -110,6 +110,20 @@ export function useFolderTree(current: Ref<string>, pcName: string, homeName = '
     await reveal(current.value)
   }
 
+  /** Drives came or went: those that stayed keep what is unfolded; one that went, or is another now (its name), is forgotten. */
+  async function readDrives(): Promise<void> {
+    try {
+      const drives = (await explorerPlaces()).filter((place) => place.kind === 'drive')
+      for (const was of children.get(PC) ?? []) {
+        if (drives.some((drive) => samePath(drive.path, was.path) && drive.name === was.name)) continue
+        for (const id of [...children.keys()]) if (id && id.startsWith(idOf(was.path))) children.delete(id)
+        for (const id of [...expanded]) if (id && id.startsWith(idOf(was.path))) expanded.delete(id)
+      }
+      children.set(PC, drives)
+      rebuild()
+    } catch (err) { console.error('[file explorer] reading the drives failed', err) }
+  }
+
   /** The folders a row is in, from the top down. */
   function above(index: number): TreeRow[] {
     const path: TreeRow[] = []
@@ -118,5 +132,5 @@ export function useFolderTree(current: Ref<string>, pcName: string, homeName = '
   }
 
   watch(current, (path) => void reveal(path))
-  return { rows, toggle, togglePin, start, above }
+  return { rows, toggle, togglePin, start, above, readDrives }
 }

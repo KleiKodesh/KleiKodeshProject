@@ -28,4 +28,4 @@ The data comes from `webview-host/fileExplorerApi.ts`: the app itself, not the i
 
 **Keys** - **explorerKeys.ts**: those the app has a use for too are the explorer's while the focus is in it. The tree has its own (Tab to it). Place, size, columns and order are kept in `settingsStore`.
 
-Small ones: **fileTypes.ts** - the kinds of files and how a size is written; **columnWidths.ts** - the details view's columns; **useFolderWatch.ts** - the open folder's changes; **reportFailure.ts** - a command that failed.
+Small ones: **fileTypes.ts** - the kinds of files and how a size is written; **columnWidths.ts** - the details view's columns; **useFolderWatch.ts** - the open folder's changes; **useDriveWatch.ts** - drives that come and go (Core `ExplorerDriveWatch`, which also lets a drive go before "Safely remove"); **reportFailure.ts** - a command that failed.
