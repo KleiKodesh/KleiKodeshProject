@@ -474,7 +474,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     caretMoves: () => caretMoves(), run: (...all) => run(...all), compositionDropped: (...all) => compositionDropped(...all), isBlockHeld,
   })
   const {
-    keepRenumberedCaret, keepCaretBehind, forgetKept, caretChanges, keepCaretOverReopening, placeNow, noCaret,
+    keepRenumberedCaret, keepCaretBehind, forgetKept, caretChanges, keepCaretOverReopening, placeNow, noCaret, asBefore,
   } = useFastDocViewKeptCaret({
     session, host, hostWindow, caretState, count, blockElement, selectionPlaces, textOfCaretBlock, viewSent, startPending: () => startPending(), pendingInputs: () => pendingInputs(),
     replay, making: () => making, sentEdits, waiting, sentInFlight, textKnownHere, modelCaretFor: (...all) => modelCaretFor(...all), modelSelectionFor: (...all) => modelSelectionFor(...all),
@@ -503,7 +503,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     session, fastDocument, caretState, kindAt, count, blockElement, opensOf, noteRefused, deselect, isNothing, placeInFile, textAt, textOfCaretBlock, viewSent, movingInputs,
     placeCaretWhenDrawn, waiting, replay, caretPlace, selectionMade, sendTyping, forgetKept, placesNow, caretMoves, leftAt, leaveAt, movesPressed,
     selectionRests: (...all) => selectionRests(...all), isClosing: (...all) => isClosing(...all), whenCaretsLetGo: (...all) => whenCaretsLetGo(...all),
-    forgetDropped: (...all) => forgetDropped(...all), settleChanges: (...all) => settleChanges(...all), readBesideLater: (...all) => readBesideLater(...all),
+    forgetDropped: (...all) => forgetDropped(...all), settleChanges: (...all) => settleChanges(...all), readBesideLater: (...all) => readBesideLater(...all), asBefore,
   })
   const {
     wordAtCaret, composedEdits, wordEnded, putComposed, putWord, savedWordAfter, settleWord, endedUnknown,
