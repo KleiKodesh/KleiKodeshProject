@@ -71,6 +71,8 @@ export type FastDocViewContentChange =
 export interface SharedOpenHandle {
   /** The copy's id now (a save changes it). */
   readonly documentId: string
+  /** A holder found it stale (`retire`): the file's next opening is another copy. */
+  readonly isRetired: boolean
   /** The copy's facts as last known by any of its holders. */
   readonly summary: FastDocViewSummary
   /** Called when another holder's save gave the copy a new id; `summary` is the saved file's. Returns the unsubscribe. */
@@ -89,7 +91,7 @@ export interface SharedOpenHandle {
   noteScanState(state: FastDocViewScanState): FastDocViewSummary
   /** The heading count the complete index knows (the open reply's may be partial). */
   noteHeadingCount(count: number): void
-  /** A save opened the saved file again: the copy is that one now, under `summary.documentId`; every other holder is told. */
+  /** A save opened the saved file again, or the service was started again with the same text: the copy is that one now, under `summary.documentId`; every other holder is told. */
   replace(summary: FastDocViewSummary): void
   /** The copy is stale: the next open of its file opens a fresh one; every other holder is told, again when another holder found it first and the one who edits it leaves it now. */
   retire(): void
@@ -150,6 +152,7 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
   constructor(private readonly api: FastDocViewApi, private readonly entry: SharedOpen) {}
 
   get documentId(): string { return this.entry.summary!.documentId }
+  get isRetired(): boolean { return this.entry.retired }
   get summary(): FastDocViewSummary { return this.entry.summary! }
 
   onReplaced(listener: (summary: FastDocViewSummary) => void): () => void {

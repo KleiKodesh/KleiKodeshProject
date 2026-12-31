@@ -44,9 +44,9 @@ export function isPutIn(action: FastDocViewEditAction): boolean {
 export interface PlaceOfEdit { block: number; text: string | undefined; beside: [number, string][]; opens: number; otherTexts: number }
 /**
  * The file was opened again, the one before being the `from`th opening: where the paragraphs the view asked for are, how many there are (`count`), and how many more than before. `ours`, `file`: such a paragraph as the view's next edit
- * there takes it to be, and as the file has it, both with the edits made since; `isCut`: an Enter there, or a thing put in, was made since. `isSameFile`: no other program wrote it (the service was started anew: its journal holds the edits it had taken).
+ * there takes it to be, and as the file has it, both with the edits made since; `isCut`: an Enter there, or a thing put in, was made since.
  */
-export interface OpenedAgain { from: number; paragraphs: Map<number, { now: ParagraphNow | null; ours: string; file: string; isCut?: true }>; count: number; added: number; isSameFile: boolean }
+export interface OpenedAgain { from: number; paragraphs: Map<number, { now: ParagraphNow | null; ours: string; file: string; isCut?: true }>; count: number; added: number }
 /** An edit was made since: paragraphs `first` to `oldLast` are `first` to `newLast` now. `isOwn`: the view's own, what it did to its paragraph is known (placeNow). */
 export function movedAgain({ paragraphs }: OpenedAgain, { first, oldLast, newLast }: { first: number; oldLast: number; newLast: number }, isOwn: boolean): void {
   for (const one of paragraphs.values()) {
@@ -55,40 +55,28 @@ export function movedAgain({ paragraphs }: OpenedAgain, { first, oldLast, newLas
     else if (!isOwn) one.isCut = true
   }
 }
-/** The copy open now, `count` paragraphs. `isTried`: the edit was sent to the service before it ended; `hasUnsavedEdits`: the journal brought edits back; `otherTexts`: as in PlaceOfEdit, now. */
-export interface FileAgain { again: OpenedAgain | undefined; count: number; isTried: boolean; hasUnsavedEdits: boolean; otherTexts: number; textOf: (block: number) => Promise<string> }
+/** The copy open now, `count` paragraphs. `otherTexts`: as in PlaceOfEdit, now. */
+export interface FileAgain { again: OpenedAgain | undefined; count: number; otherTexts: number; textOf: (block: number) => Promise<string> }
 
 /**
  * The file was opened again since the edit was made (another program saved it): the edit goes into its paragraph where that is now, else it is refused. VS Code opens a file changed on the
  * disk again before a key can be typed on the old text, and moves the cursor by the difference (textFileEditorModelManager.ts onDidFilesChange, modelService.ts updateModel); here it is found
  * out by the edit. In the caret's paragraph: where the view was told it is. In another: at its old number or the one moved by as many paragraphs as there are more, whichever reads as it did,
  * one of them only; of an empty paragraph those beside it are compared too, as far as they are known. A text not known is no refusal where the same file was opened again.
- * 'made': it is in the file already. Edits go out one at a time, so that can be only the one that was out (`isTried`) when the service ended, brought back by the journal: the whole paragraph is
- * compared with what it was and with what the edit makes it; what neither tells (a note, a table) is not made again. Never twice.
+ * Never twice: what the service took and did not answer before it ended is not in the file opened again (goOnAsItWas, useNotebookDocument.ts).
  */
-export async function placeNow(place: PlaceOfEdit, action: FastDocViewEditAction, file: FileAgain): Promise<FastDocViewEditAction | 'made'> {
+export async function placeNow(place: PlaceOfEdit, action: FastDocViewEditAction, file: FileAgain): Promise<FastDocViewEditAction> {
   const at = (block: number, offset: number): FastDocViewEditAction => ({ ...action, block, offset, ...('endBlock' in action && { endBlock: block, endOffset: offset }) } as FastDocViewEditAction)
   const refused = () => new FastDocViewPlaceChanged('The paragraph the edit was made in is not known in the file opened again.')
-  const { again, count, isTried, hasUnsavedEdits, otherTexts, textOf } = file
+  const { again, count, otherTexts, textOf } = file
   if (!again || again.from !== place.opens || !('offset' in action)) throw refused()
   const reads = async (at: number, text: string) => at >= 0 && at < count && await textOf(at) === text
   const asked = again.paragraphs.get(place.block)
   // (cut in two, or moved by an edit made since, an Enter above it or another window's: found by its text then, as any other)
   const own = asked?.isCut || (asked?.now && !await reads(asked.now.block, asked.file)) ? undefined : asked
   if (asked && !own && place.text === undefined) throw refused()
-  const ours = own?.ours ?? place.text, { block, offset } = action
+  const ours = own?.ours ?? place.text, { offset } = action
   const made = ours === undefined || action.action !== 'text' ? undefined : ours.slice(0, offset) + action.text + ours.slice(offset)
-  if (isTried && again.isSameFile && hasUnsavedEdits) {
-    if (ours === undefined) throw refused()
-    const isMade = made !== undefined ? await reads(block, made)
-      : action.action === 'split' && await reads(block, ours.slice(0, offset)) && await reads(block + 1, ours.slice(offset))
-    if (isMade) {
-      if (own && made !== undefined) own.ours = own.file = made
-      else if (own) own.isCut = true      // (two paragraphs now: what was typed there after it is found by the text of each)
-      return 'made'
-    }
-    if ((action.action !== 'text' && action.action !== 'split') || !await reads(block, ours)) throw refused()
-  }
   if (own) {
     if (!own.now) throw refused()
     const there = caretAfterTextChanges(offset, textChangesBetween(own.ours, own.file)), moved = at(own.now.block, there)
