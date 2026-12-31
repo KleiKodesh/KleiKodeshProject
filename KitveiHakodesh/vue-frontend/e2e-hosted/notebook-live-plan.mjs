@@ -61,6 +61,8 @@ const SCENARIOS = {
   'file-changed': { rig: '--file-changed', minutes: 8 },
   // everything selected, then a key that moves the caret, and letters at once or later: at the right end of the document
   'select-all': { rig: '--select-all', minutes: 8 },
+  // a paragraph that holds only a picture: letters typed beside it, one after the other, stand in their order
+  'beside-picture': { rig: '--beside-picture', minutes: 8 },
   // timing: Enter held for two seconds at the top of 50,000 paragraphs, one window and two
   'held-enter': { before: 'monaco-held-enter.mjs $monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', rig: '--held-enter --monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', minutes: 15 },
   // timing: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text (replace_cases: which)
