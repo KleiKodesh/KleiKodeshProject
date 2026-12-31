@@ -1,3 +1,4 @@
+import { selectedTextWithoutSeifLabels } from './lines/seifLabel'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 /**
  * Search panel state and navigation for the book view.
@@ -153,7 +154,7 @@ export function useBookViewSearchPanel(
     const sel = hostWindow.getSelection()
     if (!sel || sel.isCollapsed) return ''
     if (!selectionAnchorElement()?.closest('.lines-content, .commentary-view')) return ''
-    return removeDiacriticsForSearch(sel.toString())
+    return removeDiacriticsForSearch(selectedTextWithoutSeifLabels(sel))
       .replace(/[^\p{L}\p{N}\s"״-]+/gu, ' ')
       .replace(/(?<![\p{L}\p{N}])["״-]+|["״-]+(?![\p{L}\p{N}])/gu, ' ')
       .replace(/\s+/g, ' ')

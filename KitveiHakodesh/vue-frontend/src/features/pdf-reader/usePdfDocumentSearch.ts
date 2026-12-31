@@ -2,7 +2,7 @@ import { ref, watch } from 'vue'
 import { useFastDocViewSearch } from '@/features/fast-doc-view/useFastDocViewSearch'
 import type { FastDocViewApi, FastDocViewSearchLanguage } from '@/webview-host/fastDocViewApi'
 import { documentSearchLanguage } from '@/utils/searchLanguage'
-import { searchPhrasePattern, searchPhraseWords } from '@/utils/searchPhrase'
+import { findPhraseInPdfText, searchPhraseWords } from '@/utils/searchPhrase'
 import { logged } from '@/utils/errorLog'
 import { pdfDocumentSearchApi, type PdfMatchedWord } from './pdfDocumentSearch'
 import type { PdfScroller } from './usePdfScroller'
@@ -65,8 +65,8 @@ export function usePdfDocumentSearch(pdf: PdfScroller, options: PdfDocumentSearc
     blocksPerStep: 500,
   })
 
-  /** The words of a plain search of several, marked as the service matched them: in order, next to each other, one mark per match. */
-  let markedPhrase: RegExp | null = null
+  /** The plain search shown (null: a language search). Several words are marked as the service matched them: in order, next to each other, one mark per match. */
+  let markedPhrase: string | null = null
   /** The typed text as the service matched it: one word alone loses the punctuation typed after it ("word -"). */
   const plainQueryOf = (text: string) => {
     const words = searchPhraseWords(text)
@@ -74,7 +74,8 @@ export function usePdfDocumentSearch(pdf: PdfScroller, options: PdfDocumentSearc
   }
   const matchQuery = marks.match.bind(marks)
   marks.match = (query, pageContent, pageIndex) => {
-    if (markedPhrase) return Array.from(pageContent.matchAll(markedPhrase), (found) => ({ index: found.index, length: found[0].length }))
+    const phrase = markedPhrase === null ? null : findPhraseInPdfText(markedPhrase, pageContent, search.matches.value.countOf(pageIndex))
+    if (phrase) return phrase
     const matches = matchesOf.get(search.resultsQuery.value)?.get(pageIndex)
     return Array.isArray(query) && matches ? markMatches(matches, pageContent, pageIndex) : matchQuery(query, pageContent, pageIndex)
   }
@@ -138,7 +139,7 @@ export function usePdfDocumentSearch(pdf: PdfScroller, options: PdfDocumentSearc
         shownPages = new Set(rows)
         firstMarks.clear()
         for (const text of matchesOf.keys()) if (text !== search.resultsQuery.value && text !== search.query.value) matchesOf.delete(text)
-        markedPhrase = typeof query === 'string' ? searchPhrasePattern(query) : null
+        markedPhrase = typeof query === 'string' ? query : null
         marks.showMatches({ query, pages: rows, entireWord: isLanguage })
         marksGeneration.value++
         return

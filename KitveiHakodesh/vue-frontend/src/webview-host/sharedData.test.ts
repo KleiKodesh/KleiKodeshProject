@@ -23,6 +23,7 @@ vi.mock('@/webview-host/sharedData', () => ({
 vi.mock('@/webview-host/bridge', () => ({ setTheme: () => {}, hasNativeChromeTabs: true, isVstoEnvironment: false }))
 vi.mock('@/theme/themes', () => ({
   applyTheme: () => {}, getTheme: () => ({}), tintTheme: () => undefined, toggleThemeMode: (t: string) => t, BACKGROUND_TINT_DEFAULT: 100,
+  dimThemeText: () => undefined, TEXT_BRIGHTNESS_DEFAULT: 100,
 }))
 vi.mock('@/i18n', () => ({ t: (key: string) => key, uiLanguage: 'en' }))
 
@@ -41,7 +42,7 @@ beforeEach(() => { disk.ls.clear(); disk.db.clear(); bus.listeners.length = 0; (
 
 describe('two pages keep each other\'s changes', () => {
   it('keyboard shortcuts', async () => {
-    const load = async () => ({ store: (await import('@/shortcuts/shortcutsStore')).useShortcutsStore(), all: (await import('@/shortcuts/shortcutRegistry')).ACTIVE_SHORTCUTS })
+    const load = async () => ({ store: (await import('@/shortcuts/shortcutsStore')).useShortcutsStore(), all: (await import('@/shortcuts/shortcutRegistry')).activeShortcuts() })
     const word = await page(load)
     const app = await page(load)
     const [a, b] = word.all.filter((d) => !d.fixed && d.defaults.length).map((d) => d.id)
@@ -95,9 +96,9 @@ describe('two pages keep each other\'s changes', () => {
     ;(globalThis as { document?: unknown }).document ??= { documentElement: { style: { setProperty: () => {} } } }
     const word = await page(load); word.store.init()
     const app = await page(load); app.store.init()
-    word.store.backgroundTint = 40; await word.vue.nextTick()
+    word.store.backgroundTint = 40; word.store.textBrightness = 60; await word.vue.nextTick()
     app.store.readingBackground = 'sepia'; await app.vue.nextTick()
-    expect(JSON.parse(disk.ls.get('app.theme')!)).toMatchObject({ backgroundTint: 40, readingBackground: 'sepia' })
+    expect(JSON.parse(disk.ls.get('app.theme')!)).toMatchObject({ backgroundTint: 40, textBrightness: 60, readingBackground: 'sepia' })
     const before = disk.ls.get('app.theme')
     await word.told(); await word.vue.nextTick()
     expect(word.store.readingBackground).toBe('sepia')

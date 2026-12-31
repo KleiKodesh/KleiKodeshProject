@@ -225,6 +225,7 @@ public sealed class HebrewBooksService : IDisposable
 
             CoreHebrewBooks.HebrewBookAcquireFailure.Cancelled => new HbAcquireResult(null, false, "cancelled"),
             CoreHebrewBooks.HebrewBookAcquireFailure.Network => new HbAcquireResult(null, false, "network error"),
+            CoreHebrewBooks.HebrewBookAcquireFailure.Stalled => new HbAcquireResult(null, false, "stalled"),
 
             // A malformed or absent id never reached the network, so it is OUR error, not
             // "the book does not exist" — the dispatcher checks NotFound first and would

@@ -40,6 +40,15 @@ internal static class FrameProtocol
         return payload;
     }
 
+    /// <summary>Completes when the peer closes the connection, or <paramref name="ct"/> cancels; never
+    /// throws. Only after the request was read: a client sends nothing more on its connection.</summary>
+    public static async Task WaitForCloseAsync(Stream stream, CancellationToken ct)
+    {
+        byte[] ignored = new byte[64];
+        try { while (await stream.ReadAsync(ignored, ct) > 0) { } }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException) { /* over, or broken off */ }
+    }
+
     private static async Task<byte[]?> ReadExactAsync(Stream stream, int count, CancellationToken ct)
     {
         byte[] buf = new byte[count];

@@ -7,7 +7,7 @@ using static KitveiHakodesh.Core.PdfCompress.QpdfNative;
 
 namespace KitveiHakodesh.Core.PdfCompress;
 
-public enum PdfCompressStatus { Compressed, SkippedEncrypted, SkippedSigned, SkippedSmallGain, Failed }
+public enum PdfCompressStatus { Compressed, SkippedEncrypted, SkippedSigned, SkippedSmallGain, VerifyFailed, Failed }
 
 public sealed record PdfCompressResult(
     PdfCompressStatus Status, long OriginalBytes, long ResultBytes, int ImagesReencoded,
@@ -20,11 +20,12 @@ public sealed record PdfCompressResult(
 /// remove unreferenced resources) plus, in between read and write, our own passes through the
 /// qpdf object API: black-and-white images (CCITT / Flate / LZW / RunLength / none) re-encoded as
 /// JBIG2 generic (lossless) only when smaller, and byte-identical image/font streams merged.
-/// Writes <paramref name="output"/> only; never touches the input. Pixel/text verification is
-/// done by the caller (pdf.js) before the result replaces anything.</summary>
+/// Writes <paramref name="output"/> only; never touches the input. <see cref="PdfCompressVerifier"/> compares
+/// the result with the original before it replaces anything.</summary>
 public static class PdfCompressor
 {
-    public static PdfCompressResult Compress(string input, string output)
+    /// <param name="progress">Page and page count while the images are encoded; (0, 0) while the file is written.</param>
+    public static PdfCompressResult Compress(string input, string output, Action<int, int>? progress = null)
     {
         var sw = Stopwatch.StartNew();
         long origLen = new FileInfo(input).Length;
@@ -51,10 +52,11 @@ public static class PdfCompressor
             if (IsSigned(q)) return Done(PdfCompressStatus.SkippedSigned, 0, 0);
 
             var pass = new ObjectPass(q);
-            pass.Run();
+            pass.Run(progress);
             foreach (var e in pass.StreamErrors) log.AppendLine("stream left as is: " + e);
             if (qpdf_has_error(q) != 0)
                 return Fail("qpdf object pass: " + ErrorText(q));
+            progress?.Invoke(0, 0);
             int rc = qpdfjob_write_qpdf(job, q);
             if (rc != 0 && rc != 3) return Fail($"qpdf write exit {rc}: {log}");
             long newLen = new FileInfo(output).Length;
@@ -135,11 +137,12 @@ public static class PdfCompressor
         readonly HashSet<int> _seen = [];
         readonly Dictionary<string, uint> _byHash = [];
 
-        public void Run()
+        public void Run(Action<int, int>? progress)
         {
             int n = qpdf_get_num_pages(q);
             for (int i = 0; i < n; i++)
             {
+                progress?.Invoke(i + 1, n);
                 uint page = qpdf_get_page_n(q, (nuint)i);
                 uint res = InheritedResources(page);
                 if (res != 0) Resources(res);

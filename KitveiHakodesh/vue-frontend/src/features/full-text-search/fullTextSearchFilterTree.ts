@@ -54,6 +54,8 @@ export function categoryCheckStates(
   checkedFilePaths?: ReadonlySet<string>,
   uncheckedFolderIds?: ReadonlySet<number>,
   partialFolderIds?: ReadonlySet<number>,
+  /** Folders with a top row of their own: they count for their own box only, not for the folder around them. */
+  topRows: readonly CategoryNode[] = roots,
 ): Map<number, CategoryCheckState> {
   const states = new Map<number, CategoryCheckState>()
   // Counts books, files AND unopened folders (one item each, by their own box), so a file
@@ -63,6 +65,7 @@ export function categoryCheckStates(
     let checkedItems = 0
     for (const book of node.books) if (checkedBookIds.has(book.id)) checkedItems++
     for (const child of node.children) {
+      if (topRows.includes(child)) continue
       const sub = visit(child)
       items += sub.items
       checkedItems += sub.checkedItems
@@ -129,12 +132,14 @@ export function createFilterTreeRows() {
     bookTitlesInText = true,
   ): FilterTreeRow[] {
     const rows: FilterTreeRow[] = []
+    const topRows = new Set(roots)
     const visit = (node: CategoryNode, parentId: number | null, level: number) => {
       // `files` is set on every computer folder, loaded or not: it can always be opened.
       const hasChildren = node.children.length > 0 || node.books.length > 0 || node.files !== undefined || (node.bookCount ?? 0) > 0
       const own = row(`c${node.id}`, parentId, level, hasChildren, node.title, { kind: 'category', category: node })
       rows.push(own)
-      for (const child of node.children) visit(child, own.id, level + 1)
+      // A folder with a top row of its own is not listed a second time inside the folder around it.
+      for (const child of node.children) if (!topRows.has(child)) visit(child, own.id, level + 1)
       for (const book of node.books) {
         rows.push(row(`b${node.id}/${book.id}`, own.id, level + 1, false, bookTitlesInText ? book.title : '', { kind: 'book', book, parent: node }))
       }

@@ -85,6 +85,10 @@ namespace KitveiHakodeshLib.Bridge
         /// <summary>The page's now; UI thread only. A request holds the one it came with.</summary>
         private ServiceReplyBuffer _replyBuffer;
 
+        // Cancelled when this window or pane closes. Only "installUpdate" listens to it: its connection
+        // closing tells the service not to open the installer any more (the download still finishes).
+        private readonly CancellationTokenSource _closed = new CancellationTokenSource();
+
         public ServiceRpcRelay(CoreWebView2 core, WebBridge bridge, IKitveiHakodeshServiceChannel channel)
         {
             _core = core;
@@ -110,6 +114,7 @@ namespace KitveiHakodeshLib.Bridge
             try { _core.ContentLoading -= OnContentLoading; } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.Detach", swallowed); }
             CloseAllStreams();
             FreeReplyBuffer();
+            _closed.Cancel();
         }
 
         /// <summary>Closes every streaming connection. Called on page navigation and teardown.</summary>
@@ -134,9 +139,9 @@ namespace KitveiHakodeshLib.Bridge
         }
 
         /// <summary>The service's reply; with a number, written for the page's frame on the thread it came on, before the UI thread has its turn.</summary>
-        private async Task<byte[]> CallAsync(byte[] request, ServiceReplyBuffer buffer, int number)
+        private async Task<byte[]> CallAsync(byte[] request, ServiceReplyBuffer buffer, int number, CancellationToken cancellation)
         {
-            byte[] reply = await _channel.CallAsync(request, CancellationToken.None).ConfigureAwait(false);
+            byte[] reply = await _channel.CallAsync(request, cancellation).ConfigureAwait(false);
             buffer?.Write(number, reply);
             return reply;
         }
@@ -202,7 +207,8 @@ namespace KitveiHakodeshLib.Bridge
                 {
                     long pipeStart = RelayTiming.Now();
                     ServiceReplyBuffer buffer = int.TryParse(QueryValue(uri, "reply"), out int number) ? _replyBuffer : null;
-                    byte[] reply = await CallAsync(ReadAll(request.Content), buffer, number);
+                    byte[] reply = await CallAsync(ReadAll(request.Content), buffer, number,
+                        OpOf(uri) == "installUpdate" ? _closed.Token : CancellationToken.None);
                     long pipeEnd = RelayTiming.Now();
                     // Back on the UI thread here: "handed" = when the answer reaches WebView2.
                     if (RelayTiming.On)

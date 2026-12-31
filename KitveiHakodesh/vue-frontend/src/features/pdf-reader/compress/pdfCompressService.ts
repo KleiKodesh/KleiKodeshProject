@@ -1,41 +1,33 @@
-// Transport to the service's pdfCompress* ops (Core PdfCompressJobs). Every failure throws with
-// the service's full error text; callers log it to the console.
-import { serviceCall } from '@/webview-host/serviceClient'
+// Transport to the service's pdfCompress* ops (Core PdfCompressJobs): the service compresses and checks the file.
+import { serviceCall, serviceStream } from '@/webview-host/serviceClient'
 
-export interface PdfCompressStatus {
-  jobId?: string
-  done?: boolean
-  /** Compressed | SkippedEncrypted | SkippedSigned | SkippedSmallGain | Failed */
+export interface PdfCompressFrame {
+  phase: 'Waiting' | 'Compressing' | 'Writing' | 'Checking' | ''
+  page: number
+  pages: number
+  done: boolean
+  /** Compressed | SkippedEncrypted | SkippedSigned | SkippedSmallGain | VerifyFailed | Failed */
   status?: string
-  originalBytes?: number
-  resultBytes?: number
-  savedPercent?: number
-  imagesReencoded?: number
-  duplicatesMerged?: number
-  elapsedMs?: number
-  backupPath?: string
+  jobId?: string
+  originalBytes: number
+  resultBytes: number
+  savedPercent: number
   error?: string
 }
 
-async function call(op: string, args: object): Promise<PdfCompressStatus> {
-  const r = await serviceCall<PdfCompressStatus>(op, args)
-  if (!r) throw new Error(`${op}: empty answer`)
-  if (r.error) throw new Error(`${op}: ${r.error}`)
-  return r
+/** Compresses one file: progress, then a frame with `done`. Aborting ends the work in the service at once. */
+export const compressPdf = (path: string, signal: AbortSignal) => serviceStream<PdfCompressFrame>('pdfCompressStream', { path }, signal)
+
+async function call(op: string, jobId: string): Promise<void> {
+  const reply = await serviceCall<{ ok?: boolean; error?: string }>(op, { jobId })
+  if (!reply?.ok) throw new Error(`${op}: ${reply?.error ?? 'empty answer'}`)
 }
 
-export const startCompress = (path: string) => call('pdfCompressStart', { path })
-export const compressStatus = (jobId: string) => serviceCall<PdfCompressStatus>('pdfCompressStatus', { jobId })
-export const commitCompress = (jobId: string) => call('pdfCompressCommit', { jobId })
-export const discardCompress = (jobId: string) => call('pdfCompressDiscard', { jobId })
-export const confirmCompress = (jobId: string) => call('pdfCompressConfirm', { jobId })
-export const undoCompress = (jobId: string) => call('pdfCompressUndo', { jobId })
-
-export async function readCompressFile(jobId: string, result: boolean): Promise<Uint8Array> {
-  const r = await serviceCall<{ bytes?: Uint8Array; error?: string }>('pdfCompressRead', { jobId, result })
-  if (!r?.bytes) throw new Error(`pdfCompressRead: ${r?.error ?? 'no bytes'}`)
-  return r.bytes
-}
+/** The compressed file takes the original's place; the original is kept as a backup until confirm or undo. */
+export const commitCompress = (jobId: string) => call('pdfCompressCommit', jobId)
+export const discardCompress = (jobId: string) => call('pdfCompressDiscard', jobId)
+export const confirmCompress = (jobId: string) => call('pdfCompressConfirm', jobId)
+export const undoCompress = (jobId: string) => call('pdfCompressUndo', jobId)
 
 export async function listFolderPdfs(path: string): Promise<string[]> {
   const r = await serviceCall<{ files?: string[]; error?: string }>('pdfCompressListFolder', { path })

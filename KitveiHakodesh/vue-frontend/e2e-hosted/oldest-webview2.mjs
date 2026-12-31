@@ -1,7 +1,7 @@
 // The app's built page (vite preview, test hooks on) in the OLDEST browser version the app supports: Chromium of the
 // same version as the minimum WebView2 (WebView2Requirement.cs, Build/installer-rs prereqs.rs). Run before each
 // release (.github/workflows/release.yml, job oldest-webview2), so a newer browser feature cannot slip in unseen.
-// Checks: the page starts, a PDF draws (page, text layer, the organizer's and compress openers), and an HTML tab and a
+// Checks: the page starts, a PDF draws (page, text layer, the organizer's opener), and an HTML tab and a
 // website tab sit exactly over their place (CSS anchors). Not covered: books (the runner has no library) and the
 // Windows host itself.
 // Usage: node oldest-webview2.mjs BASE_URL CHROME_EXE PDF_FILE
@@ -49,9 +49,9 @@ if (started) {
   check(drawn, 'PDF: page 1 is drawn')
   const text = await page.locator('.page[data-page-number="1"] .textLayer span').first().waitFor({ state: 'attached', timeout: 10_000 }).then(() => true, () => false)
   check(text, 'PDF: the text layer is there')
-  for (const via of ['organizer', 'compress']) {
+  for (const via of ['organizer']) {
     const result = await page.evaluate(({ via, url }) => Promise.race([
-      window.__khTest.renderPdfVia(via, url, 0, 1).then((r) => `${r.pages} pages`, (e) => `error: ${e.message}`),
+      window.__khTest.renderPdfViaOrganizer(url, 0, 1).then((r) => `${r.pages} pages`, (e) => `error: ${e.message}`),
       new Promise((done) => setTimeout(() => done('error: no answer in 20 s'), 20_000)),
     ]), { via, url: `${base}/__oldest/test.pdf` })
     check(!result.startsWith('error'), `PDF: opened by the ${via} (${result})`)

@@ -78,14 +78,14 @@ internal static class ServiceVolumeProbe
         return 0;
     }
 
-    private static byte[] Envelope(string op, byte[]? args)
+    internal static byte[] Envelope(string op, byte[]? args)
     {
         var map = new Dictionary<string, object> { ["Op"] = op };
         if (args is not null) map["Args"] = args;
         return MessagePackSerializer.Serialize(map);
     }
 
-    private static Dictionary<string, object?>? Result(byte[] frame, out string? error)
+    internal static Dictionary<string, object?>? Result(byte[] frame, out string? error)
     {
         var envelope = MessagePackSerializer.Deserialize<Dictionary<string, object?>>(frame);
         bool ok = envelope.TryGetValue("Ok", out object? o) && o is true;
@@ -93,14 +93,14 @@ internal static class ServiceVolumeProbe
         return envelope.GetValueOrDefault("Result") is byte[] { Length: > 0 } r ? MessagePackSerializer.Deserialize<Dictionary<string, object?>>(r) : null;
     }
 
-    private static async Task WriteFrame(Stream s, byte[] payload, CancellationToken ct)
+    internal static async Task WriteFrame(Stream s, byte[] payload, CancellationToken ct)
     {
         await s.WriteAsync(BitConverter.GetBytes(payload.Length), ct);
         await s.WriteAsync(payload, ct);
         await s.FlushAsync(ct);
     }
 
-    private static async Task<byte[]?> ReadFrame(Stream s, CancellationToken ct)
+    internal static async Task<byte[]?> ReadFrame(Stream s, CancellationToken ct)
     {
         byte[] head = new byte[4];
         if (!await ReadExact(s, head, ct)) return null;

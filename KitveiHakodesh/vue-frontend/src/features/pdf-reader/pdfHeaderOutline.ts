@@ -1,4 +1,5 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
+import { foldFinals, MAX_NUMBER_WORDS, isSpelledNumberWord, readSpelledNumber } from './hebrewSpelledNumber'
 
 /** One generated TOC entry: a running-header text and the first page (0-based) it heads. */
 export interface HeaderOutlineEntry {
@@ -46,11 +47,10 @@ function words(header: string): string[] {
   return out
 }
 
-/** Final letters as their base form (OCR swaps them; section words are compared folded). */
-const foldFinals = (word: string) => word.replace(/[ךםןףץ]/g, (c) => ({ ך: 'כ', ם: 'מ', ן: 'נ', ף: 'פ', ץ: 'צ' })[c]!)
-
 /** Words that name a section in seforim headers; the word after it is the section's number or name. */
 const SECTION_WORDS = new Set(['פרק', 'סימן', 'שער', 'חלק', 'מאמר', 'פרשת', 'פרשה', 'הלכות', 'מסכת', 'אות', 'דרוש', 'כלל', 'דף'])
+/** Section words followed by a name, never by a number that may be repaired ("hilchot Shabbat" is not "sheva"). */
+const NAMED_SECTIONS = new Set(['פרשת', 'פרשה', 'הלכות', 'מסכת'])
 /** Abbreviations printed in headers (the geresh is already dropped), written out in titles. */
 const SECTION_ABBREVIATIONS: Record<string, string> = { 'סי': 'סימן' }
 
@@ -74,7 +74,8 @@ function sectionWordOf(word: string): string | null {
 const AMUD_MARKERS = new Set(['עא', 'עב'])
 
 /**
- * "section word + next word" (e.g. perek X) when the header has a section word; else "daf N"
+ * "section word + next word" (e.g. perek X; a number written in words is taken whole) when the
+ * header has a section word; else "daf N"
  * when it has a number followed by an amud marker (daf books print "daf" as a bare dalet or
  * not at all); else null.
  */
@@ -85,8 +86,16 @@ function sectionTitle(w: string[]): string | null {
     return amud < 0 ? null : `דף ${w[amud - 1]}`
   }
   const keyword = sectionWordOf(w[at]!)!
+  const parts = w[at + 1]!.split(/[^א-תA-Za-z0-9]+/).filter(Boolean)
+  const after = w.slice(at + 2, at + 1 + MAX_NUMBER_WORDS)
+  const repair = !NAMED_SECTIONS.has(keyword)
+  // A number in words is one or more words, joined by a hyphen or not.
+  const whole = readSpelledNumber([...parts, ...after], repair)
+  if (whole && whole.length >= parts.length) return `${keyword} ${whole.text}`
   // A range ("X-Y": the page ends X and starts Y) is titled by its last part.
-  const name = w[at + 1]!.split(/[^א-תA-Za-z0-9]+/).filter(Boolean).pop()
+  const name = parts.pop()
+  const last = name && readSpelledNumber([name, ...after], repair)
+  if (last) return `${keyword} ${last.text}`
   return name ? `${keyword} ${name}` : null
 }
 
@@ -246,17 +255,23 @@ function numberedChapterTitles(split: (string[] | null)[], strict: boolean): (st
   return titles
 }
 
+/** A title's section word and its number, in letters or (`spelled`) in words. */
+function parseTitle(title: string): { word: string; value: number | null; spelled: boolean } {
+  const [word, ...name] = title.split(' ')
+  const letters = name.length === 1 ? hebrewNumberValue(name[0]!) : null
+  const spelled = letters == null ? readSpelledNumber(name) : null
+  return { word: word!, value: letters ?? spelled?.value ?? null, spelled: spelled != null }
+}
+
 /**
  * Numbered sections ("siman N") come in rising order: per section word, only the entries on the
- * longest rising run of numbers stay (the rest are OCR misreadings or stray lines); where most
+ * longest rising run of numbers stay (the rest are OCR misreadings or stray lines; numbers in
+ * words may start again at one, in a book of several parts); where most
  * of a word's entries are numbered, its unnumbered ones (unreadable numbers) go too; and an
  * entry repeating the number before it is merged into it.
  */
 function inNumberSequence(entries: HeaderOutlineEntry[]): HeaderOutlineEntry[] {
-  const parsed = entries.map((entry) => {
-    const [word, name] = entry.title.split(' ')
-    return { entry, word: word!, value: hebrewNumberValue(name ?? '') }
-  })
+  const parsed = entries.map((entry) => ({ entry, ...parseTitle(entry.title) }))
   const drop = new Set<HeaderOutlineEntry>()
   const words = new Set(parsed.map((p) => p.word))
   for (const word of words) {
@@ -264,28 +279,41 @@ function inNumberSequence(entries: HeaderOutlineEntry[]): HeaderOutlineEntry[] {
     const numbered = own.filter((p) => p.value != null)
     if (numbered.length < own.length * 0.7) continue
     for (const p of own) if (p.value == null) drop.add(p.entry)
-    // Longest non-decreasing run (patience sorting with back links).
-    const tails: number[] = []
-    const prev: number[] = []
-    numbered.forEach((item, i) => {
-      let lo = 0
-      let hi = tails.length
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1
-        if (numbered[tails[mid]!]!.value! <= item.value!) lo = mid + 1
-        else hi = mid
-      }
-      prev[i] = lo > 0 ? tails[lo - 1]! : -1
-      tails[lo] = i
-    })
-    const onRun = new Set<number>()
-    for (let i = tails.at(-1) ?? -1; i >= 0; i = prev[i]!) onRun.add(i)
+    const parts: (typeof numbered)[] = [[]]
     numbered.forEach((p, i) => {
-      if (!onRun.has(i)) drop.add(p.entry)
+      // One, then two, after three entries or more: the next part of the book.
+      if (p.spelled && p.value === 1 && numbered[i + 1]?.value === 2 && parts.at(-1)!.length >= 3) parts.push([])
+      parts.at(-1)!.push(p)
     })
+    for (const part of parts) {
+      // Longest non-decreasing run (patience sorting with back links).
+      const tails: number[] = []
+      const prev: number[] = []
+      part.forEach((item, i) => {
+        let lo = 0
+        let hi = tails.length
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1
+          if (part[tails[mid]!]!.value! <= item.value!) lo = mid + 1
+          else hi = mid
+        }
+        prev[i] = lo > 0 ? tails[lo - 1]! : -1
+        tails[lo] = i
+      })
+      const onRun = new Set<number>()
+      for (let i = tails.at(-1) ?? -1; i >= 0; i = prev[i]!) onRun.add(i)
+      part.forEach((p, i) => {
+        if (!onRun.has(i)) drop.add(p.entry)
+      })
+    }
   }
   const kept = entries.filter((e) => !drop.has(e))
-  return kept.filter((e, i) => i === 0 || e.title !== kept[i - 1]!.title)
+  // The same number may be spelled in two ways.
+  const key = (e: HeaderOutlineEntry) => {
+    const { word, value, spelled } = parseTitle(e.title)
+    return spelled ? `${word} ${value}` : e.title
+  }
+  return kept.filter((e, i) => i === 0 || key(e) !== key(kept[i - 1]!))
 }
 
 /** One entry per change of title; pages without a title keep the previous section. */
@@ -365,7 +393,8 @@ const editDistanceAtMost1 = (a: string, b: string) => editDistanceAtMost(a, b, 1
 /**
  * OCR'd headers: each misread copy of a word the book repeats (the running title, "perek") becomes that word, so the
  * misreadings do not look like new sections. A word of 4+ letters seen far less often than a word one letter away (two,
- * from 6 letters) is taken as a misreading of it. Short words are left alone: they are mostly numbers.
+ * from 6 letters) is taken as a misreading of it. Short words are left alone: they are mostly numbers. So are numbers in
+ * words: a short chapter seven ("shevi'i") is not a misread long chapter four ("revi'i").
  */
 function mergeMisreadings(split: (string[] | null)[]): (string[] | null)[] {
   const count = new Map<string, number>()
@@ -373,7 +402,7 @@ function mergeMisreadings(split: (string[] | null)[]): (string[] | null)[] {
   const frequent = [...count].filter(([word, n]) => word.length >= 4 && n >= 3).sort((a, b) => b[1] - a[1])
   const canonical = new Map<string, string>()
   for (const [word, n] of count) {
-    if (word.length < 4) continue
+    if (word.length < 4 || isSpelledNumberWord(word)) continue
     const target = frequent.find(([other, m]) => other !== word && m >= Math.max(3, n * 2) && editDistanceAtMost(word, other, word.length >= 6 ? 2 : 1))
     if (target) canonical.set(word, target[0])
   }
@@ -388,7 +417,7 @@ function doubtfulSections(entries: HeaderOutlineEntry[], pageCount: number): boo
   const kinds = new Map<string, number>()
   for (const e of entries) kinds.set(e.title.split(' ')[0]!, (kinds.get(e.title.split(' ')[0]!) ?? 0) + 1)
   if (Math.max(...kinds.values()) < entries.length * 0.75) return true
-  const unnumbered = [...new Set(entries.map((e) => e.title.split(' ').slice(1).join(' ')))].filter((t) => t.length >= 4 && hebrewNumberValue(t) == null)
+  const unnumbered = [...new Set(entries.filter((e) => parseTitle(e.title).value == null).map((e) => e.title.split(' ').slice(1).join(' ')))].filter((t) => t.length >= 4)
   for (let i = 0; i < unnumbered.length; i++)
     for (let j = i + 1; j < unnumbered.length; j++) if (editDistanceAtMost1(unnumbered[i]!, unnumbered[j]!)) return true
   return false
@@ -413,7 +442,7 @@ export function analyzeHeaders(headers: (string | null)[], final = true, ocr = f
     const raw = entriesFrom(sectionTitles)
     if (raw) {
       const entries = inNumberSequence(raw)
-      const numbered = entries.filter((e) => hebrewNumberValue(e.title.split(' ')[1] ?? '') != null).length
+      const numbered = entries.filter((e) => parseTitle(e.title).value != null).length
       if (entries.length && (numbered >= entries.length * 0.7 || entries.length <= withHeader * 0.1) && !doubtfulSections(entries, headers.length))
         return { entries, sure: true }
       offer(entries)

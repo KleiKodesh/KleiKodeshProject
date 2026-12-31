@@ -59,7 +59,7 @@ export const useHostSearchStore = defineStore('hostSearch', () => {
       // Deliberately reuses an open catalog tab rather than adding another: repeated
       // lookups from the host would otherwise pile up tabs the user never asked for.
       // Either way stamp catalogQuery so the page seeds it.
-      const existing = tabStore.tabs.find((t) => t.route === '/books')
+      const existing = tabStore.reachableTabs().find((t) => t.route === '/books')
       if (existing) {
         tabStore.updateTab(existing.id, { catalogQuery: text })
         tabStore.switchTab(existing.id)

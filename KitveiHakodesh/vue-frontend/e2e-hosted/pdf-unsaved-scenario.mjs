@@ -301,4 +301,47 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
       await page.evaluate(() => { window.chrome.webview = window.__rigHadHost })
     }
   }, 120_000)
+
+  // Last: it leaves the side panel open. (The file of a book is where the service has it: here the tab is told so, which needs the stand-in for the host)
+  if (localFileHost) await check('PDF: a HebrewBooks book with its pages edited: Save writes into it in the reader\'s folder, and asks where for one in the app\'s cache', async () => {
+    const [{ turn: before }] = await readPdf(file)
+    /** The book in `folder` opened, its first page turned in the pages panel (a new document, as OCR's text layer makes), and Ctrl+S. */
+    const turnAndSave = async (folder) => {
+      const tab = await open()
+      await page.evaluate(({ id, held, folder }) => {
+        const { tabStore, settingsStore } = window.__khTest
+        settingsStore.hebrewBooksLocalFolder = folder
+        tabStore.updateTabWithoutHistory(id, { localFilePath: undefined, localFileHbBookId: '123', localFileHbBookTitle: 'ספר', localFileHbPath: held })
+        const real = window.__rigRealAction ??= window.__webviewAction
+        window.__rigSavesAs = 0
+        window.__webviewAction = async (name, args) => name === 'savePdfAs' ? (window.__rigSavesAs++, { cancelled: true }) : real(name, args)
+      }, { id: tab, held: file, folder })
+      const pages = button(page, reader.map((l) => l.panel.thumbnails))
+      if (!await pages.count()) await step('the side panel', button(page, reader.map((l) => l.sidePanel)).click({ timeout: 15_000 }))
+      if (!await page.locator('.thumb-check:visible').count()) await step('the pages in it', pages.click({ timeout: 15_000 }))
+      await step('the first page chosen', page.locator('.thumb-check:visible').first().check({ timeout: 15_000 }))
+      await step('the menu', page.locator('.thumbs-status .manage:visible').click({ timeout: 15_000 }))
+      await step('its turn', page.getByText(new RegExp(`^(${reader.map((l) => l.pageManage.rotateRight).join('|')})$`)).filter({ visible: true }).first().click({ timeout: 15_000 }))
+      const isUnsaved = () => page.evaluate((i) => window.__khTest.bookViewStore.unsavedTabIds().includes(i), tab)
+      await waitFor('unsaved', isUnsaved, 15_000)
+      await page.keyboard.press('Control+KeyS')
+      await waitFor('saved, or asked where', async () => !(await isUnsaved()) || await page.evaluate(() => window.__rigSavesAs > 0), 30_000)
+      return { tab, isUnsaved: await isUnsaved(), asked: await page.evaluate(() => window.__rigSavesAs), turn: (await readPdf(file))[0].turn }
+    }
+    const hadFolder = await page.evaluate(() => window.__khTest.settingsStore.hebrewBooksLocalFolder)
+    try {
+      const inFolder = await turnAndSave(path.dirname(file))
+      must(!inFolder.isUnsaved && inFolder.asked === 0 && inFolder.turn === (before + 90) % 360, `in the reader's folder: ${JSON.stringify(inFolder)}, the page was turned ${before}`)
+      must(await page.evaluate((i) => window.__khTest.tabStore.tabs.find((one) => one.id === i).localFileHbBookId, inFolder.tab) === '123', 'the tab left its book')
+      await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), inFolder.tab)
+      const inCache = await turnAndSave(path.join(path.dirname(file), 'ספרים'))
+      must(inCache.isUnsaved && inCache.asked === 1 && inCache.turn === inFolder.turn, `in the cache: ${JSON.stringify(inCache)}`)
+      await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), inCache.tab)
+      await page.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 15_000 })
+      await waitFor('the tab closed', async () => !(await isOpen(inCache.tab)), 15_000)
+      return `turned ${before} -> ${inFolder.turn} in the book's file; asked where for the cache's`
+    } finally {
+      await page.evaluate((folder) => { window.__khTest.settingsStore.hebrewBooksLocalFolder = folder; if (window.__rigRealAction) window.__webviewAction = window.__rigRealAction }, hadFolder)
+    }
+  }, 120_000)
 }

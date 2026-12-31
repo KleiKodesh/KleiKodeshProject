@@ -19,7 +19,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import RecentSearchesDropdown from '@/components/common/RecentSearchesDropdown.vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { hasNativeChromeTabs } from '@/webview-host/bridge'
+import { hasTabStrip } from '@/webview-host/tabMode'
 import { useRecentSearches } from '@/composables/useRecentSearches'
 import { atPartAtCaret, useAtBookSuggestions } from './useAtBookSuggestions'
 import type { FullTextSearchSortOrder } from './fullTextSearchTypes'
@@ -64,7 +64,7 @@ const props = withDefaults(defineProps<{
   sortOptions?: { value: FullTextSearchSortOrder; label: string }[]
   /** Show the sort menu while results still stream in (the page keeps the order stable itself). */
   sortWhileSearching?: boolean
-  /** Suggest library book names for the '@' part being typed (the library search only). */
+  /** Suggest library category and book names for the '@' part being typed (the library search only). */
   suggestAtBooks?: boolean
 }>(), { indexSortOrder: 'catalogOrder', historyKey: 'fts-search' })
 const emit = defineEmits<{
@@ -95,10 +95,10 @@ const optionsBtnRef = ref<HTMLElement | null>(null)
 const recents = useRecentSearches({ key: props.historyKey, onSelect: () => handleSearch() })
 const localQuery = recents.query
 localQuery.value = props.searchQuery
-// Book names for the '@' part being typed; while they show, the recent searches stay closed.
+// Category and book names for the '@' part being typed; while they show, the recent searches stay closed.
 const atBooks = useAtBookSuggestions(localQuery, recents.inputEl)
 watch(atBooks.open, (isOpen) => { if (isOpen) recents.onBlur() })
-/** The caret completes an '@' part: book names, not past queries, are the suggestions. */
+/** The caret completes an '@' part: category and book names, not past queries, are the suggestions. */
 function completingAtPart() {
   const el = recents.inputEl.value
   return !!props.suggestAtBooks && !!el && atPartAtCaret(localQuery.value, el.selectionStart) !== null
@@ -290,9 +290,9 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
         <IconArrowMaximizeVertical20Regular v-if="settingsStore.searchHeadersOnly" />
         <IconArrowMinimizeVertical20Regular v-else />
       </button>
-      <!-- Where a plain click on a result opens (Ctrl/middle-click: the other); only the desktop app has tabs. -->
+      <!-- Where a plain click on a result opens (Ctrl/middle-click: the other); only where there are tabs. -->
       <button
-        v-if="hasNativeChromeTabs"
+        v-if="hasTabStrip()"
         class="bar-btn"
         type="button"
         :title="settingsStore.searchOpenInNewTab ? $t('fullTextSearch.bar.opensNewTab') : $t('fullTextSearch.bar.opensCurrentTab')"
@@ -338,7 +338,7 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
     </div>
 
     <RecentSearchesDropdown :controller="recents" />
-    <RecentSearchesDropdown v-if="suggestAtBooks" :controller="atBooks" :title="$t('fullTextSearch.bar.atBookSuggestions')" :typed="atBooks.typed.value" />
+    <RecentSearchesDropdown v-if="suggestAtBooks" :controller="atBooks" :title="$t('fullTextSearch.bar.atBookSuggestions')" :typed="atBooks.typed.value" :is-folder="atBooks.isCategory" />
     <template #right>
       <!-- Sort dropdown — shown only after results finish streaming in (hidden while
            searching / when there are no results), so it never reorders a partial set. -->

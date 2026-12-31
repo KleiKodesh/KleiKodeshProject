@@ -38,7 +38,7 @@ pub struct Layout {
     pub desktop_dir: PathBuf,
     pub word_startup_dir: PathBuf,
     /// Prefix for every HKCU path: "" normally, a test key in the sandbox.
-    hkcu_prefix: String,
+    pub hkcu_prefix: String,
     pub sandboxed: bool,
 }
 

@@ -7,6 +7,7 @@
  */
 import { folderIndexHitPlaces } from '@/webview-host/bridge'
 import { logError } from '@/utils/errorLog'
+import type { FullTextSearchResult } from '@/features/full-text-search/fullTextSearchTypes'
 
 const NO_POSITIONS: number[] = []
 
@@ -79,9 +80,16 @@ export interface FolderSearchChunk {
   /** Indexed search: the search the chunk's hits came from, and the place of its first hit in that search's order. */
   snippetSource?: FolderSnippetSource
   hitBase?: number
+  /** Per hit its place in that order, when the chunk's hits do not follow each other in it (instead of `hitBase`). */
+  hitIndexes?: Int32Array
+  /** A catalog folder's hits (`FLAG_BOOK`): per hit its line and book ids, as the library search gives them (a note's are virtual). */
+  lineIds?: Float64Array
+  bookIds?: Float64Array
+  /** The place of the chunk's folder in the search: "best match" sorts inside a folder, the folders keep their order. */
+  group?: number
 }
 
-/** The rows' order: as the hits arrived (the default), or best match first (by `relevances`; hits without one after, as they arrived). */
+/** The rows' order: as the hits arrived (the default), or best match first inside each folder (by `relevances`; hits without one after, as they arrived). */
 export type FolderSearchOrder = 'arrival' | 'relevance'
 
 export const FLAG_NOTE = 1
@@ -91,6 +99,8 @@ export const FLAG_PDF_PAGE = 4
 export const FLAG_PENDING = 8
 /** An indexed-search hit whose file changed (or was deleted) since the search: it has no text, its row says so. */
 export const FLAG_FILE_CHANGED = 16
+/** A line of a catalog book (`lineIds`, `bookIds`): its row is the library search's (`bookHitOf`). */
+export const FLAG_BOOK = 32
 const LABEL_SEPARATOR = '\u0001'
 
 export function chunkFromWire(wire: FolderSearchWireChunk): FolderSearchChunk {
@@ -174,6 +184,8 @@ export class FolderSearchResults {
   private freshPaths: Set<string> | null = null
   /** Rows are out of date until `flush()` (a chunk superseded older hits). */
   private dirty = false
+  /** The chunks do not stand in the order of their folders (`group`): the rows do. */
+  private isOutOfOrder = false
   /** Visible row -> global row; null while every hit is a row (no scope, nothing superseded). */
   private rowMap: number[] | null = null
 
@@ -194,6 +206,10 @@ export class FolderSearchResults {
   private pdfPagesLoading = new Set<number>()
   /** Pending hits asked for and not answered yet, by global row. */
   private loading = new Map<number, Promise<void>>()
+  /** The catalog hits shown so far, as the library search's rows take them, by global row. */
+  private bookHits = new Map<number, FullTextSearchResult>()
+  /** Hears each of them when it is made (set by the page: it ties them to the search their rows are marked with). */
+  onBookHit: ((hit: FullTextSearchResult) => void) | null = null
   /** Reads pending hits' snippets (set by the page; none = pending rows stay without text). */
   snippetLoader: FolderSnippetLoader | null = null
   /** Hears every answer (set by the page: it keeps them with the stored search). */
@@ -226,6 +242,7 @@ export class FolderSearchResults {
     this.starts = [0]
     this.decoded.clear()
     this.loaded.clear()
+    this.bookHits.clear()
     this.loading.clear()
     this.pdfPages.clear()
     this.pdfPositions.clear()
@@ -238,6 +255,7 @@ export class FolderSearchResults {
     this.supersededFrom.clear()
     this.freshPaths = null
     this.dirty = false
+    this.isOutOfOrder = false
     this.rowMap = this.inScope || this.order === 'relevance' ? [] : null
     this.unsorted = false
     this.hitsOfFile.clear()
@@ -257,6 +275,8 @@ export class FolderSearchResults {
         if (this.hitsOfFile.has(path)) this.markSuperseded(path, index)
       }
     }
+    // a folder's hits after those of a folder below it (its changed files read again): the rows are put in the folders' order
+    if ((chunk.group ?? 0) < (this.chunks.at(-1)?.group ?? 0)) this.dirty = this.isOutOfOrder = true
     const first = this.totalHits
     this.chunks.push(chunk)
     this.starts.push(first + chunk.count)
@@ -348,10 +368,13 @@ export class FolderSearchResults {
     this.shownHits = 0
     const sorted = this.order === 'relevance'
     this.unsorted = false
-    this.rowMap = this.inScope || this.supersededFrom.size > 0 || sorted ? [] : null
-    /** Per row pushed (sorted order only): its relevance, NaN = none. */
+    this.rowMap = this.inScope || this.supersededFrom.size > 0 || sorted || this.isOutOfOrder ? [] : null
+    /** Per row pushed (sorted order only): its relevance, NaN = none, and its folder's place. */
     const relevance: number[] = []
-    for (let c = 0; c < this.chunks.length; c++) {
+    const groups: number[] = []
+    const inOrder = [...this.chunks.keys()]
+    if (this.isOutOfOrder) inOrder.sort((a, b) => (this.chunks[a]!.group ?? 0) - (this.chunks[b]!.group ?? 0) || a - b)
+    for (const c of inOrder) {
       const chunk = this.chunks[c]!
       const first = this.starts[c]!
       for (let k = 0; k < chunk.count; k++) {
@@ -360,12 +383,15 @@ export class FolderSearchResults {
         this.hitsOfFile.set(path, (this.hitsOfFile.get(path) ?? 0) + 1)
         if (!this.visible(path)) continue
         this.rowMap?.push(first + k)
-        if (sorted) relevance.push(chunk.relevances?.length ? chunk.relevances[k]! : NaN)
+        if (sorted) {
+          relevance.push(chunk.relevances?.length ? chunk.relevances[k]! : NaN)
+          groups.push(chunk.group ?? 0)
+        }
         this.shownFilePaths.add(path)
         this.shownHits++
       }
     }
-    if (sorted && this.rowMap) this.rowMap = sortByRelevance(this.rowMap, relevance)
+    if (sorted && this.rowMap) this.rowMap = sortByRelevance(this.rowMap, relevance, groups)
   }
 
   private isLive(path: string, chunk: number): boolean {
@@ -418,6 +444,23 @@ export class FolderSearchResults {
   /** A PDF page hit of the indexed search: `blockOf` is the 1-based page. */
   isPdfPage(row: number): boolean { return (this.flagsOf(this.globalRow(row)) & FLAG_PDF_PAGE) !== 0 }
   isEndnote(row: number): boolean { return (this.flagsOf(this.globalRow(row)) & FLAG_ENDNOTE) !== 0 }
+  /** A catalog book's hit, as the library search's own rows take it; null for a file's hit. */
+  bookHitOf(row: number): FullTextSearchResult | null {
+    const global = this.globalRow(row)
+    const known = this.bookHits.get(global)
+    if (known) return known
+    const { chunk, hit } = this.locate(global)
+    const c = this.chunks[chunk]!
+    if (!c.lineIds || !c.bookIds) return null
+    // no snippet yet: its line is marked when the row is shown
+    const made: FullTextSearchResult = {
+      lineId: c.lineIds[hit]!, bookId: c.bookIds[hit]!, score: 0, wordDistance: 0, indexPosition: 0,
+      snippetStart: 0, snippetEnd: 0, snippetMarks: [], snippetFlags: 0, snippetContext: -1,
+    }
+    this.bookHits.set(global, made)
+    this.onBookHit?.(made)
+    return made
+  }
   /** An indexed-search hit whose snippet has not come yet (`loadSnippets`). */
   isPending(row: number): boolean { return (this.flagsOf(this.globalRow(row)) & FLAG_PENDING) !== 0 }
   /** An indexed-search hit whose file changed since the search (known once its snippet was asked for): there is no text to show. */
@@ -564,6 +607,8 @@ export class FolderSearchResults {
     end = Math.min(end, this.rowCount)
     const rows: number[] = []
     let source: FolderSnippetSource | undefined
+    /** Rows of another folder's search are asked for after these. */
+    let hasOthers = false
     const highs: number[] = []
     const lows: number[] = []
     for (let row = start; row < end; row++) {
@@ -574,6 +619,7 @@ export class FolderSearchResults {
       const { chunk, hit } = this.locate(global)
       const c = this.chunks[chunk]!
       source ??= c.snippetSource
+      if (c.snippetSource !== source) { hasOthers = true; continue }
       rows.push(global)
       highs.push(c.lineIdHighs?.[hit] ?? 0)
       lows.push(c.lineIdLows?.[hit] ?? 0)
@@ -592,6 +638,7 @@ export class FolderSearchResults {
         const run = positions.slice(k > 0 ? positionEnds[k - 1]! : 0, positionEnds[k]!)
         if (run.length) this.pdfPositions.set(global, run)
       })
+      if (hasOthers) await this.loadPdfPlaces(start, end, pick)
       return true
     } finally {
       if (generation === this.snippetGeneration) for (const global of rows) this.pdfPagesLoading.delete(global)
@@ -650,7 +697,7 @@ export class FolderSearchResults {
     for (const global of rows) {
       const { chunk, hit } = this.locate(global)
       const c = this.chunks[chunk]!
-      hitIndexes.push((c.hitBase ?? 0) + hit)
+      hitIndexes.push(c.hitIndexes?.[hit] ?? (c.hitBase ?? 0) + hit)
       highs.push(c.lineIdHighs?.[hit] ?? 0)
       lows.push(c.lineIdLows?.[hit] ?? 0)
     }
@@ -715,12 +762,12 @@ export class FolderSearchResults {
   }
 }
 
-/** The rows best match first (highest relevance); rows without one (NaN) after, in their order. Sorts an index array only. */
-function sortByRelevance(rows: number[], relevance: number[]): number[] {
+/** The rows best match first (highest relevance) inside each folder (`groups`); rows without one (NaN) after, in their order. Sorts an index array only. */
+function sortByRelevance(rows: number[], relevance: number[], groups: number[]): number[] {
   const order = new Int32Array(rows.length)
   for (let i = 0; i < order.length; i++) order[i] = i
   const key = Float32Array.from(relevance, (r) => (Number.isNaN(r) ? -Infinity : r))
-  order.sort((a, b) => (key[b]! - key[a]!) || (a - b))
+  order.sort((a, b) => (groups[a]! - groups[b]!) || (key[b]! - key[a]!) || (a - b))
   const sorted = new Array<number>(rows.length)
   for (let i = 0; i < order.length; i++) sorted[i] = rows[order[i]!]!
   return sorted

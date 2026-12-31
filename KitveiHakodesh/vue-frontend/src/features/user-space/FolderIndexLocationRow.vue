@@ -1,45 +1,11 @@
 <script setup lang="ts">
-// The index tab's "saved in" line: where a place's indexes are kept, and a change at any time (the existing indexes move there
-// at once, their build goes on).
-import { onMounted, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
+// The index tab's "saved in" line: where a place's indexes are kept, and a change at any time.
 import MessageBanner from '@/components/MessageBanner.vue'
-import { folderIndexGetLocation, folderIndexSetLocation, pickFolder, type FolderIndexLocation, type FolderIndexLocationKind } from '@/webview-host/bridge'
-import { logError } from '@/utils/errorLog'
-import { useFolderIndexes } from './useFolderIndexes'
+import type { FolderIndexLocationKind } from '@/webview-host/bridge'
+import { useFolderIndexLocation } from './useFolderIndexLocation'
 
 const props = defineProps<{ location: FolderIndexLocationKind }>()
-
-const { t } = useI18n()
-const { refresh } = useFolderIndexes()
-const current = ref<FolderIndexLocation | null>(null)
-const moving = ref(false)
-const notice = ref<{ message: string; details: string } | null>(null)
-
-onMounted(async () => {
-  try { current.value = await folderIndexGetLocation(props.location) } catch (e) { logError(`folder index location: read ${props.location}`, e) }
-})
-
-async function move(pick: boolean) {
-  if (moving.value) return
-  let folder = ''
-  if (pick) {
-    folder = (await pickFolder(t('userSpace.folderIndex.location.pickTitle'))) ?? ''
-    if (!folder) return
-  }
-  moving.value = true
-  notice.value = null
-  try {
-    current.value = await folderIndexSetLocation(props.location, folder)
-    if (current.value.moveError) notice.value = { message: t('userSpace.folderIndex.location.moveFailed'), details: current.value.moveError }
-    void refresh()
-  } catch (e) {
-    logError(`folder index location: move ${props.location} to ${folder}`, e)
-    notice.value = { message: t('userSpace.folderIndex.location.changeFailed'), details: e instanceof Error ? e.message : String(e) }
-  } finally {
-    moving.value = false
-  }
-}
+const { current, moving, notice, move } = useFolderIndexLocation(props.location)
 </script>
 
 <template>

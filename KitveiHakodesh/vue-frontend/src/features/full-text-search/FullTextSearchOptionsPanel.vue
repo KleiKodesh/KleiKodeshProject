@@ -24,6 +24,8 @@ const props = defineProps<{
   asCard?: boolean
   /** A page's own second tab beside the options (its content is the "extra" slot), e.g. the user-space index management. */
   extraTabLabel?: string
+  /** The panel first shows that second tab. */
+  startOnExtraTab?: boolean
   /** The page's own yes/no options, under the word order row. */
   pageToggles?: PageToggle[]
   /** The options of the engine the page searches with, when it is not ours. */
@@ -46,7 +48,7 @@ const emit = defineEmits<{
 }>()
 
 type ActiveTab = 'options' | 'extra'
-const activeTab = ref<ActiveTab>(props.searchByMeaning ? 'extra' : 'options')
+const activeTab = ref<ActiveTab>(props.searchByMeaning || props.startOnExtraTab ? 'extra' : 'options')
 
 function selectTab(tab: ActiveTab) {
   activeTab.value = tab

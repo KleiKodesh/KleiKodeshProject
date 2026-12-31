@@ -286,7 +286,7 @@ public sealed partial class SeforimDbCatalogIndex
         IReadOnlyCollection<int>? excludedCategoryIds, CancellationToken ct = default, bool addedForms = true)
     {
         if (categoryIds is { Count: 0 }) return [];
-        var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
+        var tokens = SeforimDbCatalogTextNormalizer.TokenizeCatalogQuery(query);
         if (tokens.Count == 0) return [];
 
         // A reference is held on the index (see TryAcquireIndex), so an idle release or a
@@ -479,7 +479,7 @@ public sealed partial class SeforimDbCatalogIndex
         IReadOnlySet<int>? excludedBookIds = null)
     {
         if (categoryIds is { Count: 0 }) return CatalogOrderedMatches.Empty(this);
-        var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
+        var tokens = SeforimDbCatalogTextNormalizer.TokenizeCatalogQuery(query);
         if (tokens.Count == 0) return CatalogOrderedMatches.Empty(this);
         if (!TryAcquireIndex(out var lease))
         {

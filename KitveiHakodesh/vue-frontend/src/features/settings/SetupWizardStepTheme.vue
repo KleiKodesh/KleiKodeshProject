@@ -6,6 +6,7 @@ import SettingRow from './SettingRow.vue'
 import SliderSetting from './SliderSetting.vue'
 import ThemePicker from './ThemePicker.vue'
 import ThemeBackgroundTintSlider from './ThemeBackgroundTintSlider.vue'
+import ThemeTextBrightnessSlider from './ThemeTextBrightnessSlider.vue'
 
 const settings = useSettingsStore()
 const { appZoom } = storeToRefs(settings)
@@ -16,6 +17,7 @@ const { appZoom } = storeToRefs(settings)
     <ThemePicker />
   </SettingRow>
   <ThemeBackgroundTintSlider />
+  <ThemeTextBrightnessSlider />
   <SliderSetting
     :label="$t('settings.theme.zoom')"
     :model-value="hasAppZoom ? appZoom : 1"

@@ -54,13 +54,18 @@ public sealed class UserSpaceFolderIndexMeta
         return JsonSerializer.Deserialize(File.ReadAllText(file), UserSpaceFolderIndexMetaJsonContext.Default.UserSpaceFolderIndexMeta);
     }
 
-    /// <summary>Written under a temporary name first, then moved over the old file: a crash never leaves half a file.</summary>
+    /// <summary>Written under a temporary name first, then moved over the old file: a crash never leaves half a file. On the disk before the
+    /// move: after a power cut the new name could else hold an empty file, and the index would not open.</summary>
     public void Write(string indexDirectory)
     {
         Directory.CreateDirectory(indexDirectory);
         string file = UserSpaceFolderIndexPaths.MetaFile(indexDirectory);
         string temporary = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(this, UserSpaceFolderIndexMetaJsonContext.Default.UserSpaceFolderIndexMeta));
+        using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+        {
+            JsonSerializer.Serialize(stream, this, UserSpaceFolderIndexMetaJsonContext.Default.UserSpaceFolderIndexMeta);
+            stream.Flush(flushToDisk: true);
+        }
         File.Move(temporary, file, overwrite: true);
     }
 }

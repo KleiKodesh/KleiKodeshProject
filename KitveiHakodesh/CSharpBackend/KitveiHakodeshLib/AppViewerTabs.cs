@@ -264,6 +264,19 @@ namespace KitveiHakodeshLib
         }
 
         /// <summary>
+        /// Set by the host: the page starts in another workspace than the app was closed in. Takes that workspace's saved
+        /// layout (null when it has none) for the windows waiting on screen, and gives back the layout the app was closed with
+        /// ('swapStartupLayout').
+        /// </summary>
+        public Func<string, string> SwapStartupLayout { get; set; }
+
+        private void HandleSwapStartupLayout(JsonElement root, string id)
+        {
+            string next = root.TryGetProperty("next", out var n) ? n.GetString() : null;
+            RaiseOnUi(() => _bridge.Reply(id, new { current = SwapStartupLayout?.Invoke(next ?? "") ?? "" }));
+        }
+
+        /// <summary>
         /// Set by the host: brings the page's app window of this key to the front ('raiseAppWindow': something opened
         /// from outside is shown in a window other than the one the host raised).
         /// </summary>

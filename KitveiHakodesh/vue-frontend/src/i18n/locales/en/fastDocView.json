@@ -67,6 +67,7 @@
   "notesPlaceLeft": "Notes on the left",
   "copyFailed": "Could not copy the selected text.",
   "viewContinuous": "Continuous (no pages)",
+  "setDefaultLookHint": "Every document opens in the view and zoom shown now",
   "ignoreMargins": "Ignore document margins\nUse the regular reading-column width",
   "readError": "Part of the document could not be read",
   "openFailure": {

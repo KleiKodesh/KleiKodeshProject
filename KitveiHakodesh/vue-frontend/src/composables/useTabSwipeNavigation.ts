@@ -67,20 +67,34 @@ const TOUCH_THRESHOLD_PX = 60
 const HORIZONTAL_DOMINANCE_RATIO = 2
 
 /**
- * True when `target` or an ancestor can scroll sideways (overflow-x auto/scroll/overlay and
- * content wider than the box). A gesture that starts over such an element is a scroll,
+ * `target` or its nearest ancestor that can scroll sideways (overflow-x auto/scroll/overlay and
+ * content wider than the box), or null. A gesture that starts over such an element is a scroll,
  * not a navigation swipe — even once the scroller hits its edge mid-gesture.
  */
-export function isInsideHorizontalScroller(target: EventTarget | null): boolean {
+function horizontalScrollerAt(target: EventTarget | null): Element | null {
   let el = target instanceof Element ? target : null
   while (el && el !== el.ownerDocument.documentElement) {
     if (el.scrollWidth > el.clientWidth + 1) {
       const overflowX = el.ownerDocument.defaultView?.getComputedStyle(el).overflowX
-      if (overflowX === 'auto' || overflowX === 'scroll' || overflowX === 'overlay') return true
+      if (overflowX === 'auto' || overflowX === 'scroll' || overflowX === 'overlay') return el
     }
     el = el.parentElement
   }
-  return false
+  return null
+}
+
+/**
+ * The document of a wheel event the desktop host forwarded (AppViewerFocus.cs ForwardHorizontalWheel,
+ * sent when the window's frame holds the focus): it is dispatched on the document itself, which a real
+ * wheel event never is. The page did not receive that gesture, so it did not scroll by itself either.
+ */
+function forwardedTo(event: WheelEvent): Document | null {
+  return event.target instanceof Document ? event.target : null
+}
+
+/** The innermost element under the pointer (`:hover` matches it and its ancestors, in document order). */
+function elementUnderPointer(doc: Document): Element | null {
+  return [...doc.querySelectorAll(':hover')].at(-1) ?? null
 }
 
 // Custom event name used by iframe relays (HtmlViewPage, etc.; the PDF reader draws in the page itself) to
@@ -129,7 +143,8 @@ export function createWheelSwipeHandler(onSwipe: (direction: 'next' | 'previous'
   let accumulatedDeltaX = 0
   let lastWheelTime = 0
   let firedThisGesture = false
-  let gestureIsScroll = false // gesture began over a horizontal scroller — never navigates
+  let gestureIsScroll = false // gesture began over a horizontal scroller, or is a pinch — never navigates
+  let scroller: Element | null = null // the horizontal scroller the gesture began over
   let lastFiredSign = 0 // direction of the last switch (+1 previous / -1 next), for reversal detection
   let prevAbsDeltaX = 0 // |deltaX| of the previous HORIZONTAL event, for the re-strike checks
   let prevPrevAbsDeltaX = 0 // one further back — runt immunity for the re-strike reference
@@ -145,14 +160,23 @@ export function createWheelSwipeHandler(onSwipe: (direction: 'next' | 'previous'
     const deltaX = event.deltaX * unit
     const deltaY = event.deltaY * unit
 
+    const forwarded = forwardedTo(event)
+
     // A long pause invalidates whatever came before — re-arm and drop stale travel.
     if (gap > ACCUM_RESET_GAP_MS) {
       firedThisGesture = false
       accumulatedDeltaX = 0
       // New gesture: decide once whether it belongs to a scrollable element under the pointer.
-      gestureIsScroll = isInsideHorizontalScroller(event.target)
+      scroller = horizontalScrollerAt(forwarded ? elementUnderPointer(forwarded) : event.target)
+      gestureIsScroll = scroller !== null
     }
+    // A trackpad pinch arrives as ctrl+wheel. It zooms, so what was decided at its start ("the page
+    // fits, this is a swipe") is stale by its end: nothing more navigates until the next pause decides
+    // again. As Chromium: a ctrl+wheel can't start a scroll, so never its back swipe
+    // (mouse_wheel_event_queue.cc CanGenerateGestureScroll: EventAction::kPageZoom).
+    if (event.ctrlKey) gestureIsScroll = true
     if (gestureIsScroll) {
+      if (forwarded) scroller?.scrollBy({ left: deltaX })
       accumulatedDeltaX = 0
       return
     }
@@ -274,7 +298,7 @@ export function useTabSwipeNavigation(host: Window = window, windowKey = '') {
   useSwipe(host.document.body, {
     threshold: TOUCH_THRESHOLD_PX,
     onSwipeStart(event) {
-      touchStartedInScroller = isInsideHorizontalScroller(event.target)
+      touchStartedInScroller = horizontalScrollerAt(event.target) !== null
     },
     onSwipeEnd(_event, direction) {
       if (touchStartedInScroller) return

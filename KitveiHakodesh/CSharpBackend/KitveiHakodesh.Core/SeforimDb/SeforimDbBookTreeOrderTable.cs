@@ -57,8 +57,21 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// names the library), so the tables are dropped and rebuilt for the new one - the file never
         /// mixes two libraries.
         /// </summary>
-        private static string CompanionDatabasePath() =>
-            AppFileLocator.ResolveWritablePath("seforim-db-companion.db");
+        private string CompanionDatabasePath() =>
+            AppFileLocator.ResolveWritablePath(_isAdditionalLibrary ? AdditionalLibraryCompanionFileName(_databasePath!) : "seforim-db-companion.db");
+
+        /// <summary>
+        /// An additional library's OWN companion file (its stored related-book pairs, tree order, ...),
+        /// one per library file, named by its full path. Never the main library's: each reader builds
+        /// and reads only its own, so the two never overwrite each other. Its content is checked against
+        /// the library file's stamp like the main one (a replaced file rebuilds it).
+        /// </summary>
+        internal static string AdditionalLibraryCompanionFileName(string libraryPath)
+        {
+            string key = Path.GetFullPath(libraryPath).ToLowerInvariant();
+            byte[] hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key));
+            return "seforim-db-companion-lib-" + Convert.ToHexString(hash, 0, 8).ToLowerInvariant() + ".db";
+        }
 
         /// <summary>
         /// Makes sure the stored tree order exists and matches the library, building it when it

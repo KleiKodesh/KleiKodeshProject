@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { indexesToAdopt, indexesUnusedWithout, searchableRoots } from './userSpaceIndexRules'
+import { indexesToAdopt, indexesUnusedWithout, filterRootsOf } from './userSpaceIndexRules'
 
 const index = (folder: string, more = {}) => ({ folder, phase: 'ready' as const, lastPassUtcMs: 1, connected: true, ...more })
 const never = () => false
@@ -39,15 +39,16 @@ describe('removing a catalog folder', () => {
 })
 
 describe('the search filter lists', () => {
-  const shown = (roots: (string | undefined)[], indexed: string[]) => searchableRoots(roots, (r) => r, indexed)
-  it('indexed folders only, no categories', () => {
-    expect(shown(['D:\\Books', undefined, 'D:\\Notes'], ['D:\\Notes'])).toEqual(['D:\\Notes'])
+  const shown = (roots: (string | undefined)[], indexed: string[]) => filterRootsOf(roots, (r) => r, indexed)
+  it('every computer folder, indexed or not, no categories', () => {
+    expect(shown(['D:\\Books', undefined, 'D:\\Notes'], ['D:\\Notes'])).toEqual(['D:\\Books', 'D:\\Notes'])
   })
   it('a folder inside another listed one is no row of its own', () => {
     expect(shown(['D:\\Books\\A', 'D:\\Books'], ['D:\\Books'])).toEqual(['D:\\Books'])
   })
-  it('an indexed folder inside one without an index is listed', () => {
-    expect(shown(['D:\\Books', 'D:\\Books\\A'], ['D:\\Books\\A'])).toEqual(['D:\\Books\\A'])
+  it('an indexed folder inside one without an index keeps its own row; one without an index does not', () => {
+    expect(shown(['D:\\Books', 'D:\\Books\\A'], ['D:\\Books\\A'])).toEqual(['D:\\Books', 'D:\\Books\\A'])
+    expect(shown(['D:\\Books', 'D:\\Books\\A'], [])).toEqual(['D:\\Books'])
   })
   it('the same folder twice is listed once', () => {
     expect(shown(['D:\\A', 'd:\\a\\'], ['D:\\A'])).toEqual(['D:\\A'])

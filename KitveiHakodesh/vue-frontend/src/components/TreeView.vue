@@ -11,7 +11,7 @@
  * opened or closed above it. Anything else (a new filter, new nodes, a restored
  * shape) is a new list: the scroller is re-created at its start row (`reopenAt`).
  *
- * The search results (filter mode, at most 100 rows with path subtitles) go through
+ * The search results (filter mode, every match, each row its full path) go through
  * the same scroller: one code path for keys, focus and the bar, and rows of any
  * height are what it is built for.
  */
@@ -102,7 +102,7 @@ const activeTree = computed<TreeSearcher>(() => props.searchTree ?? internalTree
 
 const visibleNodes = computed(() =>
   props.filter
-    ? (activeTree.value.search(props.nodes, props.filter, 100) as TreeNodeItem[])
+    ? (activeTree.value.search(props.nodes, props.filter) as TreeNodeItem[])
     : flattenVisible(props.nodes, expanded.value),
 )
 const visibleIndexById = computed(() => new Map(visibleNodes.value.map((n, i) => [n.id, i])))

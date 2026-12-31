@@ -52,7 +52,8 @@ namespace KleiKodesh.Helpers.AddinUpdate
     /// (install folder\KitveiHakodeshService\updates), the same file names
     /// (KleiKodeshSetup-TAG.exe, ".part" while downloading), the same installed-version
     /// stamp, and the same lock file (download.lock, held exclusively for a whole pass). When
-    /// the other one holds the lock, this pass is skipped; a finished download of either is
+    /// the other one holds the lock, a background pass is skipped and one the user asked for waits,
+    /// showing the other's progress; a finished download of either is
     /// picked up by both, because what is ready is always read from disk.
     /// </summary>
     internal static class AddinUpdateClient
@@ -76,8 +77,12 @@ namespace KleiKodesh.Helpers.AddinUpdate
         /// <summary>
         /// Checks GitHub now and downloads a newer installer, so this can take minutes. Never
         /// throws: a failure comes back in <see cref="AddinUpdateStatus.CheckError"/>.
+        /// While another check runs (the app's service): fails, or with <paramref name="waitForOther"/> waits
+        /// for it (the user asked). <paramref name="progress"/> hears the download, ours or the one waited
+        /// for: version ("" while only checking), bytes so far, full size (0: unknown). Any thread.
         /// </summary>
-        public static async Task<AddinUpdateStatus> CheckNow(CancellationToken ct)
+        public static async Task<AddinUpdateStatus> CheckNow(CancellationToken ct, bool waitForOther = false,
+            Action<string, long, long> progress = null)
         {
             string installed = InstalledVersion();
             // Only an installed copy updates: a dev checkout or an unzipped copy must never start an installer.
@@ -85,7 +90,7 @@ namespace KleiKodesh.Helpers.AddinUpdate
                 return new AddinUpdateStatus { CheckError = "updates are checked only by the installed version" };
 
             string error = "";
-            try { await FindOrDownloadAsync(installed, ct).ConfigureAwait(false); }
+            try { await FindOrDownloadAsync(installed, waitForOther, progress, ct).ConfigureAwait(false); }
             catch (Exception ex) { error = ex.Message; }
 
             var ready = UpdateInstallers.ReadyInstaller(DownloadFolder, installed);
@@ -98,26 +103,39 @@ namespace KleiKodesh.Helpers.AddinUpdate
             };
         }
 
-        /// <summary>Starts the downloaded installer. Returns null on success, the reason otherwise.</summary>
-        public static Task<string> Install(CancellationToken ct)
+        /// <summary>
+        /// Checks for an even newer release first (and downloads it, so this can take minutes), then
+        /// starts the newest downloaded installer. A failed check (offline) starts the one already
+        /// here; so does <paramref name="withoutWaiting"/>, at once. Cancelling <paramref name="ct"/>
+        /// starts nothing. Returns null on success, the reason otherwise.
+        /// </summary>
+        public static async Task<string> Install(Action<string, long, long> progress, CancellationToken withoutWaiting, CancellationToken ct)
         {
             string installed = InstalledVersion();
-            if (installed.Length == 0) return Task.FromResult("updates are installed only by the installed version");
+            if (installed.Length == 0) return "updates are installed only by the installed version";
+            using (var check = CancellationTokenSource.CreateLinkedTokenSource(withoutWaiting, ct))
+                await CheckNow(check.Token, waitForOther: true, progress: progress).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             var ready = UpdateInstallers.ReadyInstaller(DownloadFolder, installed);
-            if (ready == null) return Task.FromResult("no update is ready");
+            if (ready == null) return "no update is ready";
             // No arguments, ever: the installer is a release of its own. It asks to close Word itself.
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ready.Value.Path) { UseShellExecute = true });
-            return Task.FromResult<string>(null);
+            return null;
         }
 
-        private static async Task FindOrDownloadAsync(string installed, CancellationToken ct)
+        private static async Task FindOrDownloadAsync(string installed, bool waitForOther,
+            Action<string, long, long> progress, CancellationToken ct)
         {
-            FileStream gate = UpdateInstallers.TryTakeDownloadLock(DownloadFolder);
+            FileStream gate = waitForOther
+                ? await UpdateInstallers.WaitForDownloadLockAsync(DownloadFolder, TimeSpan.FromMinutes(15), progress, ct).ConfigureAwait(false)
+                : UpdateInstallers.TryTakeDownloadLock(DownloadFolder);
             // The service (or another Word) is checking right now; its download lands in the same
             // folder. Reported as not run, so the weekly stamp is not written and the next pass retries.
             if (gate == null) throw new InvalidOperationException(AddinUiLanguage.T("בדיקה אחרת כבר רצה, נסו שוב בעוד כמה דקות", "another check is already running, try again in a few minutes"));
             using (gate)
             {
+                progress?.Invoke("", 0, 0);
+                UpdateInstallers.DeletePartials(DownloadFolder);
                 DeleteInstallers(f => UpdateInstallers.CompareVersions(UpdateInstallers.TagOf(f), installed) <= 0);
 
                 // Tag from the github.com redirect, the installer checked against the release's
@@ -130,11 +148,15 @@ namespace KleiKodesh.Helpers.AddinUpdate
                 if (asset == null) return;
 
                 string target = Path.Combine(DownloadFolder, asset.Name);
-                DeleteInstallers(f => !string.Equals(f, target, StringComparison.OrdinalIgnoreCase));
                 // Already downloaded (by either updater): reused only when its sha256 is the published one.
-                if (OurReleaseFiles.FileMatches(target, asset)) return;
+                if (OurReleaseFiles.FileMatches(target, asset))
+                {
+                    DeleteInstallers(f => !string.Equals(f, target, StringComparison.OrdinalIgnoreCase));
+                    return;
+                }
 
-                string partial = target + ".part";
+                string partial = UpdateInstallers.PartialPath(target, asset.Size);
+                long lastReport = 0;
                 try
                 {
                     using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
@@ -142,10 +164,19 @@ namespace KleiKodesh.Helpers.AddinUpdate
                         // A stalled connection must not hang the pass.
                         timeout.CancelAfter(TimeSpan.FromMinutes(60));
                         // Size and sha256 checked; throws on any mismatch.
-                        await OurReleaseFiles.DownloadCheckedAsync(Http.Value, asset, partial, null, timeout.Token).ConfigureAwait(false);
+                        await OurReleaseFiles.DownloadCheckedAsync(Http.Value, asset, partial, (received, total) =>
+                        {
+                            // At most every 250 ms, not per buffer.
+                            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                            if (progress == null || received > 0 && now - lastReport < System.Diagnostics.Stopwatch.Frequency / 4) return;
+                            lastReport = now;
+                            progress(release.Tag, received, Math.Max(total, 0));
+                        }, timeout.Token).ConfigureAwait(false);
                     }
                     if (File.Exists(target)) File.Delete(target);
                     File.Move(partial, target);
+                    // Only now: a failed download must leave the older ready installer installable.
+                    DeleteInstallers(f => !string.Equals(f, target, StringComparison.OrdinalIgnoreCase));
                 }
                 finally
                 {
@@ -447,6 +478,21 @@ namespace KleiKodesh.Helpers.AddinUpdate
             "גרסה " + version + " מוכנה להתקנה.\nהתוכנית תבקש לסגור את וורד כדי להתקין. להתקין עכשיו?",
             "Version " + version + " is ready to install.\nThe installer will ask to close Word. Install now?");
 
+        // ── progress window ──
+        public static string CheckingForNewer => AddinUiLanguage.T(
+            "בודק אם יש גרסה חדשה עוד יותר...", "Checking for an even newer version...");
+
+        public static string Downloading(string version, int percent) => AddinUiLanguage.T(
+            "מוריד את גרסה " + version + (percent >= 0 ? "\u200F - " + percent + "%" : "\u200F..."),
+            "Downloading version " + version + (percent >= 0 ? "... " + percent + "%" : "..."));
+
+        public static string OpeningInstaller => AddinUiLanguage.T("פותח את המתקין...", "Opening the installer...");
+
+        public static string InstallWithoutWaiting(string version) => AddinUiLanguage.T(
+            "התקן את גרסה " + version + " בלי לחכות", "Install version " + version + " without waiting");
+
+        public static string Cancel => AddinUiLanguage.T("ביטול", "Cancel");
+
         public static string NoLongerAvailable => AddinUiLanguage.T(
             "העדכון כבר הותקן או שאינו זמין יותר.",
             "This update was already installed or is no longer available.");
@@ -484,13 +530,22 @@ namespace KleiKodesh.Helpers.AddinUpdate
 
     /// <summary>
     /// The ribbon update button's click: re-read what is ready (the button may be stale),
-    /// ask the user, and start the downloaded installer (which itself asks
-    /// to close Word).
+    /// ask the user, check for an even newer release (downloading it first), and start the
+    /// installer (which itself asks to close Word).
     /// </summary>
     internal static class AddinUpdateInstall
     {
+        // Open while the check / download before an install runs. Touched on the UI thread only.
+        private static AddinUpdateProgressWindow _progress;
+
         public static void PromptAndInstall()
         {
+            if (_progress != null)
+            {
+                _progress.Activate();
+                return;
+            }
+
             // The item was drawn from a cached read. Read again: an update installed from the
             // app, or one that is not newer than the installed version, is no longer offered
             // (and the same re-read drops the ribbon item).
@@ -506,19 +561,27 @@ namespace KleiKodesh.Helpers.AddinUpdate
                 != WinForms.DialogResult.Yes)
                 return;
 
-            // Off the UI thread, so Word never waits on the disk. Only the failure message comes back to the UI thread.
+            var window = new AddinUpdateProgressWindow(version);
+            _progress = window;
+            // Cancelled: the next click starts afresh, also while the old check is still ending.
+            window.FormClosed += (_, __) => { if (_progress == window) _progress = null; };
+            window.ShowOverWord();
+            // Off the UI thread, so Word never waits on the network or the disk. Only the failure message comes back to the UI thread.
             Task.Run(async () =>
             {
                 string error;
                 try
                 {
-                    using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
-                        error = await AddinUpdateClient.Install(timeout.Token).ConfigureAwait(false);
+                    error = await AddinUpdateClient.Install(
+                        (v, received, total) => AddinUpdateState.PostToUi(() => window.ShowDownload(v, received, total)),
+                        window.WithoutWaiting, window.Cancelled).ConfigureAwait(false);
                 }
+                catch (OperationCanceledException) when (window.Cancelled.IsCancellationRequested) { error = null; }
                 catch (Exception ex) { error = ex.Message; }
 
                 AddinUpdateState.PostToUi(() =>
                 {
+                    window.Finish();
                     AddinUpdateState.Reload();
                     if (error != null)
                         Show(AddinUpdateText.InstallFailed(error), WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Warning);
@@ -530,6 +593,132 @@ namespace KleiKodesh.Helpers.AddinUpdate
             WinForms.MessageBox.Show(text, KleiKodesh.Ribbon.AddinText.Label("Update"), buttons, icon,
                 WinForms.MessageBoxDefaultButton.Button1,
                 AddinUiLanguage.IsEnglish ? 0 : WinForms.MessageBoxOptions.RtlReading | WinForms.MessageBoxOptions.RightAlign);
+    }
+
+    /// <summary>
+    /// The small window over Word from "install" until the installer opens: what is happening now, the
+    /// download's percentage, "install the downloaded version without waiting", and cancel (closing the
+    /// window is the same). Word stays usable. It has its own taskbar button and no owner: owned by a
+    /// document's window it would vanish with that document while the install goes on. UI thread only.
+    /// </summary>
+    internal sealed class AddinUpdateProgressWindow : WinForms.Form
+    {
+        private readonly WinForms.Label _text;
+        private readonly WinForms.ProgressBar _bar;
+        private readonly WinForms.Button _withoutWaiting, _cancel;
+        private readonly CancellationTokenSource _withoutWaitingSource = new CancellationTokenSource();
+        private readonly CancellationTokenSource _cancelSource = new CancellationTokenSource();
+        private bool _isFinished, _isOpening;
+
+        public CancellationToken WithoutWaiting { get; }
+        public CancellationToken Cancelled { get; }
+
+        public AddinUpdateProgressWindow(string readyVersion)
+        {
+            WithoutWaiting = _withoutWaitingSource.Token;
+            Cancelled = _cancelSource.Token;
+
+            bool rtl = !AddinUiLanguage.IsEnglish;
+            Text = KleiKodesh.Ribbon.AddinText.Label("Update");
+            RightToLeft = rtl ? WinForms.RightToLeft.Yes : WinForms.RightToLeft.No;
+            RightToLeftLayout = rtl;
+            Font = new Font("Segoe UI", 9f);
+            FormBorderStyle = WinForms.FormBorderStyle.FixedDialog;
+            MinimizeBox = MaximizeBox = false;
+            float k;
+            using (Graphics g = CreateGraphics()) k = g.DpiX / 96f;
+            int S(int px) => (int)Math.Round(px * k);
+
+            _text = new WinForms.Label { AutoSize = true, MinimumSize = new Size(S(360), 0), Margin = new WinForms.Padding(0, 0, 0, S(10)) };
+            _bar = new WinForms.ProgressBar { Dock = WinForms.DockStyle.Fill, Height = S(14), RightToLeftLayout = rtl, MarqueeAnimationSpeed = 30, Margin = new WinForms.Padding(0, 0, 0, S(14)) };
+            _withoutWaiting = NewButton(AddinUpdateText.InstallWithoutWaiting(readyVersion), S(84), S(8));
+            _cancel = NewButton(AddinUpdateText.Cancel, S(84), 0);
+            _withoutWaiting.Click += (_, __) =>
+            {
+                _isOpening = true;
+                ShowState(AddinUpdateText.OpeningInstaller, -1);
+                _withoutWaiting.Enabled = _cancel.Enabled = false;
+                // On the pool: what a cancel sets off runs inside it, never on Word's thread.
+                Task.Run(() => _withoutWaitingSource.Cancel());
+            };
+            _cancel.Click += (_, __) => Close();
+
+            var buttons = new WinForms.FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new WinForms.Padding(0), Anchor = WinForms.AnchorStyles.Right };
+            buttons.Controls.Add(_withoutWaiting);
+            buttons.Controls.Add(_cancel);
+            var layout = new WinForms.TableLayoutPanel { AutoSize = true, AutoSizeMode = WinForms.AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 3, Padding = new WinForms.Padding(S(16)) };
+            layout.Controls.Add(_text, 0, 0);
+            layout.Controls.Add(_bar, 0, 1);
+            layout.Controls.Add(buttons, 0, 2);
+            Controls.Add(layout);
+            AutoSize = true;
+            AutoSizeMode = WinForms.AutoSizeMode.GrowAndShrink;
+
+            ShowState(AddinUpdateText.CheckingForNewer, -1);
+        }
+
+        private static WinForms.Button NewButton(string text, int minWidth, int gap) => new WinForms.Button
+        {
+            Text = text, AutoSize = true, MinimumSize = new Size(minWidth, 0), FlatStyle = WinForms.FlatStyle.System,
+            Margin = new WinForms.Padding(0, 0, gap, 0),
+        };
+
+        /// <summary>Opens over Word's window, without blocking Word.</summary>
+        public void ShowOverWord()
+        {
+            StartPosition = WinForms.FormStartPosition.CenterScreen;
+            try
+            {
+                Rectangle word = WordBounds(new IntPtr(Globals.ThisAddIn.Application.ActiveWindow.Hwnd));
+                Location = new Point(word.Left + (word.Width - PreferredSize.Width) / 2, word.Top + (word.Height - PreferredSize.Height) / 2);
+                StartPosition = WinForms.FormStartPosition.Manual;
+            }
+            catch { /* no document window: the middle of the screen */ }
+            Show();
+            Activate();
+        }
+
+        private static Rectangle WordBounds(IntPtr window) =>
+            GetWindowRect(window, out Rect r) && r.Right > r.Left
+                ? Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom)
+                : WinForms.Screen.FromHandle(window).WorkingArea;
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct Rect { public int Left, Top, Right, Bottom; }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr window, out Rect rect);
+
+        /// <summary>The download so far; version "" = still only checking.</summary>
+        public void ShowDownload(string version, long received, long total)
+        {
+            if (_isFinished || _isOpening || IsDisposed) return;
+            if (version.Length == 0) { ShowState(AddinUpdateText.CheckingForNewer, -1); return; }
+            int percent = total > 0 ? (int)Math.Min(100, received * 100 / total) : -1;
+            ShowState(AddinUpdateText.Downloading(version, percent), percent);
+        }
+
+        // percent -1 = unknown: a moving bar.
+        private void ShowState(string text, int percent)
+        {
+            _text.Text = text;
+            _bar.Style = percent < 0 ? WinForms.ProgressBarStyle.Marquee : WinForms.ProgressBarStyle.Continuous;
+            if (percent >= 0) _bar.Value = percent;
+        }
+
+        /// <summary>The installer was started, or starting it failed: the window goes away.</summary>
+        public void Finish()
+        {
+            _isFinished = true;
+            if (!IsDisposed) Close();
+        }
+
+        protected override void OnFormClosed(WinForms.FormClosedEventArgs e)
+        {
+            base.OnFormClosed(e);
+            // Closed by the user: no installer, and the download stops.
+            if (!_isFinished) Task.Run(() => _cancelSource.Cancel());
+        }
     }
 
     // ======================================================================================
@@ -583,6 +772,8 @@ namespace KleiKodesh.Helpers.AddinUpdate
         private bool _isChecking;
         // What the last check-now said (error or "up to date"); "" before any check.
         private string _checkResultText = "";
+        // The running check-now's own line (checking, or the download's percentage).
+        private string _checkingText = "";
 
         public AddinUpdateSettingsSection(Wpf.TextBlock header, Wpf.TextBlock installedText, Wpf.TextBlock statusText, Wpf.Button installButton,
             Wpf.Button checkButton, Wpf.CheckBox turnOff)
@@ -629,12 +820,14 @@ namespace KleiKodesh.Helpers.AddinUpdate
             _checkResultText = "";
             _checkButton.IsEnabled = false;
             _checkButton.Content = AddinUpdateText.Checking;
+            ShowProgress("", 0, 0);
             try
             {
                 // A stalled connection must not leave the button stuck on "Checking..."
                 AddinUpdateStatus status;
                 using (var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(15)))
-                    status = await Task.Run(() => AddinUpdateClient.CheckNow(timeout.Token));
+                    status = await Task.Run(() => AddinUpdateClient.CheckNow(timeout.Token, waitForOther: true,
+                        progress: (v, received, total) => AddinUpdateState.PostToUi(() => ShowProgress(v, received, total))));
                 AddinUpdateState.Reload();
                 _checkResultText = status.CheckError.Length > 0
                     ? AddinUpdateText.Failed(status.CheckError)
@@ -649,6 +842,14 @@ namespace KleiKodesh.Helpers.AddinUpdate
             ShowStatus();
         }
 
+        private void ShowProgress(string version, long received, long total)
+        {
+            if (!_isChecking) return;
+            _checkingText = version.Length == 0 ? AddinUpdateText.Checking
+                : AddinUpdateText.Downloading(version, total > 0 ? (int)Math.Min(100, received * 100 / total) : -1);
+            _statusText.Text = _checkingText; // only the line: no disk read per frame
+        }
+
         private void ShowStatus()
         {
             string installed = AddinUpdateState.InstalledVersion;
@@ -661,7 +862,8 @@ namespace KleiKodesh.Helpers.AddinUpdate
             _checkButton.IsEnabled = !_isChecking && !off;
 
             _statusText.Text =
-                ready.Length > 0 ? AddinUpdateText.Ready(ready)
+                _isChecking ? _checkingText
+                : ready.Length > 0 ? AddinUpdateText.Ready(ready)
                 : off ? AddinUpdateText.TurnedOff
                 : _checkResultText.Length > 0 ? _checkResultText
                 : AddinUpdateText.Idle;

@@ -31,8 +31,7 @@ export function navSidePanelTab(windowKey: string, route: TabRoute): Tab {
   if (existing) return existing.tab
 
   const workspace = useWorkspaceStore()
-  const storageId = workspace.storageId
-  const key = recordKey(storageId, windowKey)
+  const key = recordKey(workspace.storageId, windowKey)
   const tab = reactive<Tab>({ title: '', ...lsGet<SavedStandIns>(key)?.[route], id, route })
   const saving = effectScope(true)
   standIns.set(id, { tab, saving })
@@ -40,8 +39,7 @@ export function navSidePanelTab(windowKey: string, route: TabRoute): Tab {
   // Written at once (sync): the last save of a closing page has no later tick to rely on.
   // A detached scope: the watcher outlives the panel that first asked for the tab.
   saving.run(() => watch(tab, () => {
-    // Switched or deleted workspace, about to reload: nothing may bring its key back.
-    if (workspace.storageId !== storageId) return
+    if (workspace.isLoadedDeleted()) return
     lsSet(key, { ...lsGet<SavedStandIns>(key), [route]: withoutTransientFields(tab) })
   }, { deep: true, flush: 'sync' }))
   return tab

@@ -106,7 +106,7 @@ const checkStates = computed(() =>
 )
 const buildRows = createFilterTreeRows()
 const treeRows = computed(() =>
-  buildRows(treeNodes.value, !props.catalog),
+  buildRows(treeNodes.value, false),
 )
 
 function rowCount(row: FilterTreeRow): number {

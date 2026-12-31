@@ -143,6 +143,107 @@ public sealed class OpenInDefaultAppArgs
     public string? FilePath { get; set; }
 }
 
+/// <summary>Args of <c>explorerList</c> / <c>explorerNearest</c>, and the latter's result ("" = This PC).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerPathArgs { public string? Path { get; set; } }
+
+/// <summary>Result of <c>explorerList</c> (Core ExplorerListing).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerListResult
+{
+    public List<ExplorerEntryResult> Entries { get; set; } = [];
+    public int OtherFiles { get; set; }
+    public string? Error { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerEntryResult
+{
+    public string Name { get; set; } = "";
+    public bool IsFolder { get; set; }
+    public long Size { get; set; }
+    public long ModifiedMs { get; set; }
+    public string TypeName { get; set; } = "";
+    public static ExplorerEntryResult Of(global::KitveiHakodesh.Core.LocalFiles.Explorer.ExplorerEntry e) => new() { Name = e.Name, IsFolder = e.IsFolder, Size = e.Size, ModifiedMs = e.ModifiedMs, TypeName = e.TypeName };
+}
+
+/// <summary>Result of <c>explorerPlaces</c>: quick access folders and drives.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerPlacesResult { public List<ExplorerPlaceResult> Places { get; set; } = []; }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerPlaceResult
+{
+    public string Path { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Kind { get; set; } = "";
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerIconArgs
+{
+    public string? Path { get; set; }
+    public bool IsFolder { get; set; }
+    public int Pixels { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerIconResult
+{
+    public string Key { get; set; } = "";
+    public string? Png { get; set; }
+}
+
+/// <summary>Args of <c>explorerDo</c> (Core ExplorerAction).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerDoArgs
+{
+    public string? Kind { get; set; }
+    public string? Folder { get; set; }
+    public List<string>? Paths { get; set; }
+    public string? Text { get; set; }
+    public int MenuId { get; set; }
+    public int Id { get; set; }
+    public bool Flag { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerDoResult
+{
+    public bool Ok { get; set; }
+    public string? Text { get; set; }
+    public int MenuId { get; set; }
+    public int Version { get; set; }
+    public List<ExplorerMenuItemResult> Items { get; set; } = [];
+    public bool IsWhole { get; set; }
+    public List<ExplorerChangedResult> Names { get; set; } = [];
+}
+
+/// <summary>What became of one name in a watched folder (Core ExplorerChanged).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerChangedResult
+{
+    public string Name { get; set; } = "";
+    public ExplorerEntryResult? Entry { get; set; }
+    public bool IsOther { get; set; }
+    public bool CameOrWent { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerMenuItemResult
+{
+    public int Id { get; set; }
+    public string Label { get; set; } = "";
+    public string Verb { get; set; } = "";
+    public string? IconPng { get; set; }
+    public bool Separator { get; set; }
+    public bool Disabled { get; set; }
+    public bool Checked { get; set; }
+    public bool IsDefault { get; set; }
+    public bool HasSubmenu { get; set; }
+    public int SubmenuKey { get; set; }
+}
+
 /// <summary>Args for <c>deleteNotebookFile</c>: the notebook's .docx under the notebooks folder, to the Recycle Bin or for good.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class DeleteNotebookFileArgs
@@ -326,6 +427,20 @@ public sealed class DbPathArgs
     public string? Path { get; set; }
 }
 
+/// <summary>Result of <c>listSeforimLibraries</c>: the libraries found on this computer.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class SeforimLibrariesResult { public List<SeforimLibraryRow> Libraries { get; set; } = new(); }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class SeforimLibraryRow
+{
+    /// <summary>"otzaria", "zayit", "pardes" or "own".</summary>
+    public string App { get; set; } = "";
+    public string Path { get; set; } = "";
+    /// <summary>The library in use now.</summary>
+    public bool Current { get; set; }
+}
+
 /// <summary>Result for the seforim-DB-path ops. <c>IsCustom</c> = the registry value is
 /// set (user's explicit choice); <c>Restarting</c> = the service restarts to apply the
 /// change (the dev courier respawns it on the next request).</summary>
@@ -429,6 +544,8 @@ public sealed class HbDownloadResult
     public string Path { get; set; } = "";
     public bool NotFound { get; set; }
     public bool NoInternet { get; set; }
+    /// <summary>No source sent anything for too long.</summary>
+    public bool Stalled { get; set; }
     public bool Redownload { get; set; }
     /// <summary>The download was aborted by the user (ביטול) — the caller closes the tab quietly,
     /// no error banner.</summary>
@@ -907,13 +1024,14 @@ public sealed class NakdanVowelizeArgs
     public string? Text { get; set; }
 }
 
-/// <summary>Args for <c>nakdanWordOptions</c>: the word at <see cref="Offset"/> in <see cref="Context"/>
+/// <summary>Args for <c>nakdanWordOptions</c>: the word of <see cref="Length"/> characters at <see cref="Offset"/> in <see cref="Context"/>
 /// (which may carry nikud); the reply is a list of vowelings, most likely first.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class NakdanWordOptionsArgs
 {
     public string? Context { get; set; }
     public int Offset { get; set; }
+    public int Length { get; set; }
 }
 
 /// <summary>The book-view abbreviation tooltip: the candidate that matched (null = none) and its senses.</summary>
@@ -1002,38 +1120,12 @@ public sealed class RemindersListArgs
 }
 
 /// <summary>Args for the lossless PDF compression ops (<c>pdfCompress*</c>): a file or folder path
-/// for start / listFolder, else the job id; <see cref="Result"/> picks the file pdfCompressRead returns.</summary>
+/// for the stream / listFolder, else the job id.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class PdfCompressArgs
 {
     public string? Path { get; set; }
     public string? JobId { get; set; }
-    public bool Result { get; set; }
-}
-
-/// <summary>State of one compression job (Core PdfCompressJobs).</summary>
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class PdfCompressStatusResult
-{
-    public string? JobId { get; set; }
-    public bool Done { get; set; }
-    /// <summary>Compressed, SkippedEncrypted, SkippedSigned, SkippedSmallGain, Failed.</summary>
-    public string? Status { get; set; }
-    public long OriginalBytes { get; set; }
-    public long ResultBytes { get; set; }
-    public double SavedPercent { get; set; }
-    public int ImagesReencoded { get; set; }
-    public int DuplicatesMerged { get; set; }
-    public long ElapsedMs { get; set; }
-    public string? BackupPath { get; set; }
-    public string? Error { get; set; }
-}
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class PdfCompressBytesResult
-{
-    public byte[]? Bytes { get; set; }
-    public string? Error { get; set; }
 }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]

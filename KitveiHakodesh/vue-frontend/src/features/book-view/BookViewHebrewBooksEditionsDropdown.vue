@@ -9,14 +9,18 @@
  * the outline entry for the section the reader is in now — read at click time, so it is
  * wherever they scrolled to, not where they were when the book opened.
  *
+ * A split button when a scan of the book is on this computer (the Talmud scan or one of the
+ * reader's own items): the icon opens it - the last one used - and the chevron opens the list.
+ * With none it is one plain button that opens the list.
+ *
  * The button shows in every book (see `hasHebrewBooksEditions` in the toolbar): with no
  * catalog suggestions it still lists the reader's own items and the add options. It hosts
  * the "add from HebrewBooks" search window, which outlives the closed panel. It is collapsible: in
  * the toolbar's "more" menu it is a row whose list opens as a submenu (moreMenuRow).
  */
-import { ref, computed, inject, defineComponent, h } from 'vue'
+import { ref, computed, defineComponent, h } from 'vue'
 import { IconDocumentPdf20Regular as IconHebrewBooks } from '@iconify-prerendered/vue-fluent'
-import { useDropdownClose } from '@/composables/useDropdownClose'
+import ToolbarSplitDropdown from '@/components/ToolbarSplitDropdown.vue'
 import BookViewHebrewBooksPicker from './BookViewHebrewBooksPicker.vue'
 import BookViewHebrewBooksAddDialog from './BookViewHebrewBooksAddDialog.vue'
 import { userItemAsEdition } from './useBookEditionOpen'
@@ -41,22 +45,16 @@ const { t } = useI18n()
 
 // ── Open / close ──────────────────────────────────────────────────────────────
 
-const isOpen = ref(false)
-const dropdownRef = ref<HTMLElement | null>(null)
-const toggleButtonRef = ref<HTMLElement | null>(null)
+const dropdownRef = ref<InstanceType<typeof ToolbarSplitDropdown> | null>(null)
 
-function setOpen(value: boolean) {
-  isOpen.value = value
-  emit('open-change', value)
+function closeList() {
+  dropdownRef.value?.close()
 }
 
-const { justClosed } = useDropdownClose(dropdownRef, () => setOpen(false), {
-  toggleButton: toggleButtonRef,
-})
-
-function toggleOpen() {
-  if (justClosed.value) return
-  setOpen(!isOpen.value)
+/** The icon: the scan on this computer in one click; with none, the list. */
+function onMainClick(event: MouseEvent) {
+  if (!quickScan.value) dropdownRef.value?.toggleOpen()
+  else quickScan.value.open(isOther(event))
 }
 
 // ── Add from HebrewBooks ─────────────────────────────────────────────────────
@@ -66,18 +64,23 @@ const userEditionsStore = useUserEditionsStore()
 const isAddDialogOpen = ref(false)
 
 function openAddDialog() {
-  setOpen(false)
+  closeList()
   isAddDialogOpen.value = true
 }
 
 /** Saves the pick as this book's user item, then opens it at the current section. */
 async function onAddHebrewBook(book: HebrewBook) {
   isAddDialogOpen.value = false
-  const row = await userEditionsStore.addHebrewBook(paneNavigation.activeTab.bookId ?? 0, String(book.id), book.title)
-  if (row) choices.openHebrewBooksEdition(userItemAsEdition(row))
+  const bookId = paneNavigation.activeTab.bookId ?? 0
+  const row = await userEditionsStore.addHebrewBook(bookId, String(book.id), book.title)
+  if (!row) return
+  userEditionsStore.rememberScan(bookId, row.id)
+  openHebrewBooksEdition(userItemAsEdition(row))
 }
 
-const choices = useBookEditionsChoices(() => props.editions, () => props.talmudPdfPath, () => setOpen(false))
+const { quickScan, isOther, openHebrewBooksEdition } = useBookEditionsChoices(() => props.editions, () => props.talmudPdfPath, closeList)
+/** The toolbar's fit asks: with a scan this is a split button, and it stays on the bar longer. */
+const hasLocalScan = computed(() => !!quickScan.value)
 
 /** Asked of the toolbar: its question and the download outlive this list. */
 function downloadTalmud() {
@@ -106,28 +109,24 @@ const MenuBody = defineComponent({
 function moreMenuRow(): ContextMenuItem {
   return { type: 'submenu', label: t('bookView.hebrewBooks.title'), icon: IconHebrewBooks, items: [], component: MenuBody }
 }
-defineExpose({ moreMenuRow })
-
-const dropdownPositionClass = computed(() => "dropdown-top")
-
+defineExpose({ moreMenuRow, hasLocalScan })
 </script>
 
 <template>
   <div class="editions-wrapper">
-    <button
-      ref="toggleButtonRef"
-      class="editions-toggle"
-      :class="{ active: isOpen }"
-      :title="$t('bookView.hebrewBooks.title')"
-      :aria-label="$t('bookView.hebrewBooks.title')"
-      @click="toggleOpen"
+    <ToolbarSplitDropdown
+      ref="dropdownRef"
+      wide
+      :active="false"
+      :single="!quickScan"
+      :main-title="quickScan ? $t('bookView.hebrewBooks.openScan', { title: quickScan.title }) : $t('bookView.hebrewBooks.title')"
+      :options-title="$t('bookView.hebrewBooks.title')"
+      @toggle="onMainClick"
+      @open-change="emit('open-change', $event)"
     >
-      <IconHebrewBooks />
-    </button>
-
-    <div v-if="isOpen" ref="dropdownRef" class="editions-dropdown" :class="dropdownPositionClass">
-      <BookViewHebrewBooksPicker :editions="editions" :talmud-pdf-path="talmudPdfPath" :talmud-pdf-downloadable="talmudPdfDownloadable" @download-talmud="downloadTalmud" @picked="setOpen(false)" @add-hebrew-book="openAddDialog" />
-    </div>
+      <template #icon><IconHebrewBooks /></template>
+      <BookViewHebrewBooksPicker :editions="editions" :talmud-pdf-path="talmudPdfPath" :talmud-pdf-downloadable="talmudPdfDownloadable" @download-talmud="downloadTalmud" @picked="closeList" @add-hebrew-book="openAddDialog" />
+    </ToolbarSplitDropdown>
     <BookViewHebrewBooksAddDialog
       v-if="isAddDialogOpen"
       :initial-term="paneNavigation.activeTab.title"
@@ -141,55 +140,4 @@ const dropdownPositionClass = computed(() => "dropdown-top")
 .editions-wrapper {
   position: relative;
 }
-
-/* ── Toggle button — inherits toolbar button styles from main.css ── */
-.editions-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  /* The toolbar's button size — the overflow arithmetic charges every control one of these. */
-  width: var(--toolbar-button-size);
-  height: var(--toolbar-button-size);
-  padding: 6px;
-  border-radius: 4px;
-  flex-shrink: 0;
-}
-.editions-toggle.active {
-  color: var(--accent-color);
-}
-
-/* ── Dropdown panel ── */
-.editions-dropdown {
-  position: absolute;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
-  z-index: 100;
-  overflow: hidden;
-  /* the toolbar's grab cursor is inherited by what hangs off it; dragging belongs to the bar only */
-  cursor: default;
-}
-
-/* ── Positioning based on toolbar position ── */
-.dropdown-top {
-  top: calc(100% + 4px);
-  inset-inline-start: 0;
-}
-
-.dropdown-bottom {
-  bottom: calc(100% + 4px);
-  inset-inline-start: 0;
-}
-
-.dropdown-left {
-  top: 0;
-  inset-inline-end: calc(100% + 4px);
-}
-
-.dropdown-right {
-  top: 0;
-  inset-inline-start: calc(100% + 4px);
-}
-
 </style>

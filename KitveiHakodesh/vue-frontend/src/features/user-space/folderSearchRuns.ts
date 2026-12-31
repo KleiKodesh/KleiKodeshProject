@@ -28,6 +28,8 @@ export interface ActiveFolderRun {
   background: boolean
   /** The owner's results: a tab that attaches starts from what they hold. */
   results: FolderSearchResults
+  /** What its catalog folders' rows are marked with. */
+  matcher: () => Uint8Array | null
   listeners: Set<FolderRunListener>
   /** Stops the search (the owner keeps what it found, stored). */
   abort(): Promise<void>

@@ -181,10 +181,11 @@ namespace KitveiHakodeshLib
         // Installs, repairs or starts the service when it is not there (see the launcher).
         private KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher _serviceLauncher;
         private LocalFileHandler _localFile;
+        private FileExplorerHandler _fileExplorer;
         private HebrewBooksHandler _hb;
         private KitveiHakodeshLib.WebSites.WebSitesFrameHeaderStripper _webSites;
         private string _dbInjectionScriptId;
-        // The one-shot script carrying the launch files' open events (InjectStartupOpenEventsAsync).
+        // The one-shot script carrying the launch files' open events and workspace (InjectStartupOpenEventsAsync).
         private string _startupEventsScriptId;
 
         // File paths queued before the Vue app has finished mounting.
@@ -205,7 +206,7 @@ namespace KitveiHakodeshLib
         private RecentLocationLink _pendingRecentLocation;
         // A PDF to open at a page, waiting for 'appReady'; only the last is kept.
         private PdfLink _pendingPdf;
-        // A taskbar jump list workspace waiting for 'appReady'; only the last is kept.
+        // A taskbar jump list workspace waiting for the page's start script or, later, 'appReady'; only the last is kept.
         private WorkspaceLink _pendingWorkspace;
         // A "--calendar" launch (the installer's calendar shortcut) waiting for 'appReady'.
         private bool _pendingCalendarWindow;
@@ -656,8 +657,8 @@ namespace KitveiHakodeshLib
 
         /// <summary>
         /// Switches to a workspace (a taskbar jump list task, see <see cref="TaskbarJumpList"/>) as a
-        /// click in the page's workspaces menu does. Queued until 'appReady' like
-        /// <see cref="OpenBookFromHost"/>.
+        /// click in the page's workspaces menu does. On a cold start the page starts in it
+        /// (InjectStartupOpenEventsAsync); one that comes while the page loads waits for 'appReady'.
         /// </summary>
         public void SwitchWorkspaceFromHost(WorkspaceLink link)
         {
@@ -753,13 +754,13 @@ namespace KitveiHakodeshLib
                 if (_webView.CoreWebView2 != null)
                     _webView.CoreWebView2.MemoryUsageTargetLevel =
                         CoreWebView2MemoryUsageTargetLevel.Normal;
-                // Its FIRST show after the page loaded (Word pane on a cold start) gets focus:
-                // FocusWebContent on NavigationCompleted skipped it while hidden. Only once, or
+                // Its FIRST show after the page loaded gets focus:
+                // FocusLoadedContent on NavigationCompleted skipped it while hidden. Only once, or
                 // every pane re-show would take the keyboard from the document.
                 if (!_focusedOnFirstShow && _webView.CoreWebView2 != null)
                 {
                     _focusedOnFirstShow = true;
-                    FocusWebContent();
+                    FocusLoadedContent();
                 }
                 return;
             }
@@ -1153,6 +1154,7 @@ namespace KitveiHakodeshLib
             });
 
             _localFile = new LocalFileHandler(_bridge, _webView);
+            _fileExplorer = new FileExplorerHandler(_bridge);
             _hb = new HebrewBooksHandler(_bridge, _webView, this);
             await InjectStartupOpenEventsAsync();
 
@@ -1189,6 +1191,7 @@ namespace KitveiHakodeshLib
         /// never renders ahead of it. A one-shot script - HandleAppReady removes it, so a later
         /// reload does not open the files again. A file this cannot prepare stays queued for
         /// the normal open on 'appReady', which reports the error.
+        /// The workspace the host was launched with goes the same way, so the page starts in it.
         /// </summary>
         private async Task InjectStartupOpenEventsAsync()
         {
@@ -1200,9 +1203,17 @@ namespace KitveiHakodeshLib
                 events.Add(openEvent);
                 _pendingFilePaths.RemoveAt(i);
             }
-            if (events.Count == 0) return;
+            string script = "";
+            if (events.Count > 0)
+                script += "window.__webviewStartupEvents=" + KitveiHakodeshLib.Bridge.JsonPayloadWriter.ToJson(events) + ";";
+            if (_pendingWorkspace != null)
+            {
+                script += "window.__khsStartWorkspace=" + KitveiHakodeshLib.Bridge.JsonPayloadWriter.ToJson(_pendingWorkspace.WorkspaceId) + ";";
+                _pendingWorkspace = null;
+            }
+            if (script.Length == 0) return;
             _startupEventsScriptId = await _webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
-                "if(window===window.top)window.__webviewStartupEvents=" + KitveiHakodeshLib.Bridge.JsonPayloadWriter.ToJson(events) + ";");
+                "if(window===window.top){" + script + "}");
         }
 
         /// <summary>

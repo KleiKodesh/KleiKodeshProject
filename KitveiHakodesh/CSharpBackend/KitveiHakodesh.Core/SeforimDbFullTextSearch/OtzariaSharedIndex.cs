@@ -165,6 +165,14 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <summary>The background step's stage (<see cref="OtzariaBuildProgress.Stage"/>), "" when idle.</summary>
         public string Stage => _stage;
 
+        /// <summary>Stage "waiting" is for the library's file (another program writes it), not for the index's update lock.</summary>
+        public bool WaitsForLibrary => _waitsForLibrary;
+        private volatile bool _waitsForLibrary;
+
+        /// <summary>Time left of the stage "indexing"; null when it cannot be measured (yet).</summary>
+        public int? EtaSeconds => _eta.SecondsLeft;
+        private readonly Common.ProgressEta _eta = new Common.ProgressEta();
+
         public long Done => Interlocked.Read(ref _done);
         public long Total => Interlocked.Read(ref _total);
 
@@ -247,11 +255,14 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     // another program writing the database right now: not read half-written
                     while (!SeforimDbReadiness.IsReadyToIndex(_db, out string why))
                     {
+                        _waitsForLibrary = true;
                         _stage = "waiting";
                         Changed();
                         _log(FtsIndexLogLevel.Information, "FTS (Otzaria's index): waiting for the seforim DB - " + why, null);
                         if (ct.WaitHandle.WaitOne(TimeSpan.FromMinutes(1))) return;
                     }
+                    _waitsForLibrary = false;
+                    _stage = "";
                     Directory.CreateDirectory(_dir);
                     var progress = new Progress(this);
                     // one step per folder in this process too (the update lock is the processes' rule; two
@@ -373,6 +384,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 _owner._stage = p.Stage;
                 Interlocked.Exchange(ref _owner._done, p.Done);
                 Interlocked.Exchange(ref _owner._total, p.Total);
+                if (p.Stage == "indexing") _owner._eta.Report(p.Done, p.Total);
                 // a full build empties the index first: not searchable until it is done
                 if (p.Stage == "indexing" && p.Done == 0) { _owner._built = false; _owner.DropReader(); }
                 _owner.Changed();

@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
  */
 
 const db = vi.hoisted(() => new Map<string, unknown>())
-const scope = vi.hoisted(() => ({ storageId: 'default' }))
+const scope = vi.hoisted(() => ({ storageId: 'default', isLoadedDeleted: () => false }))
 
 vi.mock('@/utils/persistence', () => ({
   idbTabsGet: async (key: string) => db.get(key) ?? null,

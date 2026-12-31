@@ -153,6 +153,9 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>The publisher's credit line shown above the book's text (Otzaria `banner` +
         /// `book_banner`, schema 7+), `{title}` already expanded; may hold `[label](url)` links. Null = none.</summary>
         public string? PublisherBanner { get; set; }
+        /// <summary>The user's own file that holds the book's text: Otzaria's personal books keep only the
+        /// path (Word, PDF...), no lines. Null = the text is in the library.</summary>
+        public string? SourceFilePath { get; set; }
     }
 
     /// <summary>A streamed line row — matches { id, lineIndex, content } in fetchRange().</summary>

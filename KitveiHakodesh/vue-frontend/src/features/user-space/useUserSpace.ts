@@ -8,6 +8,7 @@ import { getCategoryContents, getCategoryChain } from '@/webview-host/seforimApi
 import { summaryBook } from '@/stores/bookSummaries'
 import type { BookRow } from '@/webview-host/queries.types'
 import { t } from '@/i18n'
+import { catalogFolderPath } from './catalogPaths'
 
 /**
  * UserSpace as a catalog-shaped tree, so the catalog's own views render it.
@@ -136,6 +137,8 @@ export function useUserSpace() {
   const catalogNodes = new Map<number, CategoryNode>()
   const catalogLoads = new Map<number, Promise<void>>()
   let wholeCatalogNode: CategoryNode | null = null
+  /** Category ids from the top of the catalog down to the folder, by its id, once known. */
+  const catalogChains = new Map<number, number[]>([[WHOLE_CATALOG_ID, []]])
 
   function catalogNode(id: number, parentId: number | null, title: string, level: number, bookCount?: number): CategoryNode {
     let node = catalogNodes.get(id)
@@ -162,6 +165,8 @@ export function useUserSpace() {
           Object.defineProperty(book, 'categoryId', { value: node.id, enumerable: true })
           return book as unknown as BookRow
         })
+        const chain = catalogChains.get(node.id)
+        if (chain) for (const f of contents.folders) catalogChains.set(f.id, [...chain, f.id])
         if (whole) node.bookCount = contents.folders.reduce((sum, f) => sum + (f.bookCount ?? 0), 0)
         setError(node.id, undefined)
         version.value++
@@ -180,14 +185,25 @@ export function useUserSpace() {
   // A category root: its title and count come from Core (the category's chain, then its
   // parent's contents for the count). Asked once per category id.
   const resolvedCategoryIds = new Set<number>()
-  async function resolveCategoryRoot(node: CategoryNode) {
+  const categoryRootReads = new Map<number, Promise<void>>()
+  function resolveCategoryRoot(node: CategoryNode) {
     if (resolvedCategoryIds.has(node.id)) return
     resolvedCategoryIds.add(node.id)
+    categoryRootReads.set(node.id, readCategoryRoot(node))
+  }
+  /** The catalog roots' places in the catalog were read (or could not be): their `searchPathOf` stands. */
+  async function catalogRootsRead(): Promise<void> {
+    void ROOT.value   // asks for the roots not asked for yet
+    await Promise.all(categoryRootReads.values())
+  }
+  async function readCategoryRoot(node: CategoryNode) {
     try {
       const chain = await getCategoryChain(node.id)
       // A category the current database no longer has stays listed (empty) so it can be removed.
       if (!chain.length) return
       node.title = chain[chain.length - 1]!.title
+      catalogChains.set(node.id, chain.map((step) => step.id))
+      version.value++
       const parentId = chain.length > 1 ? chain[chain.length - 2]!.id : null
       node.parentId = parentId
       const parent = await getCategoryContents(parentId)
@@ -233,7 +249,7 @@ export function useUserSpace() {
       return wholeCatalogNode
     }
     const node = catalogNode(root.categoryId, null, root.title, 0)
-    void resolveCategoryRoot(node)
+    resolveCategoryRoot(node)
     return node
   }
 
@@ -352,6 +368,13 @@ export function useUserSpace() {
     return computerPathById.get(node.id)
   }
 
+  /** The folder as the text search names it: its path on disk, or a catalog folder's `catalog:` path (undefined until its place is known). */
+  function searchPathOf(node: CategoryNode): string | undefined {
+    if (!isCatalogNode(node)) return pathOf(node)
+    const chain = catalogChains.get(node.id)
+    return chain && catalogFolderPath(chain)
+  }
+
   /**
    * Walks into a computer folder inside one of the roots, loading each folder on the way so every
    * step shows its own (Hebrew) name. False when no root holds the folder or a step is missing.
@@ -423,6 +446,8 @@ export function useUserSpace() {
     pathKeys,
     restorePathKeys,
     pathOf,
+    searchPathOf,
+    catalogRootsRead,
     path,
     treeItems,
     currentError,

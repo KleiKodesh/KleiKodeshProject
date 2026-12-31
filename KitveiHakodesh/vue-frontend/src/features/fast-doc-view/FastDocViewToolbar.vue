@@ -50,7 +50,7 @@ import BookViewCleanTextCombo from '@/features/book-view/BookViewCleanTextCombo.
 import ToolbarSplitDropdown from '@/components/ToolbarSplitDropdown.vue'
 import ContextMenu, { type ContextMenuItem, type ContextMenuLeafItem } from '@/components/ContextMenu.vue'
 import { choiceItems, submenuRow, useToolbarMoreMenu } from '@/composables/useToolbarMoreMenu'
-import { CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS } from '@/features/book-view/useBookViewToolbarOverflow'
+import { SPLIT_BUTTON_WIDTH_IN_BUTTONS } from '@/features/book-view/useBookViewToolbarOverflow'
 import ToolbarZoomBox from '@/components/ToolbarZoomBox.vue'
 import ToolbarPageBox from '@/components/ToolbarPageBox.vue'
 import PaperDropdown from '@/components/pagedView/PaperDropdown.vue'
@@ -99,6 +99,8 @@ const props = defineProps<{
   flatPages?: boolean
   pagesScroll?: PagedScrollMode
   pagesSpread?: PagedSpreadMode
+  /** The view and zoom shown are what documents open in already ("set as default" is greyed out). */
+  isDefaultLook?: boolean
   /** The read-aloud panel is open (the book view's read aloud, shared). */
   readAloudOpen?: boolean
   /** Drawn inside the notebook ribbon's View tab: one row with how the page looks and Go to, not docked to an edge and not dragged. */
@@ -114,6 +116,7 @@ const emit = defineEmits<{
   toggleIgnoreMargins: []
   toggleFlatPages: []
   togglePagesView: []
+  setDefaultLook: []
   /** A typed page number (the Pages view). */
   goToPage: [page: number]
   setPagesFit: [fit: PagedFit]
@@ -162,6 +165,7 @@ const { fitOptions, viewOption, viewMenuItems, viewMoreMenuRow, fitMoreMenuRow }
   setScroll: mode => emit('setPagesScroll', mode),
   setSpread: mode => emit('setPagesSpread', mode),
   icons: props.embedded ? RIBBON_VIEW_ICONS : undefined,
+  makeDefault: { hint: () => t('fastDocView.setDefaultLookHint'), isDefault: () => !!props.isDefaultLook, set: () => emit('setDefaultLook') },
   flowChoice: () => ({ label: t('fastDocView.viewContinuous'), icon: drawn('viewFlow', IconPagedViewContinuous) }),
 })
 const { moreMenuRow: pagesNumberMoreMenuRow } = usePagesNumberChoices(numberIcons)
@@ -245,7 +249,7 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
   // END (as the PDF's tools, then its file actions): the notes pane, read aloud, other ways to open.
   // The notes split button has the clean-text combo's shape (button + chevron).
-  { key: 'notes', group: 'tools', zone: 'end', width: CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS },
+  { key: 'notes', group: 'tools', zone: 'end', width: SPLIT_BUTTON_WIDTH_IN_BUTTONS },
   { key: 'notes-sync', group: 'tools', zone: 'end' },
   { key: 'read-aloud', group: 'tools', zone: 'end' },
   { key: 'edit-file', group: 'tools', zone: 'end' },

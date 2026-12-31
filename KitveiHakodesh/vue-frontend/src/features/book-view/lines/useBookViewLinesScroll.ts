@@ -24,6 +24,7 @@ import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import { SCROLL_LANDING_GAP_PX, SEARCH_BAR_INSET_PX } from './useBookViewLinesNavigation'
 import { placeCaretAtViewportStart } from './lineCaret'
 import { claimPassageLanding, FLASH_DURATION_MS, flashPassage, LINK_PASSAGE_CLASS } from './linkPassage'
+import { INLINE_NOTE_BODY_SELECTOR, markerBeforeBody } from './lineNotes'
 import { SEARCH_LANDING_CLASS } from './useBookViewLineRenderer'
 
 // ── Props shape accepted by this composable ───────────────────────────────────
@@ -132,6 +133,11 @@ export function useBookViewLinesScroll(
   function centreOn(spot: Element | null | undefined) {
     const element = scroller()?.scrollerElement
     if (!element || !spot) return
+    if (!spot.getClientRects().length) {
+      // In a hidden note text (inlineNoteBodies.css): its marker is the place.
+      const body = spot.closest(INLINE_NOTE_BODY_SELECTOR), line = body?.closest('.line')
+      spot = (body && line && markerBeforeBody(body, line)) || spot
+    }
     const viewportRect = element.getBoundingClientRect()
     // The first line of it: a link's text can be taller than the view, and is read from its start.
     const spotRect = spot.getClientRects()[0] ?? spot.getBoundingClientRect()

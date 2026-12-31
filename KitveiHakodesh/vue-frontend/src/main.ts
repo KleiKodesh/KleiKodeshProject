@@ -18,6 +18,7 @@ import './assets/styles/main.css'
 import './assets/styles/readingColumn.css'
 import './assets/styles/readingToolbar.css'
 import { useWorkspaceStore } from './stores/workspaceStore'
+import { startInLaunchWorkspace } from './stores/switchWorkspaceAndReload'
 import { useTabStore } from './stores/tabStore'
 import { useBookViewStore } from './stores/bookViewStore'
 import { useSettingsStore } from './stores/settingsStore'
@@ -80,8 +81,9 @@ installVueErrorConsole(app)
 // hovered), and a scroller opening deep in a slow list shows the app's loading dots.
 app.use(VueWindowedScroller, { onBarHover: revealScrollbarOnHover, openingIndicator: LoadingAnimation })
 
-// All synchronous — reads from localStorage
 useWorkspaceStore().init()
+await startInLaunchWorkspace()
+// All synchronous — reads from localStorage
 useSettingsStore().init()
 useBookViewStore().init()
 useThemeStore().init()

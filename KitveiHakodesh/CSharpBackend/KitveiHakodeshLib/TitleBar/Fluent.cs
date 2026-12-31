@@ -53,6 +53,21 @@ namespace OfficePaneChrome
                 return Px(8, scale) * 2 + (icon != null ? Px(18, scale) + Px(6, scale) : 0) + TextRenderer.MeasureText(title ?? "", f).Width + Px(6, scale) + Px(12, scale);
         }
 
+        /// <summary>
+        /// The width the selector takes where it may have at most <paramref name="room"/>: what it needs; else with the title cut
+        /// short; else icon and chevron; else the icon alone, 32 dip as a button.
+        /// </summary>
+        public static int SelectorFit(string title, Image icon, float scale, int room)
+        {
+            int want = SelectorWidth(title, icon, scale), bare = SelectorWidth("", icon, scale);
+            if (want <= room) return want;
+            if (bare + Ellipsis(scale) <= room) return room;
+            int both = bare - Px(6, scale);                                 // no title, no gap for one
+            return both <= room ? both : Px(32, scale);
+        }
+
+        static int Ellipsis(float scale) => TextRenderer.MeasureText("\u2026", TitleFontAt((float)Math.Round(14.5 * scale)), Size.Empty, TextFormatFlags.NoPadding).Width;
+
         /// <summary>Paints the selector content into <paramref name="r"/>, centred vertically on <paramref name="line"/>.</summary>
         public static void PaintSelector(Graphics g, Rectangle r, string title, Image icon, Color ink, bool rtl, float scale, int line)
         {
@@ -65,14 +80,16 @@ namespace OfficePaneChrome
                 g.DrawImage(icon, new Rectangle(Next(iconSize), line - iconSize / 2, iconSize, iconSize));
             }
             var f = TitleFontAt((float)Math.Round(14.5 * scale));
+            int room = (rtl ? x - r.Left : r.Right - x) - pad - chev - gap;
+            int full = TextRenderer.MeasureText(title ?? "", f).Width;
+            if (room >= Math.Min(full, Ellipsis(scale)))                    // else too narrow for any of it (SelectorFit)
             {
-                int room = Math.Max(0, (rtl ? x - r.Left : r.Right - x) - pad - chev - gap);
-                int tw = Math.Min(room, TextRenderer.MeasureText(title ?? "", f).Width);
+                int tw = Math.Min(room, full);
                 int th = Px(24, scale);
                 TextRenderer.DrawText(g, title ?? "", f, new Rectangle(Next(tw), line - th / 2, tw, th), ink,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | (rtl ? TextFormatFlags.RightToLeft : 0));
             }
-            Glyph(g, Chevron, new Rectangle(Next(chev), line - chev / 2, chev, chev), ink, Px(10, scale));
+            if ((rtl ? x - r.Left : r.Right - x) >= chev || icon == null) Glyph(g, Chevron, new Rectangle(Next(chev), line - chev / 2, chev, chev), ink, Px(10, scale));
         }
     }
 }

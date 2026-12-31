@@ -36,6 +36,8 @@ const props = defineProps<{
   dockFilterActive?: boolean
   /** A third tab in the options panel (its content: slot "options-extra"). */
   optionsExtraTabLabel?: string
+  /** The clean-page card first shows that third tab. */
+  cardStartsOnExtraTab?: boolean
   /** The page has no filter: the card shows no filter button. */
   noFilter?: boolean
 }>()
@@ -199,7 +201,7 @@ const dockFilterStyle = computed(() => {
             @toggle="emit('toggleFilter')"
           />
         </div>
-        <FullTextSearchOptionsPanel as-card v-bind="optionsBinding.props" v-on="optionsBinding.on" :extra-tab-label="optionsExtraTabLabel">
+        <FullTextSearchOptionsPanel as-card v-bind="optionsBinding.props" v-on="optionsBinding.on" :extra-tab-label="optionsExtraTabLabel" :start-on-extra-tab="cardStartsOnExtraTab">
           <template v-if="$slots['options-extra']" #extra><slot name="options-extra" /></template>
         </FullTextSearchOptionsPanel>
       </PageCard>

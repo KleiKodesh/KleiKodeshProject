@@ -86,9 +86,6 @@
     <!-- The user indexes' registry, ids and path rules (UserSpaceIndex) over the engine's generic peers API live in the
          engine's Kitvei HaKodesh host project (same SQLite / zstd packages as Core). -->
     <ProjectReference Include="..\SeforimLibrarySearchEngine\kitveihakodesh\lib\SeforimDbReading\KitveiHakodesh.SeforimDbReading.csproj" />
-    <!-- PDF page text for the folder indexes and their snippets (PdfText/PdfiumTextExtractor.cs): PDFium, prebuilt by
-         bblanchon/pdfium-binaries; the service ships win-x64, so only runtimes\win-x64\native\pdfium.dll is used. -->
-    <PackageReference Include="bblanchon.PDFium.Win32" Version="160.0.8193" />
   </ItemGroup>
 
   <!-- The dictionary database. Flows into every referencing project's output as Dictionary\Dictionary.db.
@@ -113,6 +110,15 @@
        (SemanticSearch\) needs operators the old minimal build left out. -->
   <ItemGroup>
     <Content Include="Nakdan\Nakdimon.int8.ort">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- PDFium, win-x64, for PDF page text (the folder indexes and their snippets, PdfText/PdfiumTextExtractor.cs), page images
+       and outlines: LlamaIndex's prebuilt DLL, committed (Pdfium\README.md: source, version, why, how to update).
+       Lands beside the exe as pdfium.dll. -->
+  <ItemGroup>
+    <Content Include="Pdfium\pdfium.dll" Link="pdfium.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

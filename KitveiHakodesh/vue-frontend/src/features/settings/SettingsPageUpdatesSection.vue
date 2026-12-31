@@ -31,17 +31,21 @@ const {
   hasCheckedForUpdate,
   hasCheckFailed,
   isInstalling,
+  isInstallingWithoutWaiting,
+  canInstallWithoutWaiting,
   hasInstallFailed,
+  hasInstallerStarted,
   isAutomaticUpdateTurnedOff,
   loadUpdateStatus,
   checkForUpdateNow,
   installUpdate,
+  installWithoutWaiting,
   loadAutomaticUpdateTurnedOff,
   applyAutomaticUpdateTurnedOff,
 } = useSelfUpdate()
 
 const { progress: downloadProgress } = useUpdateDownloadProgress()
-const isDownloading = computed(() => !readyVersion.value && downloadProgress.value.downloadingVersion !== '')
+const isDownloading = computed(() => downloadProgress.value.downloadingVersion !== '')
 
 const isUpdateStatusLoaded = ref(false)
 
@@ -61,6 +65,8 @@ async function applyLibraryUpdateTurnedOff(value: boolean) {
 }
 
 onMounted(async () => {
+  // Said once, not again every time the page opens: the user may have cancelled the installer.
+  if (!isInstalling.value) hasInstallerStarted.value = false
   await Promise.all([loadAutomaticUpdateTurnedOff(), loadUpdateStatus(), loadLibraryUpdateSetting()])
   isUpdateStatusLoaded.value = true
 })
@@ -71,23 +77,23 @@ const { t } = useI18n()
 
 const updateStatusText = computed(() => {
   if (!isUpdateStatusLoaded.value) return t('settings.updates.loading')
-  if (isUpdateStatusUnavailable.value) return t('settings.updates.unavailable')
-  if (readyVersion.value) return updatePromptBody(readyVersion.value)
+  if (isInstallingWithoutWaiting.value && isInstalling.value) return t('settings.updates.openingInstaller')
+  // Before a download's line: the progress of the install just done may still be on its way.
+  if (hasInstallerStarted.value && !isInstalling.value) return t('settings.updates.installerStarted')
   if (isDownloading.value)
     return t('settings.updates.downloading', {
       version: downloadProgress.value.downloadingVersion,
       percent: downloadProgress.value.percent,
     })
-  if (isCheckingForUpdate.value) return t('settings.updates.checking')
+  // Installing checks for an even newer version first.
+  if (isCheckingForUpdate.value || isInstalling.value) return t('settings.updates.checking')
+  if (isUpdateStatusUnavailable.value) return t('settings.updates.unavailable')
   if (hasCheckFailed.value) return t('settings.updates.failed')
+  if (readyVersion.value) return updatePromptBody(readyVersion.value)
   if (hasCheckedForUpdate.value) return t('settings.updates.upToDate')
   if (isAutomaticUpdateTurnedOff.value) return t('settings.updates.off')
   return t('settings.updates.idle')
 })
-
-// Always there, also while automatic updates are turned off (the user can force a check);
-// hidden only once an update is ready (install is the next step).
-const isCheckNowVisible = computed(() => isUpdateStatusLoaded.value && !readyVersion.value)
 </script>
 
 <template>
@@ -110,18 +116,28 @@ const isCheckNowVisible = computed(() => isUpdateStatusLoaded.value && !readyVer
           <div class="updates-progress-fill" :style="{ width: downloadProgress.percent + '%' }" />
         </div>
         <MessageBanner v-if="hasInstallFailed" :message="UPDATE_INSTALL_FAILED" :dismissible="false" />
-        <button
-          v-if="readyVersion"
-          class="settings-btn updates-install-button"
-          :disabled="isInstalling"
-          @click="installUpdate"
-        >
-          {{ UPDATE_INSTALL_LABEL }}
-        </button>
-        <span v-if="isInstalling" class="updates-status-text">{{ $t('settings.updates.waitInstaller') }}</span>
-        <button v-if="isCheckNowVisible" class="settings-btn" :disabled="isCheckingForUpdate" @click="checkForUpdateNow">
-          {{ isCheckingForUpdate ? $t('settings.updates.checkingShort') : $t('settings.updates.checkNow') }}
-        </button>
+        <span v-if="isInstalling && !isInstallingWithoutWaiting" class="updates-status-text">{{ $t('settings.updates.waitInstaller') }}</span>
+        <!-- Check now is always there: also with an update ready, and while automatic updates are off. -->
+        <div v-if="isUpdateStatusLoaded" class="updates-buttons">
+          <button
+            v-if="canInstallWithoutWaiting"
+            class="settings-btn updates-install-button"
+            @click="installWithoutWaiting"
+          >
+            {{ $t('settings.updates.withoutWaiting', { version: readyVersion }) }}
+          </button>
+          <button
+            v-else-if="readyVersion"
+            class="settings-btn updates-install-button"
+            :disabled="isInstalling || isCheckingForUpdate"
+            @click="installUpdate"
+          >
+            {{ UPDATE_INSTALL_LABEL }}
+          </button>
+          <button class="settings-btn" :disabled="isCheckingForUpdate || isInstalling" @click="checkForUpdateNow">
+            {{ isCheckingForUpdate ? $t('settings.updates.checkingShort') : $t('settings.updates.checkNow') }}
+          </button>
+        </div>
       </div>
     </SettingRow>
 
@@ -158,7 +174,11 @@ const isCheckNowVisible = computed(() => isUpdateStatusLoaded.value && !readyVer
       />
     </SettingRow>
 
+    <!-- Mistakes in the text of the library's books: not the same as a problem with the app, below. -->
+    <div class="settings-group-title">{{ $t('settings.errorReports.group') }}</div>
     <SettingsPageErrorReportsRow />
+
+    <div class="settings-group-title">{{ $t('settings.reportProblem.group') }}</div>
     <SettingsPageReportProblemRow />
   </div>
 </template>
@@ -166,11 +186,19 @@ const isCheckNowVisible = computed(() => isUpdateStatusLoaded.value && !readyVer
 <style scoped>
 .updates-status {
   width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 .updates-status-text {
   font-size: 12px;
   line-height: 16px;
   color: var(--text-secondary);
+}
+.updates-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .updates-progress-track {
   height: 4px;

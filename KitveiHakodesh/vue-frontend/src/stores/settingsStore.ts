@@ -1,3 +1,4 @@
+import type { FastDocViewLook } from '@/features/fast-doc-view/fastDocViewDefaultView'
 import type { DtSearchOptions } from '@/features/hebrewbooks/dtSearchQuery'
 import { defineStore } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
@@ -57,6 +58,7 @@ const KEYS = {
   SETTINGS_FAST_DOC_VIEW_IGNORE_MARGINS: 'fastDocView.ignoreMargins',
   SETTINGS_PDF_FLAT_PAGES: 'pdf.flatPages',
   SETTINGS_FAST_DOC_VIEW_FLAT_PAGES: 'fastDocView.flatPages',
+  SETTINGS_FAST_DOC_VIEW_DEFAULT_LOOK: 'fastDocView.defaultLook',
   // the ribbon (was the formatting bar, off by default): a new key so an old saved "off" does not hide it
   SETTINGS_FAST_DOC_VIEW_FORMAT_BAR: 'fastDocView.ribbon',
   SETTINGS_FAST_DOC_VIEW_RIBBON_LAYOUT: 'fastDocView.ribbonLayout',
@@ -86,6 +88,7 @@ const KEYS = {
 
   // App shell / chrome
   SETTINGS_APP_ZOOM: 'app.zoom',
+  SETTINGS_TABS_ENABLED: 'app.tabsEnabled',
   SETTINGS_NEW_TAB_PAGE: 'app.newTabPage',
   SETTINGS_SHOW_CLOCK: 'app.showClock',
   SETTINGS_DATE_BAR_PINNED: 'app.dateBarPinned',
@@ -105,6 +108,8 @@ const KEYS = {
   SETTINGS_KEEP_SCREEN_ON_MODE: 'app.keepScreenOn.mode',
   SETTINGS_KEEP_SCREEN_ON_IDLE_MINUTES: 'app.keepScreenOn.idleMinutes',
   SETTINGS_KEEP_SCREEN_ON_LAST_MODE: 'app.keepScreenOn.lastMode',
+  SETTINGS_KEEP_SCREEN_ON_FOR_AMOUNT: 'app.keepScreenOn.forAmount',
+  SETTINGS_KEEP_SCREEN_ON_FOR_UNIT: 'app.keepScreenOn.forUnit',
 
   // Book-view chrome. These are reader preferences like any other, so they live here
   // and get wiped by reset() — bookViewStore owned them until the settings reset left
@@ -118,6 +123,11 @@ const KEYS = {
   SETTINGS_BOOKS_VIEW: 'books.view',
   SETTINGS_CATALOG_ROOT_ORDER: 'books.rootOrder',
   SETTINGS_USER_SPACE_VIEW: 'userSpace.view',
+  SETTINGS_FILE_EXPLORER_LAST_PATH: 'fileExplorer.lastPath',
+  SETTINGS_FILE_EXPLORER_TREE_WIDTH: 'fileExplorer.treeWidth',
+  SETTINGS_FILE_EXPLORER_TREE_OPEN: 'fileExplorer.treeOpen',
+  SETTINGS_FILE_EXPLORER_VIEW: 'fileExplorer.view',
+  SETTINGS_FILE_EXPLORER_PREVIEW_OPEN: 'fileExplorer.previewOpen',
   SETTINGS_HOME_VIEW: 'home.view',
   SETTINGS_WEBSITES_VIEW: 'websites.view',
   SETTINGS_PDF_FILTERS: 'pdf.pageFilters',
@@ -144,6 +154,7 @@ const KEYS = {
   SETTINGS_FILE_SEARCH_SORT_ORDER: 'fileSearch.sortOrder',
   SETTINGS_ERROR_REPORT_EMAIL: 'errorReport.senderEmail',
 } as const
+import { tabsEnabled } from '@/webview-host/tabMode'
 import { getHbLocalFolderFromRegistry, setHbLocalFolderInRegistry, hasAppZoom, hasNativeChromeTabs, setPageZoom, isVstoEnvironment } from '@/webview-host/bridge'
 import { wordLinkTargetsForOpenBook } from '@/features/book-view/lines/bookWordLinkTargets'
 import { normalizeCopyFlags } from '@/features/book-view/copyFlagExclusivity'
@@ -168,6 +179,9 @@ import { logged } from '@/utils/errorLog'
  * the whole app while it is visible. The idle limit is a separate setting.
  */
 export type KeepScreenOnMode = 'off' | 'always' | 'reading' | 'fullscreen'
+export type KeepScreenOnUnit = 'minutes' | 'hours'
+/** The file explorer page's views, Explorer's own. */
+export type FileExplorerView = 'details' | 'list' | 'tiles' | 'medium' | 'large'
 export type NewTabPage = 'homepage' | 'openfile' | 'hebrewbooks' | 'search'
 /**
  * How the book's lines are laid out: a block per line, or flowing on as one
@@ -263,12 +277,16 @@ const DEFAULTS = {
   dictionaryZoom: 100,
   /** Dictionary source pills the user picked; empty = all sources. */
   dictionarySourceFilter: [] as string[],
+  // Word's pane and the dev browser: tabs, until the reader chooses a single tab (tabMode.ts).
+  tabsEnabled: true,
   newTabPage: 'homepage' as NewTabPage,
   booksView: 'cards' as BooksView,
   /** The catalog's top shelves (category ids) as the user dragged them; empty = the library's own order. */
   catalogRootOrder: [] as number[],
   // The UserSpace page's own view, never linked to the catalog's. Cards by default, like the catalog and home.
   userSpaceView: 'cards' as BooksView,
+  fileExplorerTreeWidth: 220,
+  fileExplorerView: 'details' as FileExplorerView,
   homeView: 'cards' as HomeView,
   // The Websites page's own view, never linked to home's.
   websitesView: 'cards' as HomeView,
@@ -318,6 +336,8 @@ const DEFAULTS = {
   // Flat pages (no shadow around each page), one choice per viewer: the PDF viewer, FastDocView's Pages view, the book's Pages view.
   pdfFlatPages: false,
   fastDocViewFlatPages: false,
+  /** The view and zoom documents open in ("set as default" in the view menu); null = none set. */
+  fastDocViewDefaultLook: null as FastDocViewLook | null,
   /** Editing mode (notebooks): the formatting bar under the toolbar is shown. */
   fastDocViewFormatBar: true,
   /** The notebook ribbon's layout, as Word's: two rows (classic) or one (single line). */
@@ -379,6 +399,8 @@ const DEFAULTS = {
   keepScreenOnMode: 'reading' as KeepScreenOnMode,
   // Let the screen sleep after this many minutes with no scroll, key or click; 0 = never.
   keepScreenOnIdleMinutes: 10,
+  keepScreenOnForAmount: 30,
+  keepScreenOnForUnit: 'minutes' as KeepScreenOnUnit,
 }
 
 /**
@@ -456,6 +478,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const appZoom = ref(DEFAULTS.appZoom)
   const dictionaryZoom = ref(DEFAULTS.dictionaryZoom)
   const dictionarySourceFilter = ref<string[]>([...DEFAULTS.dictionarySourceFilter])
+  tabsEnabled.value = DEFAULTS.tabsEnabled
   const newTabPage = ref<NewTabPage>(DEFAULTS.newTabPage)
   const pdfPageFilters = ref(DEFAULTS.pdfPageFilters)
   /** The theme's colours on HTML pages (the html view's colour mask): its own setting, apart from the PDF's. */
@@ -510,6 +533,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const fastDocViewIgnoreMargins = ref(DEFAULTS.fastDocViewIgnoreMargins)
   const pdfFlatPages = ref(DEFAULTS.pdfFlatPages)
   const fastDocViewFlatPages = ref(DEFAULTS.fastDocViewFlatPages)
+  const fastDocViewDefaultLook = ref(DEFAULTS.fastDocViewDefaultLook)
   const fastDocViewFormatBar = ref(DEFAULTS.fastDocViewFormatBar)
   const fastDocViewRibbonLayout = ref(DEFAULTS.fastDocViewRibbonLayout)
   const fastDocViewAutoSave = ref(DEFAULTS.fastDocViewAutoSave)
@@ -563,8 +587,21 @@ export const useSettingsStore = defineStore('settings', () => {
   const keepScreenOnIdleMinutes = ref(DEFAULTS.keepScreenOnIdleMinutes)
   // The mode F4 turns back on after turning it off. Never 'off'.
   const keepScreenOnLastMode = ref<KeepScreenOnMode>(DEFAULTS.keepScreenOnMode)
-  /** F4: off <-> the last mode that was on. */
+  /**
+   * "Right now": held on until this time (ms), over the mode and the idle limit. Infinity = until stopped,
+   * null = not in use. Never saved, so closing the app ends it.
+   */
+  const keepScreenOnUntil = ref<number | null>(null)
+  // The last length of time chosen for it.
+  const keepScreenOnForAmount = ref(DEFAULTS.keepScreenOnForAmount)
+  const keepScreenOnForUnit = ref<KeepScreenOnUnit>(DEFAULTS.keepScreenOnForUnit)
+  /** F4: off <-> the last mode that was on. While held on "right now", F4 always means off. */
   function toggleKeepScreenOn(): boolean {
+    if (keepScreenOnUntil.value !== null) {
+      keepScreenOnUntil.value = null
+      keepScreenOnMode.value = 'off'
+      return false
+    }
     if (keepScreenOnMode.value === 'off') keepScreenOnMode.value = keepScreenOnLastMode.value
     else keepScreenOnMode.value = 'off'
     return keepScreenOnMode.value !== 'off'
@@ -576,6 +613,12 @@ export const useSettingsStore = defineStore('settings', () => {
   const booksView = ref<BooksView>(DEFAULTS.booksView)
   const catalogRootOrder = ref<number[]>([...DEFAULTS.catalogRootOrder])
   const userSpaceView = ref<BooksView>(DEFAULTS.userSpaceView)
+  // The file explorer page: the last folder ('' = This PC), and its side tree.
+  const fileExplorerLastPath = ref('')
+  const fileExplorerTreeWidth = ref(DEFAULTS.fileExplorerTreeWidth)
+  const fileExplorerTreeOpen = ref(true)
+  const fileExplorerView = ref<FileExplorerView>(DEFAULTS.fileExplorerView)
+  const fileExplorerPreviewOpen = ref(false)
   /** Which layout the home page renders its suggestion cards in. */
   const homeView = ref<HomeView>(DEFAULTS.homeView)
   const websitesView = ref<HomeView>(DEFAULTS.websitesView)
@@ -781,6 +824,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_APP_ZOOM, appZoom)
     loadSetting(KEYS.SETTINGS_DICTIONARY_ZOOM, dictionaryZoom)
     loadSetting(KEYS.SETTINGS_DICTIONARY_SOURCE_FILTER, dictionarySourceFilter)
+    loadSetting(KEYS.SETTINGS_TABS_ENABLED, tabsEnabled)
     const storedNewTabPage = normalizeNewTabPage(lsGet<LegacyNewTabPage>(KEYS.SETTINGS_NEW_TAB_PAGE))
     if (storedNewTabPage != null) newTabPage.value = storedNewTabPage
     loadSetting(KEYS.SETTINGS_PDF_FILTERS, pdfPageFilters)
@@ -821,6 +865,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_IGNORE_MARGINS, fastDocViewIgnoreMargins)
     loadSetting(KEYS.SETTINGS_PDF_FLAT_PAGES, pdfFlatPages)
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_FLAT_PAGES, fastDocViewFlatPages)
+    loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_DEFAULT_LOOK, fastDocViewDefaultLook)
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_FORMAT_BAR, fastDocViewFormatBar)
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_RIBBON_LAYOUT, fastDocViewRibbonLayout)
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_AUTO_SAVE, fastDocViewAutoSave)
@@ -873,6 +918,8 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_LAST_MODE, keepScreenOnLastMode)
     loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_MODE, keepScreenOnMode)
     loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_IDLE_MINUTES, keepScreenOnIdleMinutes)
+    loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_FOR_AMOUNT, keepScreenOnForAmount)
+    loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_FOR_UNIT, keepScreenOnForUnit)
     loadSetting(KEYS.SETTINGS_FILE_SEARCH_SORT_ORDER, fileSearchSortOrder)
     loadSetting(KEYS.SETTINGS_ERROR_REPORT_EMAIL, errorReportSenderEmail)
     loadSetting(KEYS.SETTINGS_CATALOG_ROOT_ORDER, catalogRootOrder)
@@ -880,6 +927,11 @@ export const useSettingsStore = defineStore('settings', () => {
     if (storedBooksView != null) booksView.value = storedBooksView
     const storedUserSpaceView = normalizeBooksView(lsGet<string>(workspaceDisplayKey(KEYS.SETTINGS_USER_SPACE_VIEW)))
     if (storedUserSpaceView != null) userSpaceView.value = storedUserSpaceView
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_LAST_PATH), fileExplorerLastPath)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_TREE_WIDTH), fileExplorerTreeWidth)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_TREE_OPEN), fileExplorerTreeOpen)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_VIEW), fileExplorerView)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_PREVIEW_OPEN), fileExplorerPreviewOpen)
     const storedHomeView = lsGet<HomeView>(workspaceDisplayKey(KEYS.SETTINGS_HOME_VIEW))
     if (storedHomeView === 'list' || storedHomeView === 'cards' || storedHomeView === 'tiles') homeView.value = storedHomeView
     const storedWebsitesView = lsGet<HomeView>(workspaceDisplayKey(KEYS.SETTINGS_WEBSITES_VIEW))
@@ -919,6 +971,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(appZoom, KEYS.SETTINGS_APP_ZOOM, applyCSSVariables)
   persistSetting(dictionaryZoom, KEYS.SETTINGS_DICTIONARY_ZOOM)
   persistSetting(dictionarySourceFilter, KEYS.SETTINGS_DICTIONARY_SOURCE_FILTER)
+  persistSetting(tabsEnabled, KEYS.SETTINGS_TABS_ENABLED)
   persistSetting(newTabPage, KEYS.SETTINGS_NEW_TAB_PAGE, undefined, normalizeNewTabPage)
   persistSetting(pdfPageFilters, KEYS.SETTINGS_PDF_FILTERS)
   persistSetting(htmlPageFilters, KEYS.SETTINGS_HTML_FILTERS)
@@ -954,6 +1007,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(fastDocViewIgnoreMargins, KEYS.SETTINGS_FAST_DOC_VIEW_IGNORE_MARGINS)
   persistSetting(pdfFlatPages, KEYS.SETTINGS_PDF_FLAT_PAGES, applyPdfFlatPages)
   persistSetting(fastDocViewFlatPages, KEYS.SETTINGS_FAST_DOC_VIEW_FLAT_PAGES)
+  persistSetting(fastDocViewDefaultLook, KEYS.SETTINGS_FAST_DOC_VIEW_DEFAULT_LOOK)
   persistSetting(fastDocViewFormatBar, KEYS.SETTINGS_FAST_DOC_VIEW_FORMAT_BAR)
   persistSetting(fastDocViewRibbonLayout, KEYS.SETTINGS_FAST_DOC_VIEW_RIBBON_LAYOUT)
   persistSetting(fastDocViewAutoSave, KEYS.SETTINGS_FAST_DOC_VIEW_AUTO_SAVE)
@@ -993,11 +1047,18 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(keepScreenOnMode, KEYS.SETTINGS_KEEP_SCREEN_ON_MODE)
   persistSetting(keepScreenOnIdleMinutes, KEYS.SETTINGS_KEEP_SCREEN_ON_IDLE_MINUTES)
   persistSetting(keepScreenOnLastMode, KEYS.SETTINGS_KEEP_SCREEN_ON_LAST_MODE)
+  persistSetting(keepScreenOnForAmount, KEYS.SETTINGS_KEEP_SCREEN_ON_FOR_AMOUNT)
+  persistSetting(keepScreenOnForUnit, KEYS.SETTINGS_KEEP_SCREEN_ON_FOR_UNIT)
   persistSetting(fileSearchSortOrder, KEYS.SETTINGS_FILE_SEARCH_SORT_ORDER)
   persistSetting(errorReportSenderEmail, KEYS.SETTINGS_ERROR_REPORT_EMAIL)
   persistSetting(catalogRootOrder, KEYS.SETTINGS_CATALOG_ROOT_ORDER)
   persistInWorkspace(booksView, KEYS.SETTINGS_BOOKS_VIEW)
   persistInWorkspace(userSpaceView, KEYS.SETTINGS_USER_SPACE_VIEW)
+  persistInWorkspace(fileExplorerLastPath, KEYS.SETTINGS_FILE_EXPLORER_LAST_PATH)
+  persistInWorkspace(fileExplorerTreeWidth, KEYS.SETTINGS_FILE_EXPLORER_TREE_WIDTH)
+  persistInWorkspace(fileExplorerTreeOpen, KEYS.SETTINGS_FILE_EXPLORER_TREE_OPEN)
+  persistInWorkspace(fileExplorerView, KEYS.SETTINGS_FILE_EXPLORER_VIEW)
+  persistInWorkspace(fileExplorerPreviewOpen, KEYS.SETTINGS_FILE_EXPLORER_PREVIEW_OPEN)
   persistInWorkspace(homeView, KEYS.SETTINGS_HOME_VIEW)
   persistInWorkspace(websitesView, KEYS.SETTINGS_WEBSITES_VIEW)
 
@@ -1143,6 +1204,7 @@ export const useSettingsStore = defineStore('settings', () => {
     appZoom.value = DEFAULTS.appZoom
     dictionaryZoom.value = DEFAULTS.dictionaryZoom
     dictionarySourceFilter.value = [...DEFAULTS.dictionarySourceFilter]
+    tabsEnabled.value = DEFAULTS.tabsEnabled
     newTabPage.value = DEFAULTS.newTabPage
     pdfPageFilters.value = DEFAULTS.pdfPageFilters
     htmlPageFilters.value = DEFAULTS.htmlPageFilters
@@ -1183,6 +1245,7 @@ export const useSettingsStore = defineStore('settings', () => {
     fastDocViewIgnoreMargins.value = DEFAULTS.fastDocViewIgnoreMargins
     pdfFlatPages.value = DEFAULTS.pdfFlatPages
     fastDocViewFlatPages.value = DEFAULTS.fastDocViewFlatPages
+    fastDocViewDefaultLook.value = DEFAULTS.fastDocViewDefaultLook
     fastDocViewFormatBar.value = DEFAULTS.fastDocViewFormatBar
     fastDocViewRibbonLayout.value = DEFAULTS.fastDocViewRibbonLayout
     fastDocViewAutoSave.value = DEFAULTS.fastDocViewAutoSave
@@ -1218,6 +1281,9 @@ export const useSettingsStore = defineStore('settings', () => {
     keepScreenOnMode.value = DEFAULTS.keepScreenOnMode
     keepScreenOnIdleMinutes.value = DEFAULTS.keepScreenOnIdleMinutes
     keepScreenOnLastMode.value = DEFAULTS.keepScreenOnMode
+    keepScreenOnUntil.value = null
+    keepScreenOnForAmount.value = DEFAULTS.keepScreenOnForAmount
+    keepScreenOnForUnit.value = DEFAULTS.keepScreenOnForUnit
     // Both of these have a persist watcher and a stored key, so leaving them out left the
     // key deleted while the ref kept the old value — memory and disk disagreeing until the
     // next reload.
@@ -1226,6 +1292,11 @@ export const useSettingsStore = defineStore('settings', () => {
     booksView.value = DEFAULTS.booksView
     catalogRootOrder.value = [...DEFAULTS.catalogRootOrder]
     userSpaceView.value = DEFAULTS.userSpaceView
+    fileExplorerLastPath.value = ''
+    fileExplorerTreeWidth.value = DEFAULTS.fileExplorerTreeWidth
+    fileExplorerTreeOpen.value = true
+    fileExplorerView.value = DEFAULTS.fileExplorerView
+    fileExplorerPreviewOpen.value = false
     homeView.value = DEFAULTS.homeView
     websitesView.value = DEFAULTS.websitesView
     applyCSSVariables()
@@ -1240,7 +1311,7 @@ export const useSettingsStore = defineStore('settings', () => {
     divineNameMode, elokimMode, otherNamesSelected, censorOptions, censorCacheKey,
     cleanTextFlags, cleanTextOptions, hiddenWordLinkMarkerBookIds, headerFont, textFont, teamimTextFont, fontSize, fontWeight, headerFontWeight, linePadding, fixedLineHeight,
     commentaryHeaderFont, commentaryTextFont, commentaryFontSize, commentaryFontWeight, commentaryHeaderFontWeight, commentaryLinePadding, wordLinkTooltipFontSize,
-    appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, bookPaper, pageNumberPlace, pageNumberHebrew, pagesNumberPlace, resumeLastRead, editionsOpenMode, relatedSplitView,
+    appZoom, dictionaryZoom, dictionarySourceFilter, tabsEnabled, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, bookPaper, pageNumberPlace, pageNumberHebrew, pagesNumberPlace, resumeLastRead, editionsOpenMode, relatedSplitView,
     showClock,
     dateBarPinned,
     toolbarVisible, toolbarPosition, pdfToolbarPosition,
@@ -1248,6 +1319,7 @@ export const useSettingsStore = defineStore('settings', () => {
     searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy,
     copyStripNikkud, copyStripTeamim, copyStripModernPunctuation, copyCleanFlags,
     fastDocViewIgnoreMargins,
+    fastDocViewDefaultLook,
     pdfFlatPages, fastDocViewFlatPages, fastDocViewFormatBar, fastDocViewRibbonLayout, fastDocViewAutoSave, bookFlatPages,
     copyJoinLines,
     copySourcePosition,
@@ -1278,12 +1350,20 @@ export const useSettingsStore = defineStore('settings', () => {
     selectionToolbarEnabled,
     keepScreenOnMode,
     keepScreenOnIdleMinutes,
+    keepScreenOnUntil,
+    keepScreenOnForAmount,
+    keepScreenOnForUnit,
     toggleKeepScreenOn,
     fileSearchSortOrder,
     errorReportSenderEmail,
     booksView,
     catalogRootOrder,
     userSpaceView,
+    fileExplorerLastPath,
+    fileExplorerTreeWidth,
+    fileExplorerTreeOpen,
+    fileExplorerView,
+    fileExplorerPreviewOpen,
     homeView,
     websitesView,
     init, toggleWordLinkMarkers, toggleWordLinkMarkersForBook,

@@ -40,7 +40,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (lineIds is null || lineIds.Count == 0)
                 return new WordLinkAnchorsResult { Supported = _schemaFacts?.HasLinkAnchorTable ?? true }; // unknown yet: don't tell callers to stop
             if (!CurrentSchema().HasLinkAnchorTable) return new WordLinkAnchorsResult { Supported = false };
-            return ReadWordLinkAnchors(lineIds);
+            return WordLinkAnchorsThroughMap(lineIds);
         }
 
         /// <summary>Inline notes (footnotes) for a batch of lines. Returns Supported=false (and no

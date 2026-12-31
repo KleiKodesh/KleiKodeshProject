@@ -180,6 +180,23 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         }
     }
 
+    /// <summary>The values of <see cref="FtsIndexStatus.Stage"/>; the page has a text for each
+    /// (fullTextSearch.indexStage.*).</summary>
+    public static class FtsIndexStage
+    {
+        public const string Preparing = "preparing";
+        public const string Moving = "moving";
+        public const string Clearing = "clearing";
+        public const string Indexing = "indexing";
+        public const string Extras = "extras";
+        public const string Updating = "updating";
+        public const string Merging = "merging";
+        public const string Finishing = "finishing";
+        public const string WaitingForLibrary = "waitingForLibrary";
+        public const string WaitingForOtherProgram = "waitingForOtherProgram";
+        public const string Retrying = "retrying";
+    }
+
     /// <summary>
     /// Where background indexing stands — what the frontend's indexing overlay renders.
     /// "Chunks" are lines; the names are historical and on the wire, so they stay.
@@ -229,6 +246,16 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// an ETA.</summary>
         public int MergePassesDone { get; set; }
         public int MergePassesExpected { get; set; }
+
+        /// <summary>What the index is doing now (<see cref="FtsIndexStage"/>); "" when nothing.</summary>
+        public string Stage { get; set; } = "";
+
+        /// <summary>Time left of the stage, from its current speed; null when it cannot be measured (yet).</summary>
+        public int? EtaSeconds { get; set; }
+
+        /// <summary><see cref="Failed"/>, because another program keeps rebuilding this folder from another library:
+        /// a rebuild does not help, a folder of its own does.</summary>
+        public bool SharedWithOtherLibrary { get; set; }
 
         /// <summary>Why the index last started building, and when; null if it never has in
         /// this process.</summary>

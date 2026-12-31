@@ -483,6 +483,10 @@ export function applyUserNoteMarkers(content: string, notes: Note[]): string {
 
   while (i < content.length) {
     const ch = content[i]!
+    // Before a note text stored in the line, never in it: it is hidden (inlineNoteBodies.css), and the marker with it.
+    if (ch === '<' && content.startsWith('<i class="footnote"', i)) {
+      while (eventIndex < events.length && events[eventIndex]!.pos === strippedPos) out.push(noteMarker(events[eventIndex++]!))
+    }
     if (ch === '<') { inTag = true; out.push(ch); i++; continue }
     if (ch === '>') { inTag = false; out.push(ch); i++; continue }
     if (inTag) { out.push(ch); i++; continue }

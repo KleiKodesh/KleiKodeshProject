@@ -23,6 +23,11 @@ public static class SeforimDbLibrarySwitcher
     /// <summary>Trims whitespace and surrounding quotes (a pasted "C:\...\seforim.db").</summary>
     public static string NormalizePath(string? rawPath) => (rawPath ?? "").Trim().Trim('"');
 
+    /// <summary>The database a chosen path means: a folder (a portable Otzaria's, say) stands for
+    /// the seforim.db in it, when it has one; anything else is returned as it is.</summary>
+    public static string DatabaseOf(string path) =>
+        path.Length > 0 && Directory.Exists(path) ? OtzariaDbLocation.FindInFolder(path) ?? path : path;
+
     /// <summary>
     /// Validates <paramref name="path"/>, carries annotations over from the current library and
     /// saves the choice. <paramref name="onCarryOverFailed"/> receives an annotation-copy failure,

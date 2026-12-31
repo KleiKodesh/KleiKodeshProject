@@ -1,6 +1,9 @@
 #nullable enable
 using System;
 using System.IO;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 namespace KitveiHakodesh.Core.Updates
@@ -90,6 +93,74 @@ namespace KitveiHakodesh.Core.Updates
             }
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
+        }
+
+        /// <summary>
+        /// The same lock for an install the user asked for: while the other updater holds it (it may be
+        /// downloading the newer release right now), waits for it, at most <paramref name="limit"/>.
+        /// Null when it is still held then, or when the folder cannot be written at all.
+        /// <paramref name="waiting"/> hears the other one's download (version, received, total; "" and
+        /// zeros while it only checks), so the wait shows a real percentage.
+        /// </summary>
+        public static async Task<FileStream?> WaitForDownloadLockAsync(string downloadFolder, TimeSpan limit,
+            Action<string, long, long>? waiting, CancellationToken ct)
+        {
+            DateTime until = DateTime.UtcNow + limit;
+            while (true)
+            {
+                FileStream? held = TryTakeDownloadLock(downloadFolder);
+                if (held != null || DateTime.UtcNow >= until || !IsHeldByOther(downloadFolder)) return held;
+                if (waiting != null)
+                {
+                    var (version, received, total) = RunningDownload(downloadFolder);
+                    waiting(version, received, total);
+                }
+                await Task.Delay(500, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static readonly Regex PartialName =
+            new Regex(@"^KleiKodeshSetup-(.+)\.exe\.(\d+)\.part$", RegexOptions.CultureInvariant);
+
+        /// <summary>Where <paramref name="installer"/> is written while it downloads. Its full size (0: unknown)
+        /// is in the name, so the other updater can tell how far it is (<see cref="RunningDownload"/>).</summary>
+        public static string PartialPath(string installer, long size) => installer + "." + Math.Max(size, 0) + ".part";
+
+        /// <summary>What the holder of the lock is downloading: version, bytes so far, full size (0: unknown); "" when nothing.</summary>
+        public static (string Version, long Received, long Total) RunningDownload(string downloadFolder)
+        {
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(downloadFolder, "KleiKodeshSetup-*.part"))
+                {
+                    Match name = PartialName.Match(System.IO.Path.GetFileName(file));
+                    if (name.Success && long.TryParse(name.Groups[2].Value, out long total))
+                        return (name.Groups[1].Value, new FileInfo(file).Length, total);
+                }
+            }
+            catch (IOException) { /* finished or removed this moment */ }
+            catch (UnauthorizedAccessException) { }
+            return ("", 0, 0);
+        }
+
+        /// <summary>Partial files a crash left behind. Call only while holding the lock.</summary>
+        public static void DeletePartials(string downloadFolder)
+        {
+            foreach (string file in Directory.EnumerateFiles(downloadFolder, "KleiKodeshSetup-*.part"))
+                try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+
+        // A sharing violation (0x80070020), or free again by now: worth another try. Anything else is not.
+        private static bool IsHeldByOther(string downloadFolder)
+        {
+            try
+            {
+                using (new FileStream(System.IO.Path.Combine(downloadFolder, "download.lock"),
+                    FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                    return true;
+            }
+            catch (IOException ex) { return ex.HResult == unchecked((int)0x80070020); }
+            catch (UnauthorizedAccessException) { return false; }
         }
 
         private static int ComponentCount(Version version) =>

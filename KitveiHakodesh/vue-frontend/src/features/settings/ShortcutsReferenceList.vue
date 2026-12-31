@@ -122,7 +122,7 @@ import { useI18n } from 'vue-i18n'
 import { IconEdit16Regular, IconArrowUndo16Regular, IconLockClosed16Regular } from '@iconify-prerendered/vue-fluent'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { ACTIVE_SHORTCUTS, SHORTCUT_GROUPS, SHORTCUTS_BY_ID } from '@/shortcuts/shortcutRegistry'
+import { activeShortcuts, SHORTCUT_GROUPS, SHORTCUTS_BY_ID } from '@/shortcuts/shortcutRegistry'
 import { comboFromEvent, comboKeys, comboProblem, comboText, type Combo } from '@/shortcuts/shortcutCombo'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 
@@ -161,7 +161,7 @@ const groups = computed(() => {
   return SHORTCUT_GROUPS
     .map((g) => ({
       ...g,
-      rows: ACTIVE_SHORTCUTS.filter((d) =>
+      rows: activeShortcuts().filter((d) =>
         d.group === g.id && !(narrow && SIDE_COMMENTARY_IDS.has(d.id)) && matchesQuery(d.id, t(d.label))),
     }))
     .filter((g) => g.rows.length > 0)
