@@ -82,6 +82,7 @@ import type { OcrScript } from './pdfOcrTypes'
 import { findOutlineItem, type OutlineItemLike } from './findOutlineItem'
 import type { CommentaryPanelsControls } from '@/features/book-view/commentary/commentaryPanelButtons'
 import type { CommentarySlot } from '@/features/book-view/bookViewTypes'
+import { useReaderSearchOptions, type OpenedSearch } from '@/composables/useReaderSearchOptions'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
 import { streamedAddressOf } from '@/webview-host/fileStreamWorker'
 import { oneSaveAtATime } from '@/utils/oneSaveAtATime'
@@ -283,7 +284,8 @@ pdf.viewHistory.onRestoreCursorTool((tool) => (handTool.enabled.value = tool ===
 watch(handTool.enabled, (on) => pdf.viewHistory.saveCursorTool(on ? CursorTool.HAND : CursorTool.SELECT), { flush: 'sync' })
 const comments = usePdfComments(pdf, computed(() => tocVisible.value && sideMode.value === 'comments'), notes)
 /** The folder search's query this PDF was opened with, read by that search's rules until the reader edits it. */
-const openedSearch = ref<{ query: string; maxWordDistance: number; requireOrdered: boolean } | null>(null)
+const openedSearch = ref<OpenedSearch | null>(null)
+const searchOptions = useReaderSearchOptions({ opened: openedSearch, stateKey: props.tabId ? `${props.tabId}|${props.filePath ?? props.url}` : null })
 /**
  * The in-document search: done wholly in the service (usePdfDocumentSearch - PDFium, its index beside the app), as
  * FastDocView's; pdf.js only marks the matches on the pages it draws. The typed words are matched in order, next to each
@@ -291,7 +293,7 @@ const openedSearch = ref<{ query: string; maxWordDistance: number; requireOrdere
  */
 const docSearch = usePdfDocumentSearch(pdf, {
   filePath: () => props.filePath ?? props.searchPath ?? null,
-  openedSearchLanguage: (text) => (openedSearch.value?.query.trim() === text.trim() ? openedSearch.value : null),
+  searchOptions,
 })
 const searchResults = usePdfSearchResults(pdf, docSearch)
 const bookmarksOwner = computed(() => pdfBookmarksKey(props.filePath || props.url || ''))
@@ -435,6 +437,8 @@ function onQueryChange(q: string) {
   if (q.trim() !== query.value.trim()) openedSearch.value = null
   query.value = q
 }
+// Emptied by the reader's own change or by the search itself (pages edited): the opened search is over.
+watch(query, (q) => { if (!q.trim()) openedSearch.value = null }, { flush: 'sync' })
 let takenSearch: typeof props.initialSearch = null
 // A folder search's hit opened here: its query in the open bar (like FastDocView), once the document is loaded.
 watch(
@@ -1075,6 +1079,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
         :open-commentary-slots="[]"
         mode="content"
         :query="query"
+        :search-options="searchOptions"
         @close="closeSearch"
         @query-change="onQueryChange"
         @next="docSearch.step('forward')"

@@ -46,7 +46,7 @@ Picking an edition in the editions dropdown (`BookViewHebrewBooksPicker`, `useBo
 
 **SidePanel** (`components/SidePanel.vue`, shared) - the side-panel shell, holding the table of contents. Commentary filters used to share it; they now live in their own panels (see above).
 
-**components/ReadingSearchBar.vue (shared with FastDocView)** - inline search bar. Query input, mode selection, and match navigation.
+**components/ReadingSearchBar.vue (shared with FastDocView)** - inline search bar. Query input, mode selection, search options (`ReadingSearchOptions.vue`: the library search's options dropdown, with the readers' own settings - `composables/useReaderSearchOptions.ts`), and match navigation.
 
 **BookViewRelatedBooksDropdown.vue** - "ספרים קרובים" dropdown in the toolbar. Shows books linked to the current book (SOURCE / TARGUM / COMMENTARY / LINKED) and navigates on click.
 

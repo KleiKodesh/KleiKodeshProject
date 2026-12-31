@@ -20,6 +20,7 @@
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import { resolveParallelPlace } from '@/webview-host/seforimApi'
 import { logged } from '@/utils/errorLog'
+import type { ReaderSearchOptions } from '@/composables/useReaderSearchOptions'
 import { useBookViewSearch } from '../useBookViewSearch'
 import { useLines } from '../lines/useBookViewLinesTable'
 import { createWordLinkTreatments } from '../lines/useWordLinkAnchors'
@@ -58,6 +59,8 @@ export function useSingleCommentary(options: {
   commentaries: StaticCommentaryFilterGroups
   /** The lines the text's opening landing put the panels on (CommentarySyncRegistry): not the reader's move. */
   openingLineIds?: ReadonlySet<number>
+  /** The view's search options. */
+  searchOptions: ReaderSearchOptions
 }) {
   const { isOn } = options
   const showing = computed(() => isOn.value && options.visible.value)
@@ -207,6 +210,8 @@ export function useSingleCommentary(options: {
     activeVersionId: () => null,
     lineCount: () => table.lines.value.length,
     currentLineIndex: () => topLineIndex.value,
+    readQuery: (query) => options.searchOptions.read(query),
+    optionsVersion: () => options.searchOptions.version.value,
   })
 
   // ── Saved state ─────────────────────────────────────────────────────────────

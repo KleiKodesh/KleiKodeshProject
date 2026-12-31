@@ -89,7 +89,7 @@ const hasArrow = (row: TreeRow) => row.kind !== 'quick' && !row.empty
         @mousedown.prevent
       >
         <span class="arrow" :class="{ hidden: !hasArrow(row), loading: row.loading }" @click.stop="hasArrow(row) && toggle(row.path)">
-          <CopiedIcon v-if="hasArrow(row)" :icon="row.expanded ? IconChevronDown16Regular : IconChevronLeft16Regular" />
+          <CopiedIcon v-if="hasArrow(row)" :class="{ 'dir-icon': !row.expanded }" :icon="row.expanded ? IconChevronDown16Regular : IconChevronLeft16Regular" />
         </span>
         <IconDesktop20Regular v-if="row.kind === 'pc'" class="pc-icon" />
         <FileExplorerIcon v-else :path="row.path" is-folder />
@@ -113,7 +113,7 @@ const hasArrow = (row: TreeRow) => row.kind !== 'quick' && !row.empty
         @mousedown.prevent
       >
         <span class="arrow" :class="{ hidden: !hasArrow(rows[index]!), loading: rows[index]!.loading }" @click.stop="hasArrow(rows[index]!) && toggle(rows[index]!.path)">
-          <CopiedIcon v-if="hasArrow(rows[index]!)" :icon="rows[index]!.expanded ? IconChevronDown16Regular : IconChevronLeft16Regular" />
+          <CopiedIcon v-if="hasArrow(rows[index]!)" :class="{ 'dir-icon': !rows[index]!.expanded }" :icon="rows[index]!.expanded ? IconChevronDown16Regular : IconChevronLeft16Regular" />
         </span>
         <IconDesktop20Regular v-if="rows[index]!.kind === 'pc'" class="pc-icon" />
         <FileExplorerIcon v-else :path="rows[index]!.path" is-folder />

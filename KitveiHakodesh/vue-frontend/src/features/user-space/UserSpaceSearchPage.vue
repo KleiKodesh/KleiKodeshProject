@@ -82,7 +82,7 @@ function rootPath(node: CategoryNode): string | undefined {
 const builtIndexes = computed(() => folderIndexes.value.filter((i) => i.lastPassUtcMs > 0).map((i) => i.folder).join('\n'))
 const builtIndexFolders = computed(() => builtIndexes.value.split('\n').filter(Boolean))
 /** The UserSpace folders in their order, computer folders with an index or without; none before the indexes are known. */
-const listedRoots = computed(() => (indexesLoaded.value ? filterRootsOf(ROOT.value.children, rootPath, [...builtIndexFolders.value, catalogFolderPath([])]) : []))
+const listedRoots = computed(() => (indexesLoaded.value ? filterRootsOf(ROOT.value.children, rootPath) : []))
 /** Its first index is not built yet (or it has none). A catalog folder is in the library's index. */
 function lacksIndex(root: CategoryNode): boolean {
   const path = rootPath(root)
@@ -468,8 +468,8 @@ function followIndexes() {
     if (!lacksIndex(root)) {
       waitingForIndex.delete(key)
       // Until now inside a folder without an index, and unchecked with it by default (not at the first look: the saved boxes stand).
-      if (isNewRow && !isFirstLook && !pickedByButton && isInDefaultUnchecked(root)) onToggleCategory(root, true)
-      if (known?.byDefault && uncheckedFolderIds.value.has(root.id) && !pickedByButton) onToggleCategory(root, true)
+      if (isNewRow && !isFirstLook && !pickedByButton && isInDefaultUnchecked(root)) setFolderChecked(root, true)
+      if (known?.byDefault && uncheckedFolderIds.value.has(root.id) && !pickedByButton) setFolderChecked(root, true)
       continue
     }
     if (known?.id === root.id) continue
@@ -482,11 +482,17 @@ function followIndexes() {
     uncheckedFolderIds.value = new Set([...uncheckedFolderIds.value, ...searchFolderIds(root)])
   }
 }
-// Runs for every change of the built indexes too (listedRoots is a new list then).
+// Runs for every change of the built indexes too (followIndexes).
 // A folder that joins the filter (just added); after the folder button picked this search's scope: not part of it.
-watch(filterRoots, (now, before) => {
+watch([filterRoots, builtIndexes], ([now], [before]) => {
   resolveSavedFolders(now)   // one the user left unchecked before shows unchecked
-  const joined = pickedByButton ? now.filter((n) => n !== pickedNode.value && !before.includes(n)) : []
+  // By path: a row made anew for the same folder did not join. One inside another row goes with that one.
+  const had = new Set(before.map((r) => norm(rootPath(r) ?? '')))
+  const isInCheckedRow = (row: CategoryNode) => {
+    const around = now.filter((o) => o !== row && isSameOrUnder(rootPath(row) ?? '', rootPath(o) ?? '')).sort((a, b) => rootPath(b)!.length - rootPath(a)!.length)[0]
+    return !!around && !uncheckedFolderIds.value.has(around.id)
+  }
+  const joined = pickedByButton ? now.filter((n) => n !== pickedNode.value && !had.has(norm(rootPath(n) ?? '')) && !isInCheckedRow(n)) : []
   if (joined.length) uncheckedFolderIds.value = new Set([...uncheckedFolderIds.value, ...joined.flatMap(searchFolderIds)])
   const files = uncheckedFilePaths.value
   const saved = savedFolderPaths.value
@@ -527,6 +533,21 @@ const partialFolderIds = computed(() => {
   return ids
 })
 
+/** By folder: the folders inside it that have a top row of their own (both were added to UserSpace). */
+const innerRowsOf = computed(() => {
+  const inner = new Map<number, CategoryNode[]>()
+  const rows = filterRoots.value.flatMap((node) => { const path = rootPath(node); return path ? [{ node, path }] : [] })
+  for (const row of rows) {
+    const walk = (node: CategoryNode, path: string | undefined) => {
+      if (!path || norm(path) === norm(row.path) || !isSameOrUnder(row.path, path)) return
+      inner.set(node.id, [...(inner.get(node.id) ?? []), row.node])
+      for (const child of ownChildren(node)) walk(child, pathOf(child))
+    }
+    for (const outer of rows) if (outer !== row) walk(outer.node, outer.path)
+  }
+  return inner
+})
+
 /** Something inside them was checked: the folders above it are no longer left out whole. */
 function withoutFoldersAbove(folders: ReadonlySet<number>, path: string): Set<number> {
   const next = new Set(folders)
@@ -539,11 +560,17 @@ function toggleFile(path: string) {
   else next.add(path)
   uncheckedFilePaths.value = next
 }
+/** The user's click: a folder inside it with a top row of its own goes with it, as if it were listed inside. */
 function onToggleCategory(node: CategoryNode, on: boolean) {
+  const inner = innerRowsOf.value.get(node.id) ?? []
+  setFolderChecked(node, on)
+  for (const row of inner) setFolderChecked(row, on)
+}
+/** One row's own box and what is under it; a folder inside it with a top row of its own keeps its marks. */
+function setFolderChecked(node: CategoryNode, on: boolean) {
   const nodePath = pathOf(node)
   const waiting = nodePath && !on ? waitingForIndex.get(norm(nodePath)) : undefined
   if (waiting) waiting.byDefault = false   // the user's own choice now
-  // A folder inside it with a top row of its own keeps its marks.
   const innerRows = nodePath ? filterRoots.value.filter((r) => r !== node).flatMap((r) => rootPath(r) ?? []).filter((p) => isSameOrUnder(p, nodePath)) : []
   const isOwn = (p: string) => !!nodePath && isSameOrUnder(p, nodePath) && !innerRows.some((r) => isSameOrUnder(p, r))
   if (nodePath) savedFolderPaths.value = new Set([...savedFolderPaths.value].filter((p) => !isOwn(p)))
@@ -1049,6 +1076,7 @@ onMounted(async () => {
         :checked-file-paths="checkedFilePaths"
         :unchecked-folder-ids="uncheckedFolderIds"
         :partial-folder-ids="partialFolderIds"
+        :inner-rows="innerRowsOf"
         :category-totals="folderTotals"
         :file-count="hitCounts.ofFile"
         :has-searched="searched"

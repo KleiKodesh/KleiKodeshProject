@@ -19,6 +19,7 @@ import {
   categoryResultTotals,
   createFilterTreeRows,
   expandableCategoryRowIds,
+  withInnerRows,
   type CategoryCheckState,
   type FilterTreeRow,
 } from './fullTextSearchFilterTree'
@@ -49,6 +50,8 @@ const props = withDefaults(defineProps<{
   uncheckedFolderIds?: Set<number>
   /** User space: unopened computer folders with something unchecked inside, by node id. */
   partialFolderIds?: Set<number>
+  /** User space: by folder id, the folders inside it that have a top row of their own; its box counts them too. */
+  innerRows?: Map<number, CategoryNode[]>
   /** The select-all box's state, for a tree that is not the catalog. Absent = counted over the catalog's books. */
   selectAllState?: { checked: boolean; indet: boolean }
   /** The footer's @ field, which picks books by title from the catalog (or by `titleSearch`). */
@@ -102,7 +105,10 @@ const resultTotals = computed(() =>
 const checkStates = computed(() =>
   props.catalog
     ? new Map<number, CategoryCheckState>()
-    : categoryCheckStates(treeNodes.value, props.checkedBookIds ?? new Set(), props.checkedFilePaths, props.uncheckedFolderIds, props.partialFolderIds),
+    : withInnerRows(
+        categoryCheckStates(treeNodes.value, props.checkedBookIds ?? new Set(), props.checkedFilePaths, props.uncheckedFolderIds, props.partialFolderIds),
+        props.innerRows ?? new Map(),
+      ),
 )
 const buildRows = createFilterTreeRows()
 const treeRows = computed(() =>

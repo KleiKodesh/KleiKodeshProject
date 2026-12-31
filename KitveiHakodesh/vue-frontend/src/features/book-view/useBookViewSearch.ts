@@ -1,15 +1,16 @@
 import { ref, shallowRef, computed, watch, onScopeDispose, readonly } from 'vue'
-import { cancelLinesSubstringSearch, linesLanguageSearch, linesSubstringSearch, type LinesSearchLanguageOptions } from '@/webview-host/seforimApi'
+import { cancelLinesSubstringSearch, linesLanguageSearch, linesSubstringSearch } from '@/webview-host/seforimApi'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import { logged } from '@/utils/errorLog'
-import { documentSearchLanguage } from '@/utils/searchLanguage'
+import type { ReadQuery } from '@/composables/useReaderSearchOptions'
 import { searchPhraseWords } from '@/utils/searchPhrase'
 
 /**
  * In-book search: every place the typed words stand IN ORDER, next to each other, in the book's text
  * (part of a word is enough; diacritics, markup and the punctuation between words ignored), in reading order.
- * Two queries go to the library search's query language instead: a library search's own query, opened with its
- * result and not edited since (that search's rules, or the opened line might not match), and text with operators.
+ * Some go to the library search's query language instead: a library search's own query, opened with its result and not
+ * edited since (that search's rules, or the opened line might not match), text with operators, and text searched with the
+ * bar's search options (useReaderSearchOptions).
  *
  * The service does the whole search (linesSubstringSearch): it narrows with the full-text
  * index when it can and confirms or scans the text natively, with the same normalization
@@ -35,8 +36,10 @@ export function useBookViewSearch(options: {
   /** The book's line count — how far a search reaches. */
   lineCount: () => number
   currentLineIndex: () => number
-  /** The library search's word distance / order when this text is the query it opened the book with, unedited; else null. */
-  openedSearchLanguage?: (text: string) => LinesSearchLanguageOptions | null
+  /** How a text is searched (useReaderSearchOptions). */
+  readQuery: (text: string) => ReadQuery
+  /** Changes when the search options do: the query is searched again. */
+  optionsVersion: () => number
 }) {
   const query = ref('')
   // The query a search runs for, settled: a keystroke waits DEBOUNCE_MS for the next one,
@@ -152,9 +155,9 @@ export function useBookViewSearch(options: {
 
     // The library search's query language over the whole book (the service answers the lines,
     // their matched-word counts and the matched words).
-    const language = documentSearchLanguage(scanQuery, options.openedSearchLanguage?.(scanQuery) ?? null)
+    const { text: sentText, language } = options.readQuery(scanQuery)
     if (language) {
-      const answer = await linesLanguageSearch(scanQuery, [{ bookId, firstLineIndex: 0, lastLineIndex: total - 1 }], versionId, language)
+      const answer = await linesLanguageSearch(sentText, [{ bookId, firstLineIndex: 0, lastLineIndex: total - 1 }], versionId, language)
         .catch(logged('useBookViewSearch: linesLanguageSearch', null))
       if (isStale() || !answer) return
       if (answer.language) {
@@ -197,6 +200,7 @@ export function useBookViewSearch(options: {
   // Search whenever the debounced query changes, and again when the shown version
   // changes (a different text).
   watch(debouncedQuery, (newQuery) => { void runScan(newQuery) })
+  watch(options.optionsVersion, () => { if (debouncedQuery.value) void runScan(debouncedQuery.value) })
   watch(options.activeVersionId, () => {
     lastSearch = null
     cancelStaleWholeSearch()
