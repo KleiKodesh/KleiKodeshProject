@@ -105,7 +105,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     host.innerHTML = html.map((one, index) => `<div data-index="${index}"><div data-fast-doc-view-text-root>${one}</div></div>`).join('')
     await new Promise((resolve) => setTimeout(resolve, 5))
     fastDocument.blockCount.value = now.length      // (the view's own count follows later)
-    told(new Map(paragraphs))
+    told(new Map(paragraphs.map(([block, now]) => [block, { now }])))
     await new Promise((resolve) => setTimeout(resolve, 60))
   }
   return { openAgain, others, fastDocument, drawLocally: fastDocument.drawLocally, addParagraph, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },

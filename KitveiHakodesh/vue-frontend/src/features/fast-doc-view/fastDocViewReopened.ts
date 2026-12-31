@@ -6,8 +6,8 @@ import { caretAfterTextChanges, textChangesBetween } from './fastDocViewTextChan
 export interface ParagraphBefore { block: number; typed: string; inFile: string; before: string | null | undefined; after: string | null | undefined; count: number }
 /** Where it is in the file opened again, and what it says there. */
 export interface ParagraphNow { block: number; text: string }
-/** By the number each had before; null: not known where it is. */
-export type ParagraphsNow = ReadonlyMap<number, ParagraphNow | null>
+/** By the number each had before; `now` null: not known where it is. Moved on with every edit made since (movedAgain); `isCut`: an Enter there, or a thing put in, was made since, or another view changed it. */
+export type ParagraphsNow = ReadonlyMap<number, { readonly now: ParagraphNow | null; readonly isCut?: true }>
 
 /**
  * That paragraph in the file as it is now, of `count` paragraphs; null: not known. VS Code's edits of a file read again leave the lines that are the same at its start and at its end
@@ -29,16 +29,32 @@ export async function paragraphNow(was: ParagraphBefore, count: number, textOf: 
   return isOnly && best ? { block: best.block, text: best.text } : null
 }
 
+/** The edit puts something in at a place and takes nothing out: a letter, an Enter, lines pasted at the caret, a note, a table. */
+export function isPutIn(action: FastDocViewEditAction): boolean {
+  if (action.action === 'split' || action.action === 'insertTable' || action.action === 'insertNote') return true
+  if (action.action === 'text') return action.length === 0 && (action.placesBefore ?? 0) === (action.endPlacesBefore ?? 0)
+  return (action.action === 'replace' || action.action === 'pasteBlocks') && action.block === action.endBlock && action.offset === action.endOffset && (action.placesBefore ?? 0) === (action.endPlacesBefore ?? 0)
+    && !('isCell' in action && action.isCell)
+}
+
 /**
  * Where an edit puts something in (nothing taken out): its paragraph, the text it had when the edit was made (undefined: not known) and, of an empty one,
  * the known texts beside it, [block, text]; and the opening of the file it was made on.
  */
 export interface PlaceOfEdit { block: number; text: string | undefined; beside: [number, string][]; opens: number; otherTexts: number }
 /**
- * The file was opened again, the one before being the `from`th opening: where the paragraphs the view asked for are, and how many more there are. `ours`, `file`: such a paragraph as the view's next edit
- * there takes it to be, and as the file has it, both with the edits made since. `isSameFile`: no other program wrote it (the service was started anew: its journal holds the edits it had taken).
+ * The file was opened again, the one before being the `from`th opening: where the paragraphs the view asked for are, how many there are (`count`), and how many more than before. `ours`, `file`: such a paragraph as the view's next edit
+ * there takes it to be, and as the file has it, both with the edits made since; `isCut`: an Enter there, or a thing put in, was made since. `isSameFile`: no other program wrote it (the service was started anew: its journal holds the edits it had taken).
  */
-export interface OpenedAgain { from: number; paragraphs: Map<number, { now: ParagraphNow | null; ours: string; file: string }>; added: number; isSameFile: boolean }
+export interface OpenedAgain { from: number; paragraphs: Map<number, { now: ParagraphNow | null; ours: string; file: string; isCut?: true }>; count: number; added: number; isSameFile: boolean }
+/** An edit was made since: paragraphs `first` to `oldLast` are `first` to `newLast` now. `isOwn`: the view's own, what it did to its paragraph is known (placeNow). */
+export function movedAgain({ paragraphs }: OpenedAgain, { first, oldLast, newLast }: { first: number; oldLast: number; newLast: number }, isOwn: boolean): void {
+  for (const one of paragraphs.values()) {
+    if (!one.now || one.now.block < first) continue
+    if (one.now.block > oldLast) one.now = { ...one.now, block: one.now.block + newLast - oldLast }
+    else if (!isOwn) one.isCut = true
+  }
+}
 /** The copy open now, `count` paragraphs. `isTried`: the edit was sent to the service before it ended; `hasUnsavedEdits`: the journal brought edits back; `otherTexts`: as in PlaceOfEdit, now. */
 export interface FileAgain { again: OpenedAgain | undefined; count: number; isTried: boolean; hasUnsavedEdits: boolean; otherTexts: number; textOf: (block: number) => Promise<string> }
 
@@ -51,11 +67,16 @@ export interface FileAgain { again: OpenedAgain | undefined; count: number; isTr
  * compared with what it was and with what the edit makes it; what neither tells (a note, a table) is not made again. Never twice.
  */
 export async function placeNow(place: PlaceOfEdit, action: FastDocViewEditAction, file: FileAgain): Promise<FastDocViewEditAction | 'made'> {
+  const at = (block: number, offset: number): FastDocViewEditAction => ({ ...action, block, offset, ...('endBlock' in action && { endBlock: block, endOffset: offset }) } as FastDocViewEditAction)
   const refused = () => new FastDocViewPlaceChanged('The paragraph the edit was made in is not known in the file opened again.')
-  const { again, count, isTried, hasUnsavedEdits, otherTexts, textOf } = file, own = again?.paragraphs.get(place.block)
+  const { again, count, isTried, hasUnsavedEdits, otherTexts, textOf } = file
   if (!again || again.from !== place.opens || !('offset' in action)) throw refused()
-  const ours = own?.ours ?? place.text, { block, offset } = action
   const reads = async (at: number, text: string) => at >= 0 && at < count && await textOf(at) === text
+  const asked = again.paragraphs.get(place.block)
+  // (cut in two, or moved by an edit made since, an Enter above it or another window's: found by its text then, as any other)
+  const own = asked?.isCut || (asked?.now && !await reads(asked.now.block, asked.file)) ? undefined : asked
+  if (asked && !own && place.text === undefined) throw refused()
+  const ours = own?.ours ?? place.text, { block, offset } = action
   const made = ours === undefined || action.action !== 'text' ? undefined : ours.slice(0, offset) + action.text + ours.slice(offset)
   if (isTried && again.isSameFile && hasUnsavedEdits) {
     if (ours === undefined) throw refused()
@@ -63,18 +84,18 @@ export async function placeNow(place: PlaceOfEdit, action: FastDocViewEditAction
       : action.action === 'split' && await reads(block, ours.slice(0, offset)) && await reads(block + 1, ours.slice(offset))
     if (isMade) {
       if (own && made !== undefined) own.ours = own.file = made
-      else if (own) own.now = null      // (two paragraphs now: what was typed there after it is not told apart)
+      else if (own) own.isCut = true      // (two paragraphs now: what was typed there after it is found by the text of each)
       return 'made'
     }
     if ((action.action !== 'text' && action.action !== 'split') || !await reads(block, ours)) throw refused()
   }
   if (own) {
     if (!own.now) throw refused()
-    const at = caretAfterTextChanges(offset, textChangesBetween(own.ours, own.file)), moved = { ...action, block: own.now.block, offset: at }
+    const there = caretAfterTextChanges(offset, textChangesBetween(own.ours, own.file)), moved = at(own.now.block, there)
     if (made !== undefined && action.action === 'text') {
       own.ours = made
-      own.file = own.file.slice(0, at) + action.text + own.file.slice(at)
-    } else own.now = null
+      own.file = own.file.slice(0, there) + action.text + own.file.slice(there)
+    } else own.isCut = true      // (so too; a note's mark or a table put in it as well)
     return moved
   }
   if (place.text === undefined) {
@@ -82,11 +103,12 @@ export async function placeNow(place: PlaceOfEdit, action: FastDocViewEditAction
     return action
   }
   const found: number[] = []
-  for (const added of new Set([0, again.added])) {
+  // (the last: another window's Enter made since)
+  for (const added of new Set([0, again.added, again.added + count - again.count])) {
     let isSame = true
     for (const [at, text] of [[place.block, place.text] as const, ...place.beside]) isSame &&= await reads(at + added, text)
     if (isSame) found.push(place.block + added)
   }
   if (found.length !== 1) throw refused()
-  return { ...action, block: found[0]! }
+  return at(found[0]!, offset)
 }

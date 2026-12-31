@@ -106,6 +106,99 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
     return right ? inFile.find((text) => text.includes('R')) : 'none, told'
   }, 120_000)
 
+  // an Enter still on its way when the file is read again, letters behind it: the file has not that paragraph yet
+  const HALVES = { 'Enter Q R': ['del', 'QRta two'], 'Q Enter R': ['delQ', 'Rta two'], 'Enter Enter Q': ['del', '', 'Qta two'], 'End Enter Q R': ['delta two', 'QR'], 'Enter Q ArrowUp Home R': ['Rdel', 'Qta two'] }
+  const ABOVE = { 'a paragraph above': ['new', ...WAS], 'a paragraph gone above': WAS.slice(1), 'a paragraph below': [...WAS, 'last'], 'nothing changed, saved again': WAS }
+  for (const [name, now] of Object.entries(ABOVE)) await check(`file changed: ${name}, an Enter and letters pressed right after`, async () => {
+    const wrong = []
+    for (const [keys, halves] of Object.entries(HALVES)) for (const gap of [0, 40, 250]) {
+      const file = path.join(root, `file-enter-${wrong.length}-${Date.now()}.docx`)
+      write(file, WAS)
+      await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
+      await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000)
+      await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+      await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
+      await isDrawn()
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+      const roots = page.locator('[data-index]:visible [data-fast-doc-view-text-root]')
+      await waitFor('the rows', async () => (await roots.count()) >= WAS.length, 30_000)
+      await page.locator(`[data-index="${AT}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 3, y: 5 } })
+      await page.keyboard.press('Home')
+      for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
+      await page.waitForTimeout(400)
+      write(file, now)
+      for (const key of keys.split(' ')) { await page.keyboard.press(key); if (gap) await page.waitForTimeout(gap) }
+      await waitFor('the edits made', async () => { const one = await state(); return one?.editorIdle === true && !one.editorPendingInputs && !one.unacknowledgedDraws }, 60_000)
+      await page.keyboard.press('Control+s')
+      await waitFor('the save', async () => (await state())?.isSaved === true, 20_000).catch(() => {})
+      await page.waitForTimeout(400)
+      const inFile = readDocx(file).paragraphs, shown = await roots.allTextContents(), wanted = now.flatMap((one) => one === 'delta two' ? halves : one)
+      if (JSON.stringify(inFile) !== JSON.stringify(wanted) || JSON.stringify(shown.map((one) => one.replace(/\u200b/g, ''))) !== JSON.stringify(wanted)) wrong.push(`${keys}, ${gap} ms: the file ${JSON.stringify(inFile)}, the page ${JSON.stringify(shown)}`)
+    }
+    if (wrong.length) throw new Error(`${wrong.length} of ${Object.keys(HALVES).length * 3} wrong:\n      ${wrong.join('\n      ')}`)
+    return `${Object.keys(HALVES).length * 3} times`
+  }, 170_000)
+
+  await check('file changed: a paragraph above, a letter here and an Enter in another window at the same time: each in its own paragraph', async () => {
+    let refused = 0
+    const wrong = [], DELAYS = [0, 30, 60, 90, 120, 160], now = ['new', ...WAS], wanted = ['new', 'al', 'fa', ...WAS.slice(1)].map((one) => one === 'delta two' ? 'delQta two' : one)
+    for (const isEnterFirst of [false, true]) for (const delay of DELAYS) {
+      const name = `file-both-${isEnterFirst}-${delay}`, file = path.join(root, `${name}.docx`)
+      write(file, WAS)
+      const open = () => page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); return window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p, windowKey: '' }).id }, file)
+      const edited = async () => {
+        await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+        await waitFor('its text to edit', async () => (await state())?.isIndexComplete && (await state()).editorIdle === true, 60_000)
+        await isDrawn()
+        await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+        await waitFor('the rows', async () => (await page.locator('[data-index]:visible [data-fast-doc-view-text-root]').count()) >= WAS.length, 30_000)
+      }
+      const theirs = await open()
+      await edited()
+      await page.evaluate((id) => window.__khTest.tabStore.moveTabToWindow(id, null), theirs)
+      await inWindowOfApp({ connectAgain, waitFor }, 'the other window', `() => document.title.includes('${name}') && !!document.querySelector('[contenteditable="true"] [data-index="0"] [data-fast-doc-view-text-root]')`, async (other) => {
+        await open()
+        if (await page.locator('[data-test="edit-file-enable"]:visible').count()) await edited()
+        else { await isDrawn(); await page.evaluate(() => window.__fastDocViewTest.setPagesView(false)) }
+        const stand = async (where, block, letters) => {
+          await where.bringToFront()
+          await where.locator(`[data-index="${block}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 3, y: 5 } })
+          await where.keyboard.press('Home')
+          for (let i = 0; i < letters; i++) await where.keyboard.press('ArrowRight')
+        }
+        await stand(other, 0, 2)
+        await stand(page, AT, 3)
+        await page.waitForTimeout(400)
+        // (the message comes in the window that has the focus; without a head each says it has)
+        const told = async () => (await Promise.all([page, other].map((where) => where.evaluate(() => window.__toldBoth ?? [])))).flat()
+        for (const where of [page, other]) await where.evaluate(() => {
+          window.__toldBoth = []
+          window.__toldBothBy ??= new MutationObserver(() => { for (const one of document.querySelectorAll('.toast-text')) window.__toldBoth.push(one.textContent.trim()) })
+          window.__toldBothBy.observe(document.body, { childList: true, subtree: true, characterData: true })
+        })
+        write(file, now)
+        const keys = [() => page.keyboard.press('Q'), () => other.keyboard.press('Enter')]
+        if (isEnterFirst) keys.reverse()
+        const first = keys[0]()
+        await page.waitForTimeout(delay)
+        await Promise.all([first, keys[1]()])
+        await page.waitForTimeout(500)
+        await waitFor('the edits made', async () => { const one = await state(); return one?.editorIdle === true && !one.editorPendingInputs && !one.unacknowledgedDraws }, 60_000)
+        await page.keyboard.press('Control+s')
+        let inFile = []
+        await waitFor('the save', async () => { try { inFile = readDocx(file).paragraphs } catch { return false } return JSON.stringify(inFile) === JSON.stringify(wanted) }, 6_000, 100).catch(() => {})
+        // (all in one moment, the paragraph's text still being read: not written, and told)
+        const isTold = JSON.stringify(inFile) === JSON.stringify(wanted.map((one) => one === 'delQta two' ? 'delta two' : one)) && (await told()).includes(NOT_WRITTEN)
+        if (isTold) refused++
+        else if (JSON.stringify(inFile) !== JSON.stringify(wanted)) wrong.push(`${isEnterFirst ? 'the Enter first' : 'the letter first'}, ${delay} ms: ${JSON.stringify(inFile)}, told ${JSON.stringify(await told())}`)
+      })
+      await page.evaluate((title) => { const { tabStore } = window.__khTest; for (const tab of tabStore.tabs.filter((one) => one.title?.includes(title))) tabStore.closeTab(tab.id) }, name)
+    }
+    if (refused > 4) wrong.push(`${refused} letters refused and told: only those of one moment may be`)
+    if (wrong.length) throw new Error(`${wrong.length} of ${2 * DELAYS.length} wrong:\n      ${wrong.join('\n      ')}`)
+    return `${2 * DELAYS.length} times, ${refused} refused and told`
+  }, 170_000)
+
   // the paragraph's text comes slowly: what is typed before it is there waits, and Ctrl+S behind it
   const BEHIND = [
     { name: 'a letter', keys: ['Q'], right: ['Qdelta two'] }, { name: 'two letters', keys: ['Q', 'R'], right: ['QRdelta two'] }, { name: 'a letter, an arrow, a letter', keys: ['Q', 'ArrowRight', 'R'], right: ['QdRelta two'] },

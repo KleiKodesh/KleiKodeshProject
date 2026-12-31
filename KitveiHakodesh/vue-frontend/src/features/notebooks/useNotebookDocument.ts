@@ -28,7 +28,7 @@ import type { PagedEditReach } from '@fast-doc-view-paged'
 import { useDebounceFn } from '@vueuse/core'
 import { acquireSharedOpen, type FastDocViewCellsMoved, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { movedPairs, reachOf } from '@/features/fast-doc-view/fastDocViewEditReach'
-import { paragraphNow, placeNow, type OpenedAgain, type ParagraphBefore, type ParagraphsNow, type PlaceOfEdit } from '@/features/fast-doc-view/fastDocViewReopened'
+import { isPutIn, movedAgain, paragraphNow, placeNow, type OpenedAgain, type ParagraphBefore, type ParagraphsNow, type PlaceOfEdit } from '@/features/fast-doc-view/fastDocViewReopened'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, FastDocViewDrawnEditTakenBack, type FastDocViewBeforeEdit } from '@/features/fast-doc-view/fastDocViewEditing'
 import { madeAs, replacedBy, stepChangeOf, textChangeOf, thingPutBy, type FastDocViewReplacedRange, type FastDocViewTextChanges } from '@/features/fast-doc-view/fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTiming, editTrail } from '@/features/fast-doc-view/editTrail'
@@ -564,8 +564,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
           const now = isOpen ? await paragraphNow(was, count, textOf) : null
           found.set(was.block, { now, ours: was.inFile, file: now?.text ?? '' })
         }
-        view.again = { from, paragraphs: found, added: count - countBefore, isSameFile: isOpen && !!stampBefore && stampBefore === fileStamp }
-        tell(new Map([...found].map(([block, { now }]) => [block, now])))
+        view.again = { from, paragraphs: found, count, added: count - countBefore, isSameFile: isOpen && !!stampBefore && stampBefore === fileStamp }
+        tell(found)
       }
     }
   }
@@ -805,7 +805,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** The place of `action`, an edit that puts something in at a place; null: another edit (one that takes text is refused by the editor, atTurn). A drawn one's text is in the cache already. */
   function placeOf(view: NotebookView, action: FastDocViewEditAction, drawn?: NotebookDrawnEdit): PlaceOfEdit | null {
-    if (!(action.action === 'split' || action.action === 'insertTable' || action.action === 'insertNote' || (action.action === 'text' && action.length === 0))) return null
+    if (!('block' in action) || !isPutIn(action)) return null
     const { block } = action
     let text = drawn ? drawn.text : knownText(view, block)
     if (drawn && action.action === 'text' && text !== undefined) text = text.slice(0, action.offset) + text.slice(action.offset + action.text.length)
@@ -967,7 +967,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // the copy gone (service restart) or Word saved the file: opened again / the user asked, then the edit is made on it
     editTrail('apply', () => ({ action, drawn: drawnAs?.text ?? null, cached: 'block' in action ? paragraphTexts.get(action.block) ?? null : null }))
     const sent = performance.now()
-    let isTried = false, given = action
+    let isTried = false, isInFile = false, given = action
     const lastGiven = last
     const { value: result, reopened } = await onOpenCopy(async (id) => {
       const wasTried = isTried
@@ -975,7 +975,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       isTried = true
       if (place && place.opens !== opens) {
         const moved = await placeNow(place, given, { again: view.again, count: copy?.summary.blockCount ?? 0, isTried: wasTried, hasUnsavedEdits: hasUnsavedEdits.value, otherTexts, textOf: (block) => fastDocViewParagraphText(id, block) })
-        if (moved === 'made') return fastDocViewEdit(id, { action: 'flush' })
+        if (moved === 'made') { isInFile = true; return fastDocViewEdit(id, { action: 'flush' }) }
         if ('block' in moved && 'block' in given) last = lastGiven + moved.block - given.block
         action = moved
       }
@@ -1022,6 +1022,10 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const isStep = action.action === 'undo' || action.action === 'redo'
     const fileTold = result.blocksChanged ?? [], shift = drawn ? drawnShift : result.blockCount - before
     const own = last >= 0 && 'block' in action ? { first: action.block, oldLast: last, newLast: last + shift } : null
+    if (!isInFile) for (const one of views) if (one.again) {      // (in it already as it was opened: known so)
+      if (own) movedAgain(one.again, own, one === view)
+      else if (fileTold.length > 0) for (const known of one.again.paragraphs.values()) known.isCut = true      // (an undo: where is not told here)
+    }
     // a header or footer has no block of its own: what it changed of the body is what the file tells (the blocks holding the sections' properties)
     const isBesideText = action.action === 'headerFooter' || action.action === 'linkHeaderFooter' || action.action === 'headerFooterText'
     const isTold = !whole && !fileTold.some((one) => one.isWhole) && (fileTold.length === 0 ? isStep || isBesideText ? shift === 0 : !!own

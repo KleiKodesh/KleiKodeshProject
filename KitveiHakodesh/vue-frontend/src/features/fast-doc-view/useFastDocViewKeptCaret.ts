@@ -2,7 +2,7 @@
 import type { Place } from './fastDocViewCaretState'
 import { whereItIs, placeOnly, samePlace } from './fastDocViewPlaces'
 import { caretAfterTextChanges, textChangesBetween, type FastDocViewSplice, movedBlock, textChangeAt, followedPlace } from './fastDocViewTextChange'
-import type { ParagraphBefore, ParagraphsNow } from './fastDocViewReopened'
+import { paragraphNow, type ParagraphBefore, type ParagraphsNow } from './fastDocViewReopened'
 import { domText } from '@/features/notebooks/notebookDomText'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
@@ -17,11 +17,12 @@ export interface FastDocViewKeptCaretFunctions {
 }
 
 export function useFastDocViewKeptCaret({
-  host, hostWindow, caretState, count, blockElement, selectionPlaces, textOfCaretBlock, viewSent, startPending, pendingInputs, replay, waiting, sentInFlight, textKnownHere,
+  session, host, hostWindow, caretState, count, blockElement, selectionPlaces, textOfCaretBlock, viewSent, startPending, pendingInputs, replay, making, sentEdits, waiting, sentInFlight,
+  textKnownHere,
   modelCaretFor, modelSelectionFor, modelRangeFor, caretMoves, isInputWaiting, isSelectedBackward, run, drawingsOf, restoreSelection,
 }: Pick<EditorFunctions,
-  'host' | 'hostWindow' | 'caretState' | 'count' | 'blockElement' | 'selectionPlaces' | 'textOfCaretBlock' | 'viewSent' | 'startPending' | 'pendingInputs' | 'replay' |
-  'waiting' | 'sentInFlight' | 'textKnownHere' | 'modelCaretFor' | 'modelSelectionFor' | 'modelRangeFor' | 'caretMoves' | 'isInputWaiting' | 'isSelectedBackward' | 'run' |
+  'session' | 'host' | 'hostWindow' | 'caretState' | 'count' | 'blockElement' | 'selectionPlaces' | 'textOfCaretBlock' | 'viewSent' | 'startPending' | 'pendingInputs' | 'replay' |
+  'making' | 'sentEdits' | 'waiting' | 'sentInFlight' | 'textKnownHere' | 'modelCaretFor' | 'modelSelectionFor' | 'modelRangeFor' | 'caretMoves' | 'isInputWaiting' | 'isSelectedBackward' | 'run' |
   'drawingsOf' | 'restoreSelection'>) {
   /** Where a kept place is now, its change found from the texts when it was not told (another view's undo); null: not known. */
   async function placeNow(place: Place): Promise<Place | null> {
@@ -123,12 +124,16 @@ export function useFastDocViewKeptCaret({
     const moves = caretMoves(), places = isInputWaiting() ? modelRangeFor(moves) ?? (caretState.lastCaret && [caretState.lastCaret, caretState.lastCaret] as const) : caretState.typedCaret ? [caretState.typedCaret, caretState.typedCaret] as const : selectionPlaces()
     if (!places || places.some(({ isLost }) => isLost)) return []
     const isBackward = !samePlace(...places) && isSelectedBackward(), were = places.map(({ block }) => paragraphBefore(block)), ends = places.map(placeOnly)
+    // An Enter or a join the page drew is still on its way: the file has not these paragraphs yet. They are looked for once it is made, and what is typed there finds them by their text (placeNow)
+    const isAhead = [making(), ...sentEdits].some((one) => one?.isShown && one.action.action !== 'text')
     run(async () => {
       const found = await opened
+      await session.settled()      // (what was on its way, another window's too, moves it on)
       if (caretMoves() !== moves) return null
       const now: Place[] = []
       for (const [end, was] of were.entries()) {
-        const block = was && found.get(was.block)?.block
+        const known = was && !isAhead ? found.get(was.block) : undefined
+        const block = was && (known && !known.isCut ? known.now : await paragraphNow(was, count(), textOfCaretBlock))?.block
         const text = typeof block === 'number' ? await textOfCaretBlock(block) : undefined      // (with the letters that were on their way, if they went in)
         if (!was || typeof block !== 'number' || text === undefined) break
         now.push({ ...ends[end]!, block, offset: Math.min(caretAfterTextChanges(ends[end]!.offset, textChangesBetween(was.typed, text)), text.length), inModel: true })
@@ -142,7 +147,7 @@ export function useFastDocViewKeptCaret({
       const [start, end] = now as [Place, Place]
       return samePlace(start, end) ? { ...end, isKept: true } : isBackward ? { ...start, from: end, isKept: true } : { ...end, from: start, isKept: true }
     }, true, { places: null, keepsDropped: true })
-    return were.filter((was) => was !== null)
+    return isAhead ? [] : were.filter((was) => was !== null)
   }
 
   return { keepRenumberedCaret, keepCaretBehind, forgetKept, caretChanges: () => caretChanges, keepCaretOverReopening, placeNow, noCaret }

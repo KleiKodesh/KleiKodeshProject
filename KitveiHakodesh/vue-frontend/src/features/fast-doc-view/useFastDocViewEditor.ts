@@ -27,6 +27,7 @@ import {
   NO_EDIT_HISTORY, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult,
 } from '@/webview-host/notebooksApi'
 import { inCopyEvent } from './fastDocViewClipboardWriting'
+import { isPutIn } from './fastDocViewReopened'
 import { newCaretState, type Edge, type Place, type VirtualSelection } from './fastDocViewCaretState'
 import { placesAt, placesBefore, fieldPartsBefore, crossesCellParagraph, domOffset, domText, readDrawing, rangeFieldBeside, takeOwnLineOfTyped, moveToLineEnd } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
@@ -242,8 +243,8 @@ export function useFastDocViewEditor(options: EditorOptions) {
     host, hostWindow, caretState, isKeyRepeat: () => isKeyRepeat, tellKeysDropped: (...all) => tellKeysDropped(...all),
   })
   let isPlainEnter = false
-  /** The edit takes or changes text that is there: never text of another opening of the file. (What is put in at a caret, the owner checks: useNotebookDocument.ts checkPlace.) */
-  const isForText = (action: FastDocViewEditAction) => 'block' in action && action.action !== 'split' && action.action !== 'insertTable' && action.action !== 'insertNote' && !(action.action === 'text' && action.length === 0 && (action.placesBefore ?? 0) === (action.endPlacesBefore ?? 0))
+  /** The edit takes or changes text that is there: never text of another opening of the file. (What is put in at a caret, the owner checks: fastDocViewReopened.ts placeNow.) */
+  const isForText = (action: FastDocViewEditAction) => 'block' in action && !isPutIn(action)
 
   const {
     documentEnd, placeOfEdge, isNothing, ofSelected, isEmptyRange, nextParagraph, previousParagraph, checkEditable, placeInFile, placeToFormat, placeToLookAt, copyEnds,
@@ -470,8 +471,8 @@ export function useFastDocViewEditor(options: EditorOptions) {
   const {
     keepRenumberedCaret, keepCaretBehind, forgetKept, caretChanges, keepCaretOverReopening, placeNow, noCaret,
   } = useFastDocViewKeptCaret({
-    host, hostWindow, caretState, count, blockElement, selectionPlaces, textOfCaretBlock, viewSent, startPending: () => startPending(), pendingInputs: () => pendingInputs(),
-    replay, waiting, sentInFlight, textKnownHere, modelCaretFor: (...all) => modelCaretFor(...all), modelSelectionFor: (...all) => modelSelectionFor(...all),
+    session, host, hostWindow, caretState, count, blockElement, selectionPlaces, textOfCaretBlock, viewSent, startPending: () => startPending(), pendingInputs: () => pendingInputs(),
+    replay, making: () => making, sentEdits, waiting, sentInFlight, textKnownHere, modelCaretFor: (...all) => modelCaretFor(...all), modelSelectionFor: (...all) => modelSelectionFor(...all),
     modelRangeFor: (...all) => modelRangeFor(...all), caretMoves: (...all) => caretMoves(...all), isInputWaiting: (...all) => isInputWaiting(...all), isSelectedBackward, run: (...all) => run(...all),
     drawingsOf: (...all) => drawingsOf(...all), restoreSelection: (...all) => restoreSelection(...all),
   })
