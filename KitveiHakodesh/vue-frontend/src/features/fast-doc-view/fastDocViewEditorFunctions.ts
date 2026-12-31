@@ -1,8 +1,8 @@
 import type { FastDocViewEditingSession, FastDocViewBeforeEdit } from './fastDocViewEditing'
-import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat } from './fastDocViewEditorParts'
+import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat, TypedTextFields, CapturedSelection } from './fastDocViewEditorParts'
 import type { HostWindow } from '@/composables/detachedWindow/hostWindow'
-import type { Place } from './fastDocViewCaretState'
-import type { FastDocViewEditAction, FastDocViewEditResult } from '@/webview-host/notebooksApi'
+import type { Place, CaretState, VirtualSelection, TypingKind, CaretFormat } from './fastDocViewCaretState'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewEditPlaces, FastDocViewPastedParagraph } from '@/webview-host/notebooksApi'
 
 /**
  * What the editor's parts take of it and of each other (useFastDocViewEditor.ts makes them and hands each what it names): by the names they have where they are made, where they are described
@@ -30,4 +30,28 @@ export interface EditorFunctions {
   editHere: (action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown; takeBack?: TakeBack }, given?: { beforeEdit?: FastDocViewBeforeEdit; format?: DrawnFormat; ownTyping?: boolean; isInRow?: boolean; moves?: number; joinedAt?: Place; opens?: number; isChanged?: () => boolean }) => Promise<FastDocViewEditResult>
   waiting: Set<WaitingRange>
   follow: (start: Place, end?: Place) => readonly [Place, Place]
+  caretState: CaretState
+  opensNow: () => number
+  opensOf: (selected: VirtualSelection | null) => number
+  formatRefusal: (error: unknown, message?: "refused" | "refusedTable" | "refusedInsertTable") => string | null
+  rangeOf: (snapshot: VirtualSelection | null) => Promise<[Place, Place] | null>
+  typing: () => { block: number; sentText: string; text: string; kind: TypingKind; continuesUndoStep: boolean; opens: number; checkDrawn?: boolean; caret?: number; over?: { offset: number; length: number; pointIsStart?: true; }; sides?: FastDocViewEditPlaces; } | null
+  textKnownHere: (block: number) => string | undefined
+  viewSent: () => number
+  bringIn: (index: number, offset?: number) => void
+  replace: (start: Place, end: Place, text: string, typed?: TypedTextFields) => Promise<Place>
+  replaceLines: (start: Place, end: Place, lines: string[], paragraphs?: FastDocViewPastedParagraph[], { ofSelection, isPasted, ...typed }?: TypedTextFields) => Promise<Place>
+  commandRangeOf: (places: [Place, Place] | null) => [Place, Place] | null
+  modelRangeFor: (moves: number) => [Place, Place] | null
+  caretMoves: () => number
+  leftPlaces: (moves?: number) => [Place, Place] | null
+  run: (work: () => Promise<Place | null>, keepsTyping?: boolean, at?: WaitingRange, opens?: number, sent?: number, moves?: number, made?: { isUndo?: boolean; isStanding?: boolean; over?: () => void }) => void
+  stepCell: (given: readonly [Place, Place], back: boolean, fromModel: boolean) => Promise<Place | null>
+  captureSelection: (isCut?: boolean) => CapturedSelection | null
+  inTurn: (action: () => void, isForSelection?: boolean, onTaken?: () => void, at?: WaitingRange) => void
+  drawingsOf: (blocks: number[]) => (string | null)[]
+  restoreSelection: (target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number, sent: number) => Promise<void>
+  formatPlaces: (start: Place, end: Place) => FastDocViewEditPlaces & { block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean }
+  caretFormatAt: (at: Place | null | undefined) => CaretFormat | null
+  caretFormatFields: (pending: CaretFormat) => TypedTextFields
 }
