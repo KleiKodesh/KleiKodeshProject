@@ -1,7 +1,8 @@
 import { ref, shallowRef, computed, watch, onScopeDispose, readonly } from 'vue'
 import { commentarySearch } from '@/webview-host/seforimApi'
 import type { CommentaryPanelListArgs } from '@/webview-host/queries.types'
-import { TYPED_SEARCH_LANGUAGE, hasSearchOperators } from '@/utils/searchLanguage'
+import { TYPED_SEARCH_LANGUAGE } from '@/utils/searchLanguage'
+import type { ReadQuery } from '@/composables/useReaderSearchOptions'
 import { searchPhraseWords } from '@/utils/searchPhrase'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import type { CommentaryGroup } from './useCommentary'
@@ -25,6 +26,8 @@ const SINGLE_CHAR_DEBOUNCE_MS = 600
 
 export function useCommentarySearch(
   groups: () => CommentaryGroup[],
+  /** How a text is searched, and what changes when the search options do (useReaderSearchOptions). */
+  options: { readQuery: (text: string) => ReadQuery; version: () => number },
   currentFlatIndex: () => number = () => 0,
   /** What the held list was loaded for (null: no list): the search runs over that list in Core. */
   listArgs: () => CommentaryPanelListArgs | null = () => null,
@@ -82,13 +85,14 @@ export function useCommentarySearch(
       currentMatchIdx.value = 0
       return
     }
-    const language = hasSearchOperators(searchQuery)
+    const read = options.readQuery(searchQuery)
+    const language = !!read.language
     const narrowing = language ? null : await narrowingFor(needle)
     if (isStale()) return
     if (narrowing && !narrowing.length) { lastSearch = { needle, flatIndexes: [] }; publish(SearchMatchIndex.EMPTY, searchQuery); return }
-    const request = commentarySearch(args, searchQuery, {
+    const request = commentarySearch(args, read.text, {
       language,
-      ...TYPED_SEARCH_LANGUAGE,
+      ...(read.language ?? TYPED_SEARCH_LANGUAGE),
       withinRows: narrowing,
     }).catch(logged('useCommentarySearch: commentarySearch', null))
     const pending = { needle, answer: request.then((answer) => (answer && !answer.language ? answer.rows : null)) }
@@ -115,6 +119,7 @@ export function useCommentarySearch(
   }
 
   watch(debouncedQuery, (searchQuery) => { void runSearch(searchQuery) })
+  watch(options.version, () => { if (debouncedQuery.value) void runSearch(debouncedQuery.value) })
   // The panel shows other lines (a new base line, a filter change): new lines to search.
   // Keyed by the list itself (each installed list is a new array), not by its shape.
   watch(

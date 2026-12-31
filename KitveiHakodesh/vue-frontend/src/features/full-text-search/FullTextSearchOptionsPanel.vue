@@ -14,6 +14,8 @@ const props = defineProps<{
   maxWordDistance: number
   requireOrdered: boolean
   contextWords: number
+  /** No context row: the search shows no snippets of its own (a reading view's). */
+  hideContextWords?: boolean
   /** Each option's persisted "all words" setting. */
   allWords: AllWords
   /** The per-word choices (see PerWord). */
@@ -261,7 +263,7 @@ function onContextWordsInput(event: Event) {
       </div>
 
       <!-- Context words -->
-      <div v-if="!props.dialect" class="option-row">
+      <div v-if="!props.dialect && !props.hideContextWords" class="option-row">
         <label class="option-label" for="context-words-input">{{ $t('fullTextSearch.options.contextWords') }}</label>
         <input
           id="context-words-input"

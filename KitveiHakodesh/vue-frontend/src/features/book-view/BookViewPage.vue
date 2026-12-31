@@ -94,7 +94,7 @@ const {
   searchHighlightLineIndex, searchHighlightOffset, searchHighlightMarks, searchHighlightTerms,
   openNoteIndex,
   searchVisible,
-  selectedLineId, searchMode,
+  selectedLineId, searchMode, searchOptions,
   activeTocEntryId, activeAltTocEntryId,
   tocVisible,
   sidePanelVisible, sidePanelToggleButtonEl,
@@ -809,6 +809,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
             :open-commentary-slots="searchableCommentarySlots"
             :mode="searchMode"
             :query="activeSearchQuery"
+            :search-options="searchOptions"
             @close="closeSearch"
             @query-change="onQueryChange"
             @next="onSearchNext"

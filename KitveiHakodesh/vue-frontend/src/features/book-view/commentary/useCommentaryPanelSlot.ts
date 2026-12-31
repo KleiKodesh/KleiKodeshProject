@@ -28,6 +28,7 @@
 import type { CommentaryUserAnnotations } from './commentaryUserAnnotations'
 import { reactive, ref, computed, shallowReactive, shallowRef, watch } from 'vue'
 import { useBookViewStore } from '@/stores/bookViewStore'
+import type { ReaderSearchOptions } from '@/composables/useReaderSearchOptions'
 import { useCommentarySearch } from './useCommentarySearch'
 import { usePanelSearch } from './usePanelSearch'
 import { useCommentaryRender } from './useCommentaryRender'
@@ -109,6 +110,8 @@ export interface SharedCommentaryDeps extends LiveCommentarySource {
   getNotesForLine: (lineId: number) => Note[]
   getWordLinkAnchorsForLine: (lineId: number) => WordLinkAnchor[]
   getLineNotesForLine: (lineId: number) => LineNote[]
+  /** The search options of the view's search bar, read by the panels' searches too. */
+  searchOptions: ReaderSearchOptions
   /** The book's title while its scanned daf is shown (the panels leave out the commentaries printed on it), else null. */
   scannedDafBookTitle: () => string | null
 }
@@ -268,6 +271,7 @@ export function useCommentaryPanelSlot(
 
   const listSearch = useCommentarySearch(
     () => visibleGroups.value,
+    { readQuery: (text) => shared.searchOptions.read(text), version: () => shared.searchOptions.version.value },
     () => viewRef()?.topVisibleFlatIndex ?? 0,
     () => source.data.listArgs(),
   )
@@ -287,6 +291,7 @@ export function useCommentaryPanelSlot(
     readerPlace: () => (linked.value ? null : shared.topLine?.() ?? shared.hostLine?.() ?? null),
     commentaries: source.staticFilter,
     openingLineIds: shared.sync.openingLineIds,
+    searchOptions: shared.searchOptions,
   })
 
   /** The toolbar's button: the commentators' list, or the one being read as a whole book. */
@@ -301,6 +306,7 @@ export function useCommentaryPanelSlot(
 
   return {
     slot,
+    searchOptions: shared.searchOptions,
     scopeKey,
     treeState,
     liveBookIds,

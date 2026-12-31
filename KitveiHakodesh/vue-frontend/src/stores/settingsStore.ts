@@ -1,4 +1,5 @@
 import type { DtSearchOptions } from '@/features/hebrewbooks/dtSearchQuery'
+import type { AllWords } from '@/features/full-text-search/queryWordSyntax'
 import { defineStore } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Ref } from 'vue'
@@ -83,6 +84,7 @@ const KEYS = {
   SETTINGS_SEARCH_GRAMMAR_PREFIX: 'search.grammarPrefix',
   SETTINGS_SEARCH_GRAMMAR_SUFFIX: 'search.grammarSuffix',
   SETTINGS_SEARCH_FUZZY: 'search.fuzzy',
+  SETTINGS_READER_SEARCH_OPTIONS: 'search.readerOptions',
 
   // App shell / chrome
   SETTINGS_APP_ZOOM: 'app.zoom',
@@ -169,6 +171,14 @@ import {
   type OtherNameKey,
 } from '@/utils/censorDivineNames'
 import { logged } from '@/utils/errorLog'
+
+/** The reading views' search options (useReaderSearchOptions). */
+export interface ReaderSearchSettings {
+  maxWordDistance: number
+  requireOrdered: boolean
+  /** The options on for every word. */
+  allWords: Partial<AllWords>
+}
 
 /**
  * When the app holds the screen awake (no dimming, no sleep). Each value matches a
@@ -327,6 +337,8 @@ const DEFAULTS = {
   searchGrammarPrefix: false,
   searchGrammarSuffix: false,
   searchFuzzy: false,
+  // The reading views' search (book, PDF, document), apart from the library search's: words in order, next to each other
+  readerSearchOptions: { maxWordDistance: 0, requireOrdered: true, allWords: {} } as ReaderSearchSettings,
   copyStripNikkud: false,
   copyStripTeamim: false,
   copyStripModernPunctuation: false,
@@ -517,6 +529,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const searchGrammarPrefix = ref(DEFAULTS.searchGrammarPrefix)
   const searchGrammarSuffix = ref(DEFAULTS.searchGrammarSuffix)
   const searchFuzzy = ref(DEFAULTS.searchFuzzy)
+  const readerSearchOptions = ref<ReaderSearchSettings>(DEFAULTS.readerSearchOptions)
   const copyStripNikkud = ref(DEFAULTS.copyStripNikkud)
   const copyStripTeamim = ref(DEFAULTS.copyStripTeamim)
   const copyStripModernPunctuation = ref(DEFAULTS.copyStripModernPunctuation)
@@ -854,6 +867,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_SEARCH_GRAMMAR_PREFIX, searchGrammarPrefix)
     loadSetting(KEYS.SETTINGS_SEARCH_GRAMMAR_SUFFIX, searchGrammarSuffix)
     loadSetting(KEYS.SETTINGS_SEARCH_FUZZY, searchFuzzy)
+    loadSetting(KEYS.SETTINGS_READER_SEARCH_OPTIONS, readerSearchOptions)
     loadSetting(KEYS.SETTINGS_COPY_STRIP_NIKKUD, copyStripNikkud)
     loadSetting(KEYS.SETTINGS_COPY_STRIP_TEAMIM, copyStripTeamim)
     loadSetting(KEYS.SETTINGS_COPY_STRIP_MODERN_PUNCTUATION, copyStripModernPunctuation)
@@ -995,6 +1009,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(searchGrammarPrefix, KEYS.SETTINGS_SEARCH_GRAMMAR_PREFIX)
   persistSetting(searchGrammarSuffix, KEYS.SETTINGS_SEARCH_GRAMMAR_SUFFIX)
   persistSetting(searchFuzzy, KEYS.SETTINGS_SEARCH_FUZZY)
+  persistSetting(readerSearchOptions, KEYS.SETTINGS_READER_SEARCH_OPTIONS)
   persistSetting(copyStripNikkud, KEYS.SETTINGS_COPY_STRIP_NIKKUD)
   persistSetting(copyStripTeamim, KEYS.SETTINGS_COPY_STRIP_TEAMIM)
   persistSetting(copyStripModernPunctuation, KEYS.SETTINGS_COPY_STRIP_MODERN_PUNCTUATION)
@@ -1232,6 +1247,7 @@ export const useSettingsStore = defineStore('settings', () => {
     searchGrammarPrefix.value = DEFAULTS.searchGrammarPrefix
     searchGrammarSuffix.value = DEFAULTS.searchGrammarSuffix
     searchFuzzy.value = DEFAULTS.searchFuzzy
+    readerSearchOptions.value = DEFAULTS.readerSearchOptions
     copyStripNikkud.value = DEFAULTS.copyStripNikkud
     copyStripTeamim.value = DEFAULTS.copyStripTeamim
     copyStripModernPunctuation.value = DEFAULTS.copyStripModernPunctuation
@@ -1308,7 +1324,7 @@ export const useSettingsStore = defineStore('settings', () => {
     dateBarPinned,
     toolbarVisible, toolbarPosition, pdfToolbarPosition,
     defaultAutoSyncCommentary, setupDone, termsAccepted, midotDisclaimerAccepted, addressBarHintDone, searchContextMarginWords, searchSemantic, searchCombined, searchHeadersOnly, searchOpenInNewTab,
-    searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy,
+    searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy, readerSearchOptions,
     copyStripNikkud, copyStripTeamim, copyStripModernPunctuation, copyCleanFlags,
     fastDocViewIgnoreMargins,
     pdfFlatPages, fastDocViewFlatPages, fastDocViewFormatBar, fastDocViewRibbonLayout, fastDocViewAutoSave, bookFlatPages,

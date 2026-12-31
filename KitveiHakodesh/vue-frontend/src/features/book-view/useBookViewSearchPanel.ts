@@ -67,6 +67,8 @@ export function useBookViewSearchPanel(
   hasOwnFindBar: (slot: CommentarySlot) => boolean = () => false,
   /** The reader changed the search text (typed, emptied, filled from a selection) or moved the search to another panel. */
   onReaderChange: () => void = () => {},
+  /** Changes when the search options do: the next step starts from the reader's place, as after a new query. */
+  optionsVersion: () => number = () => 0,
 ) {
   const hostWindow = useHostWindow()
   const searchVisible = ref(false)
@@ -102,6 +104,10 @@ export function useBookViewSearchPanel(
   // A panel that shows another text (its single mode, another commentary) is searched afresh.
   for (const slot of COMMENTARY_SLOTS)
     watch(commentarySearches[slot].searchedText, () => { searchNavigationState[searchModeForSlot(slot)] = false })
+
+  watch(optionsVersion, () => {
+    for (const mode of Object.keys(searchNavigationState) as SearchMode[]) searchNavigationState[mode] = false
+  })
 
   const activeSearch = computed(() => searchForMode(searchMode.value))
   const activeMatchCount = computed(() => activeSearch.value.matchCount.value)

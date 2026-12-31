@@ -12,6 +12,8 @@ import {
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useRecentSearches } from '@/composables/useRecentSearches'
 import ReadingSearchRecentsDropdown from './ReadingSearchRecentsDropdown.vue'
+import ReadingSearchOptions from './ReadingSearchOptions.vue'
+import type { ReaderSearchOptions } from '@/composables/useReaderSearchOptions'
 import { searchModeForSlot, slotForSearchMode } from './readingSearchModes'
 import type { CommentarySlot, SearchMode } from './readingSearchModes'
 import { useI18n } from 'vue-i18n'
@@ -39,6 +41,8 @@ const props = defineProps<{
   statusDanger?: boolean
   /** Its own search history (recent searches); default: the book view's. */
   historyKey?: string
+  /** The view's search options: shows the options button and its dropdown. */
+  searchOptions?: ReaderSearchOptions
 }>()
 const emit = defineEmits<{
   close: []
@@ -357,10 +361,9 @@ defineExpose({ focus: focusInput })
       </div>
       <!-- Always shown: this divides the field (and the mode toggle, when present) from
            the match navigation, which is never hidden. -->
-      <!-- Optional page-specific search options (e.g. the PDF viewer's find options). -->
-      <template v-if="$slots.options">
+      <template v-if="props.searchOptions">
         <span class="sep" />
-        <slot name="options" />
+        <ReadingSearchOptions :options="props.searchOptions" :query="inputValue" :open-up="isBottomAnchored" />
       </template>
       <span class="sep" />
 
