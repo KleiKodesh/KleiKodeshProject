@@ -27,7 +27,7 @@ import {
 import { documentRefusal, editRefusalReason, failureText, isRefusal } from './fastDocViewRefusals'
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
 import { pastedTextLines } from './fastDocViewPasteText'
-import { afterEmptyDrawnPart, alignDrawing, placesAt, placesBehindAll, deletedBeside, thingsNear, placesBefore, heldForWord, domPositionBeside, placeOverThing, placeOverUndrawn, stepOverThing, stepOverBreak, fieldPartsBefore, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER, takeOwnLineOfTyped, moveToLineEnd, paragraphWithLocked, isOnMarksLine, moveIntoBreaksRun } from '@/features/notebooks/notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, placesAt, placesBehindAll, deletedBeside, thingsNear, placesBefore, heldForWord, domPositionBeside, placeOverThing, placeOverUndrawn, stepOverThing, stepOverBreak, fieldPartsBefore, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret as putCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER, takeOwnLineOfTyped, moveToLineEnd, paragraphWithLocked, isOnMarksLine, moveIntoBreaksRun } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, MARK_LINE_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
 import { rootTypedInto } from './fastDocViewTypedRoots'
 import { caretAfterTextChange, caretAfterTextChanges, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBack, textChangeBetween, textChangesBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
@@ -1703,6 +1703,7 @@ export function useFastDocViewEditor(options: {
     const landing = landingCaret = { place, moves: caretMoves }
     const waited: WaitingRange = { places: [place.from ?? place, place], isLoose: true }
     waiting.add(waited)      // its paragraph's number moves with what other views do meanwhile
+    selectionRests()
     return (async () => {
       try {
         await nextTick()        // the edit drawn first (a row's new HTML would take a caret placed before it)
@@ -2150,6 +2151,7 @@ export function useFastDocViewEditor(options: {
     if (!moved || markStopTried === anchor) { if (!moved) markStopTried = null; return false }
     markStopTried = anchor
     selection.collapse(moved.node, moved.offset)
+    selectionRests()
     return true
   }
   /**
@@ -2238,6 +2240,11 @@ export function useFastDocViewEditor(options: {
     restingSelection = range && { range: new StaticRange(range), moves: caretMoves }
   }
   const isInputWaiting = () => pendingInputs > 0 || awaitingCaret > 0 || replay.pending
+  function placeCaret(root: HTMLElement, offset: number, places?: number): number {
+    const seen = putCaret(root, offset, places)
+    selectionRests()
+    return seen
+  }
   /**
    * While inputs wait: something else is selected than they left, and no press or key said so (the handles of a touch screen, a screen reader): the user's own move, as one of those (isMovedUntold:
    * the same with nothing waiting). What the browser made of a row drawn again is none: the place it was at is not in the text any more.
@@ -2249,6 +2256,8 @@ export function useFastDocViewEditor(options: {
     if (!now || (now.startContainer === was.startContainer && now.startOffset === was.startOffset && now.endContainer === was.endContainer && now.endOffset === was.endOffset)) return
     if (![was.startContainer, was.endContainer, now.startContainer, now.endContainer].every(isInText)) return
     const start = placeOf(was.startContainer, was.startOffset), end = placeOf(was.endContainer, was.endOffset)
+    const from = placeOf(now.startContainer, now.startOffset), to = placeOf(now.endContainer, now.endOffset)
+    if (start && end && from && to && samePlace(start, from) && samePlace(end, to)) { selectionRests(); return }      // (put in another copy of its paragraph: useFastDocViewPagedEditing.ts showCaret)
     userMovedCaret(start && end && [start, end])
     selectionRests()
   }
@@ -2270,7 +2279,7 @@ export function useFastDocViewEditor(options: {
       selectionMade.value = null
       if (modelCaretMoves === caretMoves) modelCaret = null
     }
-    if (cells.keepEnds()) return      // (its end put where it may stand: this runs again for it)
+    if (cells.keepEnds()) { selectionRests(); return }      // (its end put where it may stand: this runs again for it)
     const followed = usersSelection(), places = followed ?? selectionPlaces(false)
     toldSelection = seenRange && new StaticRange(seenRange)
     // a click or an arrow into the section mark: the caret goes to the text before it (this runs again for the new place)
@@ -3869,6 +3878,7 @@ export function useFastDocViewEditor(options: {
     if (land()) return 'moved'
     const moves = caretMoves
     awaitingCaret++
+    selectionRests()
     landing = (async () => {
       try {
         let place: Place | null = null
@@ -4967,6 +4977,7 @@ export function useFastDocViewEditor(options: {
   /** Ctrl+Home / Ctrl+End: the caret to the document's start or end (landed there: the rows are windowed). */
   async function caretToDocumentEdge(toEnd: boolean, moves: number): Promise<void> {
     awaitingCaret++      // keys typed from the key on wait for the caret at the edge
+    selectionRests()
     // `moves`: counted at the key: a move since is the user's caret, not overridden
     try {
       sendTyping()
