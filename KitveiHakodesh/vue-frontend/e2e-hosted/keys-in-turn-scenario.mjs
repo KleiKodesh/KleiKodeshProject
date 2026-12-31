@@ -10,7 +10,7 @@ const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QD
 const LINE = 'שורה אחת', FEW = ['>', '>', '>']
 /**
  * `text`: the paragraph, P a picture and S a symbol. `at`: letters before the caret. `keys`: > and < an arrow forward and back in the text, with + Shift held; ime:xy a word composed letter by letter;
- * press:3:2 the mouse in cell 3 (the paragraph: 0) behind its second letter. `right`: the paragraphs after it.
+ * set:1:3 a script selects from letter 1 to 3, no press or key told (touch handles, a screen reader); press:3:2 the mouse in cell 3 (the paragraph: 0) behind its second letter. `right`: the paragraphs after it.
  * `isBrowsersCopy`: pressed slowly the copy is the browser's, which writes the looks another way than the service: the looks are not compared.
  * `isByMouse`: the caret is put by a press at its letter.
  * `cells`: the text is a table's, rows by /, cells by |; `at`: cell, letters.
@@ -55,6 +55,8 @@ const CASES = [
   { name: 'a letter, one copied, a press, pasted', isByMouse: true, text: LINE, at: 3, keys: ['ק', '+>', 'Control+c', 'press:0:1', 'Control+v'], right: ['שהורקה אחת'], isBrowsersCopy: true },
   { name: 'a letter, one copied, an arrow, a copy of nothing, pasted', isByMouse: true, text: LINE, at: 1, keys: ['ק', '+>', 'Control+c', '>', 'Control+c', 'Control+v'], right: ['שקוורה אחת'], isBrowsersCopy: true },
   { name: 'a letter, two selected, bold, a press', isByMouse: true, text: LINE, at: 1, keys: ['ק', '+>', '+>', 'Control+b', 'press:0:1', 'צ'], right: ['שצקורה אחת'] },
+  { name: 'untold: a letter, a caret set, a letter', isByMouse: true, text: LINE, at: 1, keys: ['ק', 'set:6:6', 'צ'], right: ['שקורה צאחת'] },
+  { name: 'untold: a letter, undo, a caret set, a letter', isByMouse: true, text: LINE, at: 1, keys: ['ק', 'Control+z', 'set:5:5', 'צ'], right: ['שורה צאחת'] },
   { name: 'cells: an arrow and cut behind italic', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [1, 0], keys: ['Shift+ArrowDown', 'Control+i', 'ArrowLeft', 'Control+x'] },
   { name: 'cells: an arrow and bold behind centred', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 4], keys: ['Shift+ArrowDown', 'Control+e', 'ArrowLeft', 'Control+b'] },
   { name: 'cells: letters and bold', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 4], keys: ['Shift+ArrowDown', 'x', 'y', 'Control+b'] },
@@ -126,7 +128,12 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
   }, 90_000)
 
   const keyboard = await page.context().newCDPSession(page)
-  const press = async (key, isRtl, spots) => {
+  const press = async (key, isRtl, spots, block) => {
+    if (key.startsWith('set:')) return page.evaluate(({ block, key }) => {
+      const spots = [], [, from, to] = key.split(':').map(Number), texts = document.createTreeWalker(window.__keysRig.row(block), NodeFilter.SHOW_TEXT)
+      while (texts.nextNode()) { const { data } = texts.currentNode; if (!data.trim()) continue; if (!spots.length) spots.push([texts.currentNode, 0]); for (let i = 1; i <= data.length; i++) spots.push([texts.currentNode, i]) }
+      getSelection().setBaseAndExtent(...spots[from], ...spots[to])
+    }, { block, key })
     if (key.startsWith('press:')) { const { x, y } = spots[key]; return page.mouse.click(x, y) }
     // (a key press of the keyboard's own: Playwright's puts a letter in that no key gave)
     if (/^[א-ת]$/.test(key)) { for (const type of ['keyDown', 'keyUp']) await keyboard.send('Input.dispatchKeyEvent', { type, key, ...(type === 'keyDown' && { text: key }) }); return }
@@ -198,7 +205,7 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
       window.fetch = async (...asked) => { const answer = await real(...asked); if (String(asked[0]).includes('fastDocViewEdit')) await new Promise((go) => setTimeout(go, 300)); return answer }
     })
     for (const key of keys) {
-      await press(key, isRtl, spots)
+      await press(key, isRtl, spots, block)
       if (pause) await page.waitForTimeout(pause)
       if (pause === null) { await idle(); await frames(); await page.waitForTimeout(30) }
     }
