@@ -355,7 +355,6 @@ describe('a cut the page does not draw, while another window edits', () => {
   })
   it('a cut at close too', async () => {
     const t = four()
-    t.select(t.at(0, 'zero'), t.at(0, 'zero'))
     t.editor.caretTo({ block: 0, offset: 0 })
     start(t)
     t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
@@ -454,7 +453,6 @@ describe('the document\'s own edges, and the last keys', () => {
     if (failing === 'clipboard') t.clipboard.writeText.mockRejectedValue(new Error('no clipboard'))
     else t.session.edit.mockRejectedValueOnce(new Error('refused'))
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    t.select(t.at(0, 'one'), t.at(0, 'one'))
     t.editor.caretTo({ block: 0, offset: 0 })
     t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
     t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
@@ -501,7 +499,6 @@ describe('the document\'s own edges, and the last keys', () => {
     const t = refused ? setUp([LINKED, '<p>two</p>'], [LINKED_IN_FILE, 'two']) : setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
     // a caret still landing: its row comes in a later frame, so the keys wait
-    t.select(t.at(0, 'e'), t.at(0, 'e'))
     t.editor.caretTo({ block: 0, offset: 0 })
     t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
     t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))

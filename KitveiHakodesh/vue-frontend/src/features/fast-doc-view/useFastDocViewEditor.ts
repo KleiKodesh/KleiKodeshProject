@@ -2237,12 +2237,12 @@ export function useFastDocViewEditor(options: {
     const isMoved = dragPointer && keptSelection && keptSelection.dragMoves !== dragMoves
     if ((isMoved ? [hostWindow.getSelection()!.focusNode!] : [now.startContainer, now.endContainer]).every(isInText)) readSelection()
   }
-  /** The DOM selection as an input that waits, or the editor itself, left it. */
-  let restingSelection: { range: StaticRange; moves: number } | null = null
+  /** The DOM selection as an input that waits, or the editor itself, left it (`range` null: there was none in the text, as in a file just opened); `isFocused`: the text had the focus then. */
+  let restingSelection: { range: StaticRange | null; moves: number; isFocused: boolean } | null = null
   /** Called wherever the editor puts the selection, and where the browser moves the caret with what it draws. */
   function selectionRests(): void {
-    const range = isInputWaiting() ? rangeNow() : null
-    restingSelection = range && { range: new StaticRange(range), moves: caretMoves }
+    const selected = isInputWaiting() ? rangeNow() : null, range = selected && host.value?.contains(selected.startContainer) ? selected : null
+    restingSelection = isInputWaiting() ? { range: range && new StaticRange(range), moves: caretMoves, isFocused: hostWindow.document.activeElement === host.value } : null
   }
   const isInputWaiting = () => pendingInputs > 0 || awaitingCaret > 0 || replay.pending
   function placeCaret(root: HTMLElement, offset: number, places?: number): number {
@@ -2255,10 +2255,16 @@ export function useFastDocViewEditor(options: {
    * the same with nothing waiting). What the browser made of a row drawn again is none: the place it was at is not in the text any more.
    */
   function noteUntoldMove(): void {
-    const was = restingSelection?.moves === caretMoves ? restingSelection.range : null
-    if (!was || !isInputWaiting() || replay.typingNow || dragPointer || compositionStart || virtual) return
-    const now = rangeNow()
-    if (!now || (now.startContainer === was.startContainer && now.startOffset === was.startOffset && now.endContainer === was.endContainer && now.endOffset === was.endOffset)) return
+    if (restingSelection?.moves !== caretMoves || !isInputWaiting() || replay.typingNow || dragPointer || compositionStart || virtual) return
+    const { range: was, isFocused } = restingSelection, now = rangeNow()
+    if (!now) return
+    if (!was) {      // (a caret where the focus came to the text is the browser's own)
+      if ((now.collapsed && !isFocused) || ![now.startContainer, now.endContainer].every(isInText)) return
+      userMovedCaret()
+      selectionRests()
+      return
+    }
+    if ((now.startContainer === was.startContainer && now.startOffset === was.startOffset && now.endContainer === was.endContainer && now.endOffset === was.endOffset)) return
     if (![was.startContainer, was.endContainer, now.startContainer, now.endContainer].every(isInText)) return
     const start = placeOf(was.startContainer, was.startOffset), end = placeOf(was.endContainer, was.endOffset)
     const from = placeOf(now.startContainer, now.startOffset), to = placeOf(now.endContainer, now.endOffset)

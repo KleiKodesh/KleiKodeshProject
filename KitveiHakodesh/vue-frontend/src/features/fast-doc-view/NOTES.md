@@ -74,15 +74,15 @@ reported there as the cursor's, unless it comes within 100 ms of its own change,
 
 ## Commands and buttons behind what waits (2026-12-31)
 
-Read on main / master, 2026-12-31: VS Code cursor.ts, clipboard.ts, cursorDeleteOperations.ts `cut`, modelService.ts, the functions named; LibreOffice only the lines named.
+Read on main / master, 2026-12-31: VS Code cursor.ts, clipboard.ts, cursorDeleteOperations.ts `cut`, modelService.ts, the functions named; LibreOffice crsrsh.cxx `UpdateCursor` and txtattr.cxx `ExecCharAttr` in full.
 
 | Step | VS Code / LibreOffice | Ours | Difference and reason |
 |---|---|---|---|
 | Ctrl+B, Ctrl+X, a ribbon button behind an arrow that waits | cursor.ts `_executeEditOperation`: a command reads `getSelections()`, which `_interpretCommandResult` of the one before set in its key | `commandInTurn`: behind anything that may still move the selection (`isSelectionToCome`: a move, a landing, an edit) it runs in its turn and reads the selection then; else at once | the edits are a round trip away. A format or a copy moves nothing (`isStanding`): the next one does not wait for it |
 | What a format leaves selected | `_interpretCommandResult`: the command's own selection, its direction kept | `standingOf`: the model's selection, from the same end (`isPoint`) | same |
-| Shift and arrows over cells, faster than `selectionchange` | crsrsh.cxx `SwCursorShell::UpdateCursor`: the table cursor is there in the key | `cells.keepEnds` in the key, after the step | same |
+| Shift and arrows over cells, faster than `selectionchange` | crsrsh.cxx `SwCursorShell::UpdateCursor`: the table cursor is made when the key's action ends, and stays with P back in M's cell | `cells.keepEnds` in the key, after the step | same |
 | Ctrl+V behind a copy or cut that waits | clipboard.ts `registerExecCommandImpl`: the copy writes in its key, the paste finds it | the paste takes what that copy will write (`clipboardToCome`); it writes nothing: the clipboard as it was at the paste | same text |
-| A selection changed with no press or key while inputs wait | the text area's own selection event | `noteUntoldMove`: counted as the user's move, when it is another place than the editor or the browser left it at (`selectionRests`) | a script's or a touch handle's in the moment a row is drawn again is not seen |
+| A selection changed with no press or key while inputs wait | the text area's own selection event | `noteUntoldMove`: counted as the user's move, when it is another place than the editor or the browser left it at (`selectionRests`), or something is selected where nothing was (a file just opened) | a script's or a touch handle's in the moment a row is drawn again is not seen |
 | The file read again (the service ended, another program saved it) | modelService.ts `updateModel` -> `_computeEdits`: it comes as edits, the cursor is tracked through them | `keepCaretOverWhole`: the caret is found again by its paragraph's text, before and now | by the paragraph's number: paragraphs added above it by another program are not told |
 
 Work: a command that waits is one queued input; a step over a picture reads the caret's one paragraph (`thingsAt`). Nothing follows the document's size.
