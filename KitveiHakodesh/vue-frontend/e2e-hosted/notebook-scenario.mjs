@@ -1114,7 +1114,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       await settle()
       await idle()
       const selectLast3 = async () => {
-        await page.keyboard.press('End')
+        await caretToEnd()      // (End alone goes on from the caret's end of a selection, its first line when it was made upwards: cursorMoveCommands.ts moveToEndOfLine)
         for (let i = 0; i < 2; i++) await page.keyboard.press('Shift+ArrowUp')
         await page.keyboard.press('Shift+Home')
         await sleep(200)

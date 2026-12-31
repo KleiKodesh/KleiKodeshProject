@@ -12,6 +12,7 @@ const LINE = 'שורה אחת', FEW = ['>', '>', '>']
  * `text`: the paragraph, P a picture and S a symbol. `at`: letters before the caret. `keys`: > and < an arrow forward and back in the text, with + Shift held; ime:xy a word composed letter by letter;
  * set:1:3 a script selects from letter 1 to 3, no press or key told (touch handles, a screen reader); press:3:2 the mouse in cell 3 (the paragraph: 0) behind its second letter. `right`: the paragraphs after it.
  * `isBrowsersCopy`: pressed slowly the copy is the browser's, which writes the looks another way than the service: the looks are not compared.
+ * `isMovedUnderMouse`: what the press selects depends on when the text moves under it: not compared.
  * `isByMouse`: the caret is put by a press at its letter.
  * `cells`: the text is a table's, rows by /, cells by |; `at`: cell, letters.
  */
@@ -55,6 +56,9 @@ const CASES = [
   { name: 'a letter, one copied, a press, pasted', isByMouse: true, text: LINE, at: 3, keys: ['ק', '+>', 'Control+c', 'press:0:1', 'Control+v'], right: ['שהורקה אחת'], isBrowsersCopy: true },
   { name: 'a letter, one copied, an arrow, a copy of nothing, pasted', isByMouse: true, text: LINE, at: 1, keys: ['ק', '+>', 'Control+c', '>', 'Control+c', 'Control+v'], right: ['שקוורה אחת'], isBrowsersCopy: true },
   { name: 'a letter, two selected, bold, a press', isByMouse: true, text: LINE, at: 1, keys: ['ק', '+>', '+>', 'Control+b', 'press:0:1', 'צ'], right: ['שצקורה אחת'] },
+  { name: 'a letter, one selected and centred, a press', isByMouse: true, text: LINE, at: 1, keys: ['ק', '+>', 'Control+e', 'press:0:1'], right: ['שקורה אחת'], isMovedUnderMouse: true },
+  { name: 'a letter, one selected and bold, a press', isByMouse: true, text: LINE, at: 1, keys: ['ק', '+>', 'Control+b', 'press:0:1'], right: ['שקורה אחת'], isMovedUnderMouse: true },
+  { name: 'a letter, two selected and cut, a press behind it', isByMouse: true, text: LINE, at: 1, keys: ['ק', '+>', '+>', 'Control+x', 'press:0:1'], right: ['שקה אחת'], isMovedUnderMouse: true },
   { name: 'untold: a letter, a caret set, a letter', isByMouse: true, text: LINE, at: 1, keys: ['ק', 'set:6:6', 'צ'], right: ['שקורה צאחת'] },
   { name: 'untold: a letter, undo, a caret set, a letter', isByMouse: true, text: LINE, at: 1, keys: ['ק', 'Control+z', 'set:5:5', 'צ'], right: ['שורה צאחת'] },
   { name: 'cells: an arrow and cut behind italic', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [1, 0], keys: ['Shift+ArrowDown', 'Control+i', 'ArrowLeft', 'Control+x'] },
@@ -251,7 +255,7 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
         const { slow } = made, asked = one.right ? ['לפני', ...one.right, 'אחרי'].join(' / ') : null
         if (asked && slow.texts.join(' / ') !== asked) wrong.push(`slow: ${slow.texts.join(' / ')}, not ${asked}`)
         for (const [way, is] of Object.entries(made)) {
-          if (way !== 'slow') for (const part of one.isBrowsersCopy ? ['texts', 'selected'] : ['texts', 'html', 'selected']) {
+          if (way !== 'slow') for (const part of one.isBrowsersCopy ? ['texts', 'selected'] : one.isMovedUnderMouse ? ['texts', 'html'] : ['texts', 'html', 'selected']) {
             if (JSON.stringify(is[part]) === JSON.stringify(slow[part])) continue
             wrong.push(`${way}: ${part} ${part === 'html' ? is.html.find((html, i) => html !== slow.html[i]) : [is[part]].flat().join(' / ')}, slow ${part === 'html' ? slow.html.find((html, i) => html !== is.html[i]) : [slow[part]].flat().join(' / ')}`)
             break
