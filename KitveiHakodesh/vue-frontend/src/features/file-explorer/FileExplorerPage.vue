@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { storeToRefs } from 'pinia'
 import { useEventListener } from '@vueuse/core'
 import { IconArrowClockwise20Regular, IconArrowUndo20Regular, IconClipboardPaste20Regular, IconCopy20Regular, IconCut20Regular, IconDelete20Regular, IconFolderAdd20Regular, IconOpen20Regular, IconRename20Regular } from '@iconify-prerendered/vue-fluent'
+import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { openLocalFileInTab } from '@/composables/openLocalFileInTab'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -365,11 +366,11 @@ function keyAction(event: KeyboardEvent): boolean {
     commands[code]!()
     return true
   }
-  // Rows run right to left, so the left arrow goes on.
+  // Rows run right to left in Hebrew: the left arrow goes on; in English the right one.
   const perLine = list.value?.columns ?? 1
   const at = active.value
   const steps: Record<string, number> = { ArrowDown: at < 0 ? 0 : at + perLine, ArrowUp: at < 0 ? 0 : at - perLine, Home: 0, End: shown.value.length - 1, PageDown: at + (list.value?.page() ?? 10), PageUp: at - (list.value?.page() ?? 10) }
-  if (perLine > 1) { steps.ArrowLeft = at + 1; steps.ArrowRight = at - 1 }
+  if (perLine > 1) { const on = hostWindow.getComputedStyle(root.value!).direction === 'rtl' ? 1 : -1; steps.ArrowLeft = at + on; steps.ArrowRight = at - on }
   if (steps[code] !== undefined) { if (shown.value.length) move(steps[code]!, event); return true }
   if (code === 'Enter' && at >= 0) openItem(shown.value[at]!)
   else if (code === 'F2') run('rename')
@@ -383,7 +384,10 @@ function keyAction(event: KeyboardEvent): boolean {
 
 // ── The side tree and the preview: not in the rail's side panel ──────────────
 const compact = useIsInNavSidePanel()
-const showTree = computed(() => !compact && fileExplorerTreeOpen.value)
+// In a narrow window the files need the room (our choice).
+const TREE_FROM_PX = 560
+const { width: pageWidth } = useHostElementSize(root)
+const showTree = computed(() => !compact && fileExplorerTreeOpen.value && pageWidth.value >= TREE_FROM_PX)
 const showPreview = computed(() => !compact && fileExplorerPreviewOpen.value && !searching.value)
 const dragging = ref<{ x: number; width: number } | null>(null)
 function startDrag(event: PointerEvent) {

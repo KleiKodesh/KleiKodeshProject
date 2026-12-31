@@ -39,8 +39,8 @@ defineExpose({ edit })
 
 <template>
   <div class="address-row">
-    <button class="nav-btn" :disabled="!canBack" :title="$t('fileExplorer.back')" @click="emit('back')"><IconArrowRight20Regular /></button>
-    <button class="nav-btn" :disabled="!canForward" :title="$t('fileExplorer.forward')" @click="emit('forward')"><IconArrowLeft20Regular /></button>
+    <button class="nav-btn" :disabled="!canBack" :title="$t('fileExplorer.back')" @click="emit('back')"><IconArrowRight20Regular class="dir-icon" /></button>
+    <button class="nav-btn" :disabled="!canForward" :title="$t('fileExplorer.forward')" @click="emit('forward')"><IconArrowLeft20Regular class="dir-icon" /></button>
     <button class="nav-btn" :disabled="!canUp" :title="$t('fileExplorer.up')" @click="emit('up')"><IconArrowUp20Regular /></button>
     <button class="nav-btn" :title="$t('fileExplorer.refresh')" @click="emit('refresh')"><IconArrowClockwise20Regular /></button>
 
@@ -65,7 +65,7 @@ defineExpose({ edit })
         </button>
         <div class="crumbs" @click.self="edit">
           <template v-for="crumb in crumbs" :key="crumb.path">
-            <IconChevronLeft16Regular class="separator" />
+            <IconChevronLeft16Regular class="separator dir-icon" />
             <button class="crumb" :title="crumb.path" @click="emit('open', crumb.path)"><bdi>{{ crumb.name }}</bdi></button>
           </template>
         </div>
