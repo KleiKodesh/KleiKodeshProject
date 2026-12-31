@@ -396,12 +396,19 @@ function clearSearch() {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--text-secondary) 30%, transparent) transparent;
   }
-  /* In the app's side panel: the plain app background. */
-  :global(.nav-side-panel) .settings-body,
-  :global(.nav-side-panel) .pane-toolbar,
-  :global(.nav-side-panel) .side-nav-wrap :deep(.settings-side-nav) {
-    background: var(--bg-primary);
-  }
+}
+
+/* ── In the app's side panel (any width): no background of its own, the panel's shows through.
+   The sticky search bar and the nav rail that opens over the page must hide what is under them,
+   so they paint the panel's own colour (--bg-primary inside the panel, AppNavSidePanel).
+   Not :global(.nav-side-panel) - Vue drops everything after :global() from the selector. ── */
+.nav-side-panel .settings-page,
+.nav-side-panel .settings-body {
+  background: transparent;
+}
+.nav-side-panel .pane-toolbar,
+.nav-side-panel .side-nav-wrap :deep(.settings-side-nav) {
+  background: var(--bg-primary);
 }
 </style>
 
