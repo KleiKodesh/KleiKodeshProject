@@ -112,6 +112,8 @@ export interface FastDocViewEditorHooks {
   /** The blocks [first, end) the view shows: those an edit changes come back drawn with its reply. */
   shownRange?: () => readonly [number, number] | null
   beforeRedraw: () => void
+  /** The file is about to be opened again (another program wrote it, the service was started anew): the rows still show it as it was. `opened`: how many paragraphs it has, once it is (the rows follow later). */
+  opensAgain?: (opened: Promise<number>) => void
   redrawn: () => void
   /** Sends typing not sent yet (an IME still composing too): the owner calls it before it closes or saves on leaving. */
   flush: () => Promise<void>

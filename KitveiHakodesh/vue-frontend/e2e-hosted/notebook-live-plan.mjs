@@ -53,6 +53,8 @@ const SCENARIOS = {
   'cell-selection': { rig: '--cell-selection', minutes: 15 },
   // keys pressed while an edit waits act on what the keys before them left: the same text, looks and caret slowly, held back and 0-30 ms apart, both views
   'keys-in-turn': { rig: '--keys-in-turn', minutes: 15 },
+  // another program writes the open file while the caret stands in it: typing goes on in the same paragraph, or in none and it is told
+  'file-changed': { rig: '--file-changed', minutes: 8 },
   // timing: Enter held for two seconds at the top of 50,000 paragraphs, one window and two
   'held-enter': { before: 'monaco-held-enter.mjs $monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', rig: '--held-enter --monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', minutes: 15 },
   // timing: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text (replace_cases: which)

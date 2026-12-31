@@ -11,7 +11,7 @@ vi.mock('@/features/notebooks/notebookDomText', async (original) => {
   return { ...real, readDrawing: readDrawing.mockImplementation(real.readDrawing) }
 })
 
-import { FastDocViewTextChanged, RefusedEdit, type FastDocViewBeforeEdit } from './fastDocViewEditing'
+import { FastDocViewTextChanged, RefusedEdit, type FastDocViewBeforeEdit, type FastDocViewEditorHooks } from './fastDocViewEditing'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 
 // jsdom has no layout and no Range.getClientRects (the editor asks where the caret is drawn): nothing drawn
@@ -45,6 +45,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
   let refuses = false
   const others: (() => void)[] = []
   let spliced: (first: number, oldLast: number, newLast: number, own: boolean) => void = () => {}, whole: (own: boolean) => void = () => {}
+  let opensAgain: NonNullable<FastDocViewEditorHooks['opensAgain']> = () => {}
   const session = {
     filePath: 'x.docx',
     edit: vi.fn(async (action: Record<string, unknown>, _drawn?: unknown, _madeBy?: unknown, atTurn?: () => Record<string, unknown> | null, beforeEdit?: FastDocViewBeforeEdit) => {
@@ -60,7 +61,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     knownText: (block: number): string | undefined => texts[block],
     save: vi.fn(async (_ready?: Promise<unknown>) => {}), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(async (..._range: unknown[]) => 'copied'), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(),
-    attachEditor: () => {},
+    attachEditor: (hooks: FastDocViewEditorHooks) => { opensAgain = hooks.opensAgain! },
   }
   const fastDocument = {
     blockAt: (index: number) => index < html.length ? { kind: typeof kind === 'string' ? kind : kind[index], html: html[index] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length),
@@ -92,7 +93,17 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     ;[...host.children].forEach((one, index) => one.setAttribute('data-index', String(index)))
     spliced(block, block, block + 1, false)
   }
-  return { others, fastDocument, drawLocally: fastDocument.drawLocally, addParagraph, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
+  /** The file opened again as `now` (another program wrote it): its rows drawn from it before the editor goes on. */
+  const openAgain = async (now: string[]) => {
+    opensAgain(Promise.resolve(now.length))
+    html.splice(0, html.length, ...now.map((text) => `<p>${text}</p>`))
+    texts.splice(0, texts.length, ...now)
+    host.innerHTML = html.map((one, index) => `<div data-index="${index}"><div data-fast-doc-view-text-root>${one}</div></div>`).join('')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    fastDocument.blockCount.value = now.length      // (the view's own count follows later)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+  }
+  return { openAgain, others, fastDocument, drawLocally: fastDocument.drawLocally, addParagraph, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
     settled: async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 1)) } }
 }
 
@@ -646,17 +657,6 @@ it('two copies one behind the other, the second of nothing: the first is on the 
   expect([await coming, t.written]).toEqual([{ text: 'copied', html: '' }, ['copied']])
 })
 
-it('the file read again, as after the service ended: the caret stays in its paragraph, where its text is now', async () => {
-  const t = setUp(['<p>one</p>', '<p>two more</p>'], ['one', 'new two more'])
-  t.select(t.at(1, 'two', 5), t.at(1, 'two', 5))
-  document.dispatchEvent(new Event('selectionchange'))
-  t.whole()
-  t.row(1).innerHTML = '<div data-fast-doc-view-text-root><p>new two more</p></div>'
-  await t.settled()
-  const { anchorNode, anchorOffset } = getSelection()!
-  expect([(anchorNode as Text).data, anchorOffset]).toEqual(['new two more', 9])
-})
-
 describe('Ctrl+S behind a letter that waits', () => {
   it('its paragraph\'s text not known yet: the save comes after the letter', async () => {
     const t = setUp(['<p>one</p>'], ['one'])
@@ -671,6 +671,27 @@ describe('Ctrl+S behind a letter that waits', () => {
     expect(t.edits).toEqual([expect.objectContaining({ action: 'text', text: 'x', offset: 3 })])
     expect(saved).toEqual(t.edits)
     expect(t.session.save).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the file opened again (another program wrote it, the service was started anew)', () => {
+  const WAS = ['one', 'two', 'three words', 'four', 'five']
+  /** The caret behind "thr", then the file is `now`: where it is after, or null. */
+  const after = async (now: string[], was = WAS, at = 2) => {
+    const t = setUp(was.map((text) => `<p>${text}</p>`), [...was])
+    t.select(t.at(at, was[at]!, 3), t.at(at, was[at]!, 3))
+    document.dispatchEvent(new Event('selectionchange'))
+    await t.openAgain(now)
+    const { anchorNode, anchorOffset } = getSelection()!
+    return anchorNode instanceof Text && t.host.contains(anchorNode) ? `${anchorNode.data.slice(0, anchorOffset)}|${anchorNode.data.slice(anchorOffset)}` : null
+  }
+  it.each([
+    ['as it was', WAS, 'thr|ee words'], ['a paragraph right above', ['one', 'two', 'new', 'three words', 'four', 'five'], 'thr|ee words'], ['one at the start', ['new', ...WAS], 'thr|ee words'],
+    ['one below', [...WAS, 'new'], 'thr|ee words'], ['one gone above', WAS.slice(1), 'thr|ee words'], ['its own words changed', ['one', 'two', 'my three words', 'four', 'five'], 'my thr|ee words'],
+    ['its paragraph gone', ['one', 'two', 'four', 'five'], null], ['its paragraph gone, the next one like the one before that', ['one', 'two', 'four', 'four', 'five'], null, ['one', 'two', 'three words', 'four', 'four', 'five']], ['paragraphs above and below', ['new', ...WAS, 'new'], null], ['another file altogether', ['a', 'b', 'c', 'd', 'e'], null],
+  ])('%s', async (_, now, caret, was = WAS) => expect(await after(now, was as string[])).toBe(caret))
+  it('one of many alike, one more put in among them: which it was is not known', async () => {
+    expect(await after(['same', 'same', 'same', 'same', 'same', 'same'], ['same', 'same', 'same', 'same', 'same'])).toBeNull()
   })
 })
 

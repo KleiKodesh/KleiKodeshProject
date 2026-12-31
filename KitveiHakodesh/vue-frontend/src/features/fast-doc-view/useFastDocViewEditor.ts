@@ -1186,7 +1186,7 @@ export function useFastDocViewEditor(options: {
     if (redraw) lastTyping = null
     // held from now until the file holds it: a fetch meanwhile would draw the text without it
     const held = { block }
-    const flight = sentInFlight.send(block, text)
+    const flight = sentInFlight.send(block, text, sentText)
     const landed = () => sentInFlight.landed(flight)
     holdSent(block, 1)
     sentHolds.add(held)
@@ -1222,7 +1222,7 @@ export function useFastDocViewEditor(options: {
     const waited: WaitingRange = { places: at, composed: change.text, typedAt }, held = { block }
     typing = null
     typedCaret = null
-    const flight = sentInFlight.send(block, text)
+    const flight = sentInFlight.send(block, text, sentText)
     flight.unknown = true
     holdSent(block, 1)
     sentHolds.add(held)
@@ -2241,6 +2241,7 @@ export function useFastDocViewEditor(options: {
   let restingSelection: { range: StaticRange | null; moves: number; isFocused: boolean } | null = null
   /** Called wherever the editor puts the selection, and where the browser moves the caret with what it draws. */
   function selectionRests(): void {
+    if (isCaretGone && rangeNow()) isCaretPut = true
     const selected = isInputWaiting() ? rangeNow() : null, range = selected && host.value?.contains(selected.startContainer) ? selected : null
     restingSelection = isInputWaiting() ? { range: range && new StaticRange(range), moves: caretMoves, isFocused: hostWindow.document.activeElement === host.value } : null
   }
@@ -2285,6 +2286,13 @@ export function useFastDocViewEditor(options: {
     if (place && (!now.collapsed || place.block !== at.block || place.offset !== at.offset)) userMovedCaret()
   }
   function readSelection(): void {
+    if (isCaretGone && !isCaretPut) {
+      const at = selectionPlaces()
+      if (at && at[0].block === 0 && at[0].offset === 0 && samePlace(...at)) {
+        hostWindow.getSelection()!.removeAllRanges()
+        return
+      }
+    }
     noteUntoldMove()
     noteMoveFromTyping()
     const isFallen = !!virtual && !virtualShown() && hasVirtualFallen(virtual)
@@ -2454,13 +2462,10 @@ export function useFastDocViewEditor(options: {
   // useFastDocViewDocument's non-own branch). A change of the whole content (the 'all' change: reopened, replaced) is
   // not a splice: told on its own (onWholeChange), every flight unknown until it lands.
   onScopeDispose(fastDocument.onWholeChange((own) => {
-    const typedIn = typedCaret && textKnownHere(typedCaret.block)
     formatsAhead.clear()      // (all of it is read again, and where these are now is not told)
     sentInFlight.allUnknown()
     typedRootDirty()
     undoUnknown()
-    // (told of a letter the page drew: the file was opened again for it, as after the service ended. An input being made says itself where it leaves the caret)
-    if (own && !running) keepCaretOverWhole(typedIn)
     // (our own undo before a cut of everything: what is there then is what it takes)
     for (const waited of waiting) if (isCut(waited) && !(own && !waited.places && isWholeDocument(waited.selected!))) waited.isChanged = true
     if (own) {      // (where it was is not told either: the places of what was pressed after the input that made it)
@@ -2474,7 +2479,6 @@ export function useFastDocViewEditor(options: {
     othersEdits++
     for (const sent of sentEdits) if ('block' in sent.action) sent.isAllChanged = true
     if (typing) handOverTyping()
-    keepCaretOverWhole(typedIn)
     for (const range of [...waiting, ...(compositionStart ? [compositionStart] : [])]) notToldIn(range)
     modelCaret = null
   }))
@@ -2769,6 +2773,7 @@ export function useFastDocViewEditor(options: {
   }
   function noCaret(): void {
     isCaretGone = true
+    isCaretPut = false
     if (selectionPlaces()) hostWindow.getSelection()?.removeAllRanges()
   }
 
@@ -3007,6 +3012,8 @@ export function useFastDocViewEditor(options: {
   }
   /** The caret was in paragraphs another view added or took away, where is not told: there is none until the user puts it. */
   let isCaretGone = false
+  /** The user or the editor has put one since. Chromium puts one too, at the start of the document, at any key (also one it is not to act on), told before the key or after it: that one is not the user's. */
+  let isCaretPut = false
   /** The virtual selection whose end's row another view's edit has drawn again, until it is shown again. */
   let keptVirtual: VirtualSelection | null = null
   /**
@@ -3059,14 +3066,57 @@ export function useFastDocViewEditor(options: {
     // its places moved through the edits before this one: the text with them as it was then, not the row as it is drawn now
     if (shownBefore) drawn.forEach((place, end) => { place.shown = shownBefore[end] })
   }
+  /** A paragraph as it was before the file was opened again. `typed`: its text with the letters on their way; `inFile`: without them; the two beside it: null: there was none, undefined: not drawn. */
+  interface ParagraphBefore { block: number; typed: string; inFile: string; before: string | null | undefined; after: string | null | undefined; count: number }
+  function paragraphBefore(block: number): ParagraphBefore | null {
+    const drawn = (at: number) => { const element = blockElement(at); return element ? domText(element) : undefined }
+    const typed = typing?.block === block ? typing.text : textKnownHere(block) ?? drawn(block)
+    if (typed === undefined) return null
+    const inFile = sentInFlight.textWithout(block) ?? (typing?.block === block ? typing.sentText : typed)
+    return { block, typed, inFile, before: block > 0 ? drawn(block - 1) : null, after: block + 1 < count() ? drawn(block + 1) : null, count: count() }
+  }
   /**
-   * All of the file is read again: the caret stays, found again in what its paragraph says then (VS Code: a file read again comes as edits, modelService.ts updateModel, _computeEdits,
-   * and the cursor is tracked through them). `typedIn`: the text the typing's caret is counted in; the rows may show the file without the letters on their way already.
+   * That paragraph in the file as it is now; null: not known. VS Code's edits of a file read again leave the lines that are the same at its start and at its end (modelService.ts
+   * _computeEdits): a paragraph of those has its old number, or the number moved by as many as there are more. Not the whole file is compared, but the paragraph and the two beside it: its
+   * own text and one beside it the same; or both beside it, in a file of as many paragraphs (its own words were changed).
    */
-  function keepCaretOverWhole(typedIn: string | null | undefined): void {
-    const before = keptRange
-    keepCaretBehind({ first: 0, oldLast: Infinity, newLast: Infinity, textIn: () => null })
-    if (keptRange && keptRange !== before && !before && typeof typedIn === 'string') for (const place of keptRange.places) if (place.block === typedCaret?.block && place.offset === typedCaret.offset) place.shown = typedIn
+  async function sameParagraph(was: ParagraphBefore, countNow: number): Promise<{ block: number; text: string } | null> {
+    const textAt = async (block: number) => block < 0 || block >= countNow ? null : await textOfCaretBlock(block)
+    let best: { block: number; text: string; alike: number } | null = null, isOnly = true
+    for (const block of new Set([was.block, was.block + countNow - was.count])) {
+      const text = await textAt(block)
+      if (typeof text !== 'string') continue
+      const beside = [[await textAt(block - 1), was.before], [await textAt(block + 1), was.after]].filter(([now, then]) => then !== undefined && now === then).length
+      const isOwn = text === was.typed || text === was.inFile, alike = isOwn && beside > 0 ? 2 + beside : beside === 2 && countNow === was.count ? 1 : 0
+      if (alike === 0 || alike < (best?.alike ?? 0)) continue
+      isOnly = alike !== best?.alike
+      best = { block, text, alike }
+    }
+    return isOnly ? best : null
+  }
+  /** The file is opened again: the caret, or what is selected, stays in its paragraph, where that is now; not found there, there is none till the user puts it. */
+  function keepCaretOverReopening(opened: Promise<number>): void {
+    if (compositionStart || virtual || !selectionPlaces()) return
+    const moves = caretMoves, places = isInputWaiting() ? modelRangeFor(moves) ?? (lastCaret && [lastCaret, lastCaret] as const) : typedCaret ? [typedCaret, typedCaret] as const : selectionPlaces()
+    if (!places || places.some(({ isLost }) => isLost)) return
+    const isBackward = !samePlace(...places) && isSelectedBackward(), were = places.map(({ block }) => paragraphBefore(block)), ends = places.map(placeOnly)
+    run(async () => {
+      const countNow = await opened.catch(() => 0)      // (told by who opens it)
+      if (caretMoves !== moves) return null
+      const now: Place[] = []
+      for (const [end, was] of were.entries()) {
+        const found = was && await sameParagraph(was, countNow)
+        if (!found) break
+        now.push({ ...ends[end]!, block: found.block, offset: Math.min(caretAfterTextChanges(ends[end]!.offset, textChangesBetween(was.typed, found.text)), found.text.length), inModel: true })
+      }
+      if (now.length < 2) {
+        typedCaret = lastCaret = null
+        noCaret()
+        return null
+      }
+      const [start, end] = now as [Place, Place]
+      return samePlace(start, end) ? { ...end, isKept: true } : isBackward ? { ...start, from: end, isKept: true } : { ...end, from: start, isKept: true }
+    }, true, { places: null, keepsDropped: true })
   }
   const isEmptiedAt = (place: Place) => !!place.isEmptied && !place.isLost
   /** An emptied selection's place, for the next key: a caret like any other. */
@@ -3155,6 +3205,7 @@ export function useFastDocViewEditor(options: {
   }
   /** `was`: where the caret or the selection was before it, when the drawing shows the new place already. */
   function userMovedCaret(was: [Place, Place] | null = null): void {
+    isCaretPut = true
     const model = modelRangeFor(caretMoves), selection = modelSelectionFor(caretMoves), isBackward = !!selection && isBefore(selection.caret, selection.from)
     if (replay.pending) {
       const kept = !model && keptSelection?.moves === caretMoves ? keptSelection : null, word = model || kept ? null : wordAtCaret()?.places      // (the keys before a word go before it)
@@ -5405,8 +5456,12 @@ export function useFastDocViewEditor(options: {
       event.stopPropagation()
       return
     }
-    // (the browser sends no input without a selection: the key would go unsaid)
-    if (isCaretGone && wouldEdit(event) && hostWindow.document.activeElement === host.value) showToast(t('notebooks.cannotEditHere'))
+    // (not left to the browser: with the focus here and nothing selected Chromium types at the start of the document)
+    if (isCaretGone && wouldEdit(event) && hostWindow.document.activeElement === host.value) {
+      event.preventDefault()
+      showToast(t('notebooks.cannotEditHere'))
+      return
+    }
     if (event.key === 'Enter' && !event.shiftKey) caretOffSectionBreak()
     caretOutOfLabel(!NAVIGATION_KEYS.has(event.key))      // (a key may come before the last move's selectionchange ran)
     // the keys that move the caret or the selection, or edit without a beforeinput (typing counts in onBeforeInput): Ctrl+S,
@@ -6593,7 +6648,7 @@ export function useFastDocViewEditor(options: {
   session.attachEditor({ shapeOf, shownRange: () => fastDocument.shownRange?.() ?? options.pagesRange?.() ?? null, beforeRedraw: () => {
     void options.beforeFlush?.()
     sendTyping(true)
-  }, redrawn: () => {
+  }, opensAgain: keepCaretOverReopening, redrawn: () => {
     // every block drawn from the file again: a flight still out is not in that drawing - unknown until it lands
     // (never dropped: its key would then be typed on the stale drawing)
     sentInFlight.allUnknown()

@@ -97,6 +97,7 @@ interface NotebookView {
   blocks: Ref<NotebookBlock[]>
   /** Sends typing the view drew and did not send yet, so a redraw does not wipe it. */
   beforeRedraw: () => void
+  opensAgain?: (opened: Promise<number>) => void
   /** Everything typed sent, also what waits its turn in the view's editor. */
   flush: () => Promise<void>
   /** Inputs wait in the view's editor (FastDocViewEditorHooks.isBusy). */
@@ -590,7 +591,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       else if (isFastDocViewSourceChangedError(error) && path) {
         // VS Code keeps the undo: the new text goes in as an edit (modelService.ts updateModel). Here the steps are of the old file's bytes
         const hadSteps = hasSteps
-        await openFile(path)
+        const opened = openFile(path)
+        const counted = opened.then(() => copy?.summary.blockCount ?? 0)
+        counted.catch(() => {})      // (told by who opens it: `opened`, below)
+        for (const view of views) view.opensAgain?.(counted)
+        await opened
         if (hadSteps && !hasSteps) firstView()?.notify('undoDroppedReopened')
       } else throw error
       return { value: await call(summary.value!.documentId), reopened: true }
@@ -1473,10 +1478,11 @@ export function useNotebookDocument() {
     cellPlaces: (block: number, cells: number[], isCell: boolean) => shared.value?.cellPlaces(block, cells, isCell) ?? Promise.resolve(cells),
     findTexts: (fromBlock: number, maxBlocks: number, containing?: string) => shared.value?.findTexts(fromBlock, maxBlocks, containing) ?? Promise.resolve({ texts: [], marks: [], edges: [], nextBlock: -1, reachedEnd: true }),
     /** A view drawing no blocks (FastDocViewPage's editor): how it counts its edits' shapes, and its redraw from the file. */
-    attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; shownRange?: NotebookView['shownRange']; beforeRedraw: () => void; redrawn: () => void; flush: () => Promise<void>; isBusy?: () => boolean }) => {
+    attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; shownRange?: NotebookView['shownRange']; beforeRedraw: () => void; opensAgain?: NotebookView['opensAgain']; redrawn: () => void; flush: () => Promise<void>; isBusy?: () => boolean }) => {
       view.shapeOf = hooks.shapeOf
       view.shownRange = hooks.shownRange
       view.beforeRedraw = hooks.beforeRedraw
+      view.opensAgain = hooks.opensAgain
       view.flush = hooks.flush
       view.isBusy = hooks.isBusy
       view.redrawn = hooks.redrawn
