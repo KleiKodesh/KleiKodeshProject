@@ -172,13 +172,15 @@ function installHands() {
   meter.isPlaced = false
   /** The rows around the command as drawn: what is in them, how they look, where they stand against the first. Not what no one sees: a note's number in the file, what the next Enter asks. */
   meter.near = () => { const [from, to] = meter.window; return meter.rows().filter((row) => row.index >= from && row.index <= to) }
+  /** As fastDocViewFormatDrawing.ts isSameDrawing: the page's drawing of a font size and the service's give a line's height as 1.15 and 1.1499, and their declarations in another order; the page keeps its own. */
+  const asShown = (html) => html.replace(/ style="([^"]*)"/g, (_, style) => ` style="${style.replace(/line-height:([\d.]+)(?=;|$)/g, (_, height) => `line-height:${Number(height).toFixed(3)}`).split(';').sort().join(';')}"`)
   meter.signature = () => {
     let near = meter.near().map((row) => ({ ...row, box: row.text.getBoundingClientRect() }))
     if (meter.onScreen) near = near.filter(({ box }) => box.top > 100 && box.bottom < innerHeight)
     near.sort((a, b) => a.index - b.index || a.box.top - b.box.top)
     const top = near.length ? near[0].box.top : 0, left = near.length ? near[0].box.left : 0      // (sideways too: a page moves over when the pages' width settles)
     const marks = document.querySelector('.fdv-show-marks') ? 'marks\n' : ''
-    return marks + (meter.isPlaced ? `at ${Math.round(left)}\n` : '') + near.map(({ text, index, box }) => `${index} ${Math.round(box.left - left)},${Math.round(box.top - top)} ${Math.round(box.width)}x${Math.round(box.height)} ${text.getAttribute('style') ?? ''} ${text.innerHTML.replace(/ data-(?:note-id="\d+|enter-read="\w+)"/g, '')}`).join('\n')
+    return marks + (meter.isPlaced ? `at ${Math.round(left)}\n` : '') + near.map(({ text, index, box }) => `${index} ${Math.round(box.left - left)},${Math.round(box.top - top)} ${Math.round(box.width)}x${Math.round(box.height)} ${text.getAttribute('style') ?? ''} ${asShown(text.innerHTML.replace(/ data-(?:note-id="\d+|enter-read="\w+)"/g, ''))}`).join('\n')
   }
   const host = () => document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
   meter.focusText = () => { if (document.activeElement !== host()) host().focus({ preventScroll: true }) }
