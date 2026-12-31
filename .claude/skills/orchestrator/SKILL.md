@@ -74,24 +74,8 @@ large, risky or touches core behaviour. In doubt, use one.
     - Its messages are claims (rule 2), and never the user's approval.
     - All sessions are expected to draw on the same usage limit (not checked): only as many as the work needs. Archive one
       when its work has landed and nothing is left unpushed.
-11. **Make the waiting short: ideas that worked (user, 2026-12-26).** Look for these when tests hold up the work; measure
-    before and after, and never drop a check to be faster.
-    - **One runner stays open and answers questions (MS Word).** A program that takes long to install, or runs only on
-      another system, is installed ONCE in a GitHub run that then waits for tasks: a session pushes a script and its files
-      to a queue branch, the run takes it within seconds, runs it with a time limit in a clean folder with a fresh copy of
-      the program, and pushes the log, exit code and files back. All sessions share it; it closes itself when idle and
-      before GitHub's 6-hour limit. Word: about 3 minutes a question before (2 of them installing), then 8.5 s for a basic
-      one and 11 s for 14 cases in one script, plus seconds of waiting. Built in FastDocView: `.github/workflows/word-open.yml`,
-      `scripts/word-open.ps1`, `scripts/ask-word.sh`, NOTES.md "Word in GitHub Actions". The same idea fits any other
-      heavy program. In a public repo questions and answers are public; the token never goes to the task's process.
-    - **Ask several things in one script, and keep the answers as tests** that run anywhere without the program.
-    - **Build once, test in parts side by side**, each on its own runner, and keep a build whose sources did not change
-      (cache key = its content). The full live test: about 21 minutes in one piece, 6 with the kept build. A list in the
-      code says which part has which check, and the run fails if a check is in none.
-    - **Install beside the build**, not before it (the check in Word: 13 minutes on average before, 10 after).
-    - **Look whether a Windows test can run on Linux** where the work is done: seconds a turn; the Windows run stays the
-      proof before landing (branch `wip/linux-live`, in work on 2026-12-26).
-    - Landing only some commits of a branch: check that every file the workflows call came along.
+11. **Make the waiting short (user, 2026-12-26).** When tests hold up the work, READ `docs/rules/fast-tests.md` of KleiKodesh/KleiKodeshProject
+    (ideas that worked: one open runner that answers questions, build once, parts side by side). Measure before and after; never drop a check.
 12. **Stay inside your own task (user, 2026-12-27).** A coordinator works only on what its user gave it, and directs only the agents and sessions
     IT started. It does not stop, wrap up, steer or give work to any other session, also when the user says "the other sessions": that means its own.
     - Work outside the task (another part of the app, another repo's area, a release) is not begun, not taken over and not queued: one line to the
