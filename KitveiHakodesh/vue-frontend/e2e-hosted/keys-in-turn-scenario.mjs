@@ -107,7 +107,8 @@ function writeDocument(file) {
   })
 }
 
-export async function runKeysInTurn({ page, check, waitFor, root }) {
+/** `half` 0 or 1: every second case, two runs side by side on Windows (some 8 minutes each); none: all of them. */
+export async function runKeysInTurn({ page, check, waitFor, root, half }) {
   const only = process.env.KEYS_IN_TURN_ONLY ? new RegExp(process.env.KEYS_IN_TURN_ONLY) : null
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const file = path.join(root, 'keys-in-turn.docx')
@@ -261,7 +262,7 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
 
   // from the end of the document: an Enter gives the paragraphs behind it other numbers
   for (const [index, one] of [...CASES.entries()].reverse()) {
-    if (only && !only.test(one.name)) continue
+    if ((only && !only.test(one.name)) || (half !== undefined && index % 2 !== half)) continue
     for (const view of [1, 0]) {
       await check(`keys in turn: ${VIEWS[view]} view, ${one.name}`, async () => {
         const isPages = view === 1
