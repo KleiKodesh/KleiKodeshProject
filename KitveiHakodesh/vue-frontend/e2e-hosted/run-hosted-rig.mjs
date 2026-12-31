@@ -69,7 +69,7 @@ const pdfOnly = flag('--pdf-only')
 const issueChecks = flag('--issue-checks')
 // --two-hosts: after the other checks, a second host process as the Word pane on the same profile (two-hosts-scenario.mjs)
 const twoHosts = flag('--two-hosts')
-// --notebook, --view-switch, --undo-redraw, --field-typing, --caret-places, --field-counters, --pdf-unsaved, --find-expression, --justified-break, --large-reply, --narrow-column, --header-footer, --cell-selection, --keys-in-turn: one of the editor's scenarios (EDITOR_SCENARIOS in rig-tools.mjs); the host starts with no file
+// --notebook, --view-switch, --undo-redraw, --field-typing, --caret-places, --field-counters, --pdf-unsaved, --find-expression, --justified-break, --large-reply, --narrow-column, --header-footer, --cell-selection, --keys-in-turn, --file-changed: one of the editor's scenarios (EDITOR_SCENARIOS in rig-tools.mjs); the host starts with no file
 const editorScenario = Object.keys(EDITOR_SCENARIOS).find((name) => flag(`--${name}`)) ?? null
 const notebookPart = option('--notebook-part', null)     // only the checks of this part (notebook-parts.mjs)
 // --file-editing: the user's own .docx edited, saved, recovered after a crash (file-editing-scenario.mjs); alone, or after --notebook
