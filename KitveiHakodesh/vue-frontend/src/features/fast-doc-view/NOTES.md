@@ -102,6 +102,17 @@ wait (cursorMoveCommands.ts `_moveToLineEnd` works from the model's cursor and t
 the drawn lines with the page's own selection, which is the click's by then (`moveInTurn`: only what the text alone tells, `modelMove`, is made behind it). To mend: find the line's end from the drawn row without that
 selection, once the row shows the edit.
 
+After Ctrl+A (or Ctrl+Shift+Home / End) a key that moves the caret (2026-12-31, live `select-all`):
+
+| Key | VS Code (cursorMoveOperations.ts) | Ours |
+|---|---|---|
+| Left / Right | the start / the end of the selection (`moveLeft`, `moveRight`) | the same, by the direction of the text on the screen: in Hebrew Left goes to the end (`moveFromVirtual`) |
+| Up / Down, PageUp / PageDown | from its start / its end (`moveUp`, `moveDown`) | the same: the caret goes there first, the move is made from there in its turn |
+| Home / End, Ctrl+Left / Right | from the cursor, the selection's moving end | the same |
+
+It was the browser's own move, which goes by what is drawn: in the Pages view 28 of 32 were wrong, Up and Ctrl+Left in the continuous one too. Past the last letter the browser stops in the section's mark, which holds no
+text; `selectionchange` takes the caret out of it, and a letter before that was refused. A key asks for it now (`caretOffMarkup`), after a plain arrow too. Work: what a jump to the document's end costs.
+
 Known, a piece of its own: strikethrough, super / subscript, grow / shrink and change case read the browser's own selection (useFastDocViewFormatting.ts `runLooksNow`, `growFont`, `changeCase`,
 `cycleCase`). With a note opened while they waited that selection is the note's: the format goes to the text, but the toggle's direction, the size counted from or the word at a caret can be wrong.
 

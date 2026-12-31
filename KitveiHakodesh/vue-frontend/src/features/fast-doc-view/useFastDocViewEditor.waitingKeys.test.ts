@@ -977,6 +977,19 @@ describe('the row does not show an edit yet', () => {
     expect(t.file()).toEqual(['Yz', 'z', 'abef'])
   })
 
+  it.each([['ArrowLeft', 'ltr', ['Yz', 'z', 'abef']], ['ArrowRight', 'ltr', ['z', 'z', 'abefY']], ['ArrowLeft', 'rtl', ['z', 'z', 'abefY']], ['ArrowRight', 'rtl', ['Yz', 'z', 'abef']]] as const)('%s after Select All, %s text, and a letter at once: at that side of the document', async (key, direction, file) => {
+    const t = await deleted()
+    t.state.mountsRows = true
+    t.refresh()
+    await idle(t)
+    t.host.style.direction = direction
+    t.editor.selectAll()
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }))
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    await idle(t)
+    expect(t.file()).toEqual(file)
+  })
+
   it('it never shows it: the next key is refused, and told why', async () => {
     const t = await deleted()
     getSelection()!.setBaseAndExtent(t.rootOf(2)!.firstChild!, 0, t.rootOf(2)!.firstChild!, 5)
