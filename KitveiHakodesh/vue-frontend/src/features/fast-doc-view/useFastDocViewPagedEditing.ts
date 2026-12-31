@@ -443,5 +443,20 @@ export function useFastDocViewPagedEditing(options: {
   })
   onScopeDispose(stop)
 
-  return { blockElement, copyShowing, pageOffset, sideOf, renumbered, isShownAt, pageFilled, rowDrawn }
+  /**
+   * The blocks [first, end) drawn, for an edit's answer to bring those it changes (notebooksApi.ts fastDocViewEdit): asked for after it they are a second trip, which a click's
+   * frame holds back (serviceReplyBuffer.ts). The longest run of them: the caret's page may stand far from the pages read.
+   */
+  function drawnRange(): [number, number] | null {
+    let longest: [number, number] | null = null, run: [number, number] | null = null
+    for (const { dataset } of options.host.value?.querySelectorAll<HTMLElement>(PAGE_BLOCK) ?? []) {
+      const block = Number(dataset.block)
+      if (run && block >= run[0] && block <= run[1]) run[1] = Math.max(run[1], block + 1)
+      else run = [block, block + 1]
+      if (!longest || run[1] - run[0] > longest[1] - longest[0]) longest = run
+    }
+    return longest
+  }
+
+  return { drawnRange, blockElement, copyShowing, pageOffset, sideOf, renumbered, isShownAt, pageFilled, rowDrawn }
 }

@@ -31,11 +31,35 @@ reported at every stage. Whoever works updates this file at the end of each stag
    f567a929 (tantivy `main` b6f9d869), answered in Hebrew. The same tree was green in push-checks (52509264876); speed run 52508343103 against
    c9087ce3: same hits, no slowdown, first phrase search after opening 20 -> 21 ms. Not released, the Kitvei HaKodesh pin not moved.
    - The user accepted (2026-12-29): 5 ranks as without the scope, 7 lists user documents, 27 stays.
-   - Waits for the user: 1 ("most words" only inside one line, as 7.6.2?), 25 and 26 (speed), 11, 12, 28-31 (semantic library: may we change it?).
    - Known gap: a C# search begun before an update's repack ends and resumed after it can skip or repeat a hit. The full answer is the
      order stamp in `FtsStreamChunk`, sent back to `StreamSearch`: a public API change, to discuss.
    - Kitvei HaKodesh has its own copies of the C# coordinator classes: whether it has bugs 16-22 is not checked.
+   - The user's decisions (2026-12-31, "ok on all above"), IN WORK: item 1 as 7.6.2 (`wip/issue-106-rest`, with the C# resume gap below, by an
+     order stamp in the public API, and a reading of Kitvei HaKodesh's copies for bugs 16-22); 26; 11, 12, 28-31: the semantic library
+     may be changed (`wip/issue-106` there). 25 (33 ms against 5) is
+     NOT a slowdown and gets no work (user, 2026-12-31; the rule is in search-engine.md).
+   - State (2026-12-31, 03:00 Jerusalem): ALL LANDED but 30, engine `master` 75acf807 (item 1, C# resume by `IndexStamp`, 26, the pin to the semantic library's `main`
+     b8fdcd6 with 11, 12, 28, 29, 31), answered in Hebrew. 26 on the full library: about 1.2 s -> 57 ms, 675 hits both (run 52855105986). push-checks on the branch:
+     11 of 12 green, lint red for formatting only (two test files and a benchmark), fixed before landing; on `master` 75acf807 push-checks and native-windows-dll-per-commit are green (52858189568, 52858189571).
+     30 DROPPED (user, 2026-12-31). Not released, the Kitvei HaKodesh pin not moved.
+   - Kitvei HaKodesh's copies: 16-20 no bug, 22 only with the developer variable `FTS_INDEX_PATH`. 21 in another form: `SnippetTexts` answers an empty list on
+     an error, and the page keeps the rows without text (`FtsResultRows.cs`, `fullTextSearchSnippets.ts` `remember`). Read, not reproduced; the user is asked.
    - `wip/issue-106`, `-engine`, `-hosts` (engine) and `wip/issue-106` (tantivy) are finished with; deleting them from the cloud does nothing.
+
+6. [#108](https://github.com/Otzaria/SeforimSearchEngine/issues/108) (files an older version left): LANDED, engine `master` 6ff4dc32, the tree of push-checks 52814136385
+   (green); answered, left open until Otzaria confirms on a real 0.3.5 index (we only put such files there by hand).
+7. Pull request [#107](https://github.com/Otzaria/SeforimSearchEngine/pull/107) (Otzaria's team): DONE our way, engine `master` 8b85a3c2 (`SE_WRITER_NO_MERGE`), answered there
+   with the two suggestions for their reports (pieces; search and loading apart). The pull request itself is not merged; they or the user close it.
+8. [Otzaria/otzaria#8560](https://github.com/Otzaria/otzaria/issues/8560), "search is slower than the old engine" (0.3.5, 7,319 user documents, 289-1,320 ms until all 100 results):
+   cause not known. A measurement with user documents in one piece, in many, and during a merge: `wip/user-docs-speed`. It looks for what a person feels, not for the old engine's times.
+   MEASURED (run 52854182888, branch `wip/user-docs-speed`, not on master; 7,300 generated documents, all 100 results, warm): three words with prefixes and suffixes
+   313 ms without documents, 577 in 53 pieces, 380 in one piece; one word 155 / 212 / 178. Texts and snippets 6-11 ms: the time is the search. In 53 pieces the extra
+   time is in opening the lists (about 115 -> 195 ms) and the pass over two lines (two chunks of about 70 ms, 17 and 9 in one piece); the timing logs are in the artifact.
+   After opening, with the file cache empty: 1-2 s in 53 pieces. It fits the reported range but does not prove that cause. DECIDED (user, 2026-12-31): no engine work for this. An index left in
+   pieces because the app did not ask for a merge is not an engine bug: the app merges (`UserIndex.update(merge: true)`, the default); a merge the API lacks can be asked for.
+   Instant results = streaming; a full sorted list has to be computed. No hacks in the engine to meet unrealistic expectations. Told Otzaria on #106.
+   The user no longer wants to go on with this project: start no new engine work unless they ask.
+   To suggest to Otzaria: the number of index pieces, and separate times for search and for loading, in their reports. Nothing is posted there.
 
 ## Where the code is
 Stages 1-3 are on the masters. `wip/regex-cap`, `wip/notes`, `wip/regex-readers` (engine) and `wip/regex-cap` (tantivy) are finished with:

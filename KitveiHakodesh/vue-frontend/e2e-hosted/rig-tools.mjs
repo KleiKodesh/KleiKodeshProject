@@ -10,10 +10,17 @@ import { runCaretPlaces } from './caret-places-scenario.mjs'
 import { runFieldTyping } from './field-typing-scenario.mjs'
 import { runFieldCounters } from './field-counters-scenario.mjs'
 import { runPdfUnsaved } from './pdf-unsaved-scenario.mjs'
+import { runFormatDrawing } from './format-drawing-scenario.mjs'
+import { runFormatTwoWindows } from './format-two-windows-scenario.mjs'
+import { runTableCellFormat } from './table-cell-format-scenario.mjs'
+import { runJoinAtKey } from './join-at-key-scenario.mjs'
+import { runEmptyRuns } from './empty-runs-scenario.mjs'
 import { runFindExpression } from './find-expression-scenario.mjs'
 import { runJustifiedBreak } from './justified-break-scenario.mjs'
+import { runLargeReply } from './large-reply-scenario.mjs'
 import { runCellSelection } from './cell-selection-scenario.mjs'
 import { runHeaderFooter } from './header-footer-scenario.mjs'
+import { runFileWatch } from './file-watch-scenario.mjs'
 import { runNarrowColumn } from './narrow-column-scenario.mjs'
 
 /** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` for a window of its own (`connector` below, windows-of-app.mjs); on Linux also `localFileHost` (run-linux-rig.mjs). */
@@ -25,9 +32,16 @@ export const EDITOR_SCENARIOS = {
   'caret-places': runCaretPlaces,
   'field-counters': runFieldCounters,
   'pdf-unsaved': runPdfUnsaved,
+  'format-drawing': runFormatDrawing,
+  'format-two-windows': runFormatTwoWindows,
+  'table-cell-format': runTableCellFormat,
+  'join-at-key': runJoinAtKey,
+  'empty-runs': runEmptyRuns,
   'find-expression': runFindExpression,
   'justified-break': runJustifiedBreak,
+  'large-reply': runLargeReply,
   'narrow-column': runNarrowColumn,
+  'file-watch': runFileWatch,
   'header-footer': runHeaderFooter,
   'cell-selection': runCellSelection,
 }

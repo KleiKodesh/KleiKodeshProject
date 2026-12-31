@@ -3,7 +3,8 @@
  * FastDocViewOpenDocuments.Editing + NotebookFiles; one Dispatcher case per op).
  */
 import { ServiceError, serviceCall, typedServiceError } from './serviceClient'
-import type { FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
+import { clickedWindow } from './serviceReplyBuffer'
+import type { FastDocViewBlocks, FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
 
 export interface NotebookFile {
   path: string
@@ -53,6 +54,8 @@ export interface FastDocViewEditResult {
   replaced?: number
   /** What the edit, undo or redo changed: the block ranges, in the order they were made, and what else reads otherwise (empty: nothing) */
   blocksChanged?: FastDocViewBlocksChange[]
+  /** The changed blocks among those the page said it shows, as they are drawn now: not asked for again */
+  drawn?: FastDocViewBlocks | null
   /** Which headers and footers the sections show may be others now: the sections are read again, no block is drawn otherwise */
   hasOtherHeaders?: boolean
   /** The headers and footers whose text changed (their ids), drawn again where they are shown; null: any may have */
@@ -180,20 +183,20 @@ export type FastDocViewEditAction =
    * Formatting" (the paragraphs the range touches reset to Normal too); toDocumentEnd: the selection goes on to the document's end
    * (Ctrl+A, Ctrl+Shift+End), its last paragraph mark included
    */
-  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean } & FastDocViewRunFormat & FastDocViewEditPlaces)
   /** paragraph style on paragraphs block..endBlock (in a table: its cell paragraphs from offset to endOffset); styleId null = Normal */
   /** styleId: a notebook style id (Normal, Heading1-6: added when missing) or a document style's Word name (Home > Styles' gallery) */
-  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleId: FastDocViewParagraphStyleId | string | null }
+  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleId: FastDocViewParagraphStyleId | string | null } & FastDocViewEditPlaces
   /** Home > Styles > Create a Style: a paragraph style `styleName` with the look of the text at `offset`, put on paragraphs block..endBlock, one undo step */
   /** the run format fields: a format pending at the caret, part of the look */
-  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat & FastDocViewEditPlaces)
   /** a style's right-click menu > Update to Match Selection: the style gets the look of the text at `offset` (and goes on block..endBlock); styleId as in 'style' */
-  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat & FastDocViewEditPlaces)
   /** the user's own style (by its id) renamed / deleted, its paragraphs then in the default style; `block`: where the caret is */
   | { action: 'renameStyle'; block: number; styleId: string; styleName: string }
   | { action: 'deleteStyle'; block: number; styleId: string }
   /** Home > Paragraph / the Paragraph dialog: paragraph properties on paragraphs block..endBlock (a field left out is not touched), one undo step */
-  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean } & FastDocViewParagraphFormat)
+  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean } & FastDocViewParagraphFormat & FastDocViewEditPlaces)
   /** Home > Sort: paragraphs block..endBlock in order of their text, one undo step */
   | { action: 'sortParagraphs'; block: number; endBlock: number; descending?: boolean }
   /**
@@ -398,7 +401,8 @@ export type FastDocViewParagraphStyleId = 'Normal' | 'Heading1' | 'Heading2' | '
  * list: 'none', 'bullet:<char>', 'number:<ST_NumberFormat>:<lvlText>' ('continue:' before it joins any number list above), 'multilevel:decimal|outline|hebrew'.
  */
 export interface FastDocViewParagraphFormat {
-  alignment?: 'left' | 'center' | 'right' | 'both' | ''
+  /** 'visualLeft', 'visualRight': the side seen; the service makes it logical by the first paragraph's direction. */
+  alignment?: 'left' | 'center' | 'right' | 'both' | 'visualLeft' | 'visualRight' | ''
   rightToLeft?: boolean
   indentStart?: number
   indentEnd?: number
@@ -415,6 +419,8 @@ export interface FastDocViewParagraphFormat {
   list?: string
   /** This many characters at the first paragraph's start deleted in the same edit (a list marker typed as text). */
   deleteTextStart?: number
+  /** A button pressed: what the format gives is taken away where it is there already, which the service reads in the edit (DocxParagraphFormat.Toggle). */
+  toggle?: 'bullet' | 'number' | 'list' | 'borders' | 'spaceBefore' | 'spaceAfter'
 }
 
 /** A paragraph's resolved look (style + its own properties), twips; alignment logical as FastDocViewParagraphFormat's. */
@@ -538,11 +544,12 @@ export async function fastDocViewStopReplace(stopId: string): Promise<void> {
   stoppedReplaces.add(stopId)
   await fastDocViewStop(stopId)
 }
-export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction): Promise<FastDocViewEditResult> {
+/** `shown`: the blocks [first, end) the page shows, by its numbers before the edit: those the edit changes come back drawn. */
+export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction, shown?: readonly [number, number] | null): Promise<FastDocViewEditResult> {
   const stopId = edit.action === 'replacePlain' ? edit.stopId : undefined
   try {
     if (stopId && stoppedReplaces.has(stopId)) await fastDocViewStop(stopId)      // told again just ahead of it: refused as stopped
-    return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit }))!
+    return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit, ...(shown ? { shownFirst: shown[0], shownEnd: shown[1] } : {}) }, undefined, { frameOf: clickedWindow() }))!
   } finally { if (stopId) stoppedReplaces.delete(stopId) }
 }
 

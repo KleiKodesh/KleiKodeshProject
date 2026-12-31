@@ -825,6 +825,15 @@ public sealed class UserSpaceFolderIndexFolderArgs
     public bool Paused { get; set; }
 }
 
+/// <summary>Args for <c>userSpaceFolderIndexImport</c>: the index to copy, the folder here that holds its files, and whether that folder's present index may go.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexImportArgs
+{
+    public string? Source { get; set; }
+    public string? Folder { get; set; }
+    public bool Replace { get; set; }
+}
+
 /// <summary>Args for <c>userSpaceFolderIndexSearchStream</c>: the library full-text search's options and the folders searched together; <c>userSpaceFolderIndexStamp</c>: the folders only.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexSearchArgs
@@ -1022,13 +1031,14 @@ public sealed class NakdanVowelizeArgs
     public string? Text { get; set; }
 }
 
-/// <summary>Args for <c>nakdanWordOptions</c>: the word at <see cref="Offset"/> in <see cref="Context"/>
+/// <summary>Args for <c>nakdanWordOptions</c>: the word of <see cref="Length"/> characters at <see cref="Offset"/> in <see cref="Context"/>
 /// (which may carry nikud); the reply is a list of vowelings, most likely first.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class NakdanWordOptionsArgs
 {
     public string? Context { get; set; }
     public int Offset { get; set; }
+    public int Length { get; set; }
 }
 
 /// <summary>The book-view abbreviation tooltip: the candidate that matched (null = none) and its senses.</summary>

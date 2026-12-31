@@ -46,7 +46,7 @@ namespace DocDesignTaskPane.Paragraphs
             }
         }
 
-        /// <summary>Clean mode: Distribute alignment only; centerlast.dll centers the last line. No text added.
+        /// <summary>Clean mode: Distribute alignment only; the centerlast patch centers the last line. No text added.
         /// Clears any tab-hack first, so a paragraph never has both.</summary>
         public void ApplyClean(List<Style> styles, int minLineCount)
         {

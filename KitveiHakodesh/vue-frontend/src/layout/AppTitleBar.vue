@@ -21,10 +21,9 @@ import {
   IconSplitVertical20Filled,
   IconDismiss20Regular,
   IconMoreHorizontal20Regular,
-  IconWeatherMoon20Regular,
-  IconBrightnessHigh20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import ThemeToggle from '@/theme/ThemeToggle.vue'
+import { useDarkModeLook } from '@/theme/darkModeLook'
 // The dropdown is v-if — lazy-load it so its imports (including fluent-color icons)
 // don't add to the cold-start parse cost. It loads on first open, which is imperceptible.
 const AppTitleBarNavDropdown = defineAsyncComponent(() => import('./AppTitleBarNavDropdown.vue'))
@@ -315,7 +314,7 @@ const themeStore = useThemeStore()
 const shortcuts = useShortcutsStore()
 const splitShortcut = computed(() => shortcuts.textFor('view.splitView'))
 const splitLabel = computed(() => (isSplit.value ? t('layout.tabStrip.unsplitTab') : t('layout.splitView.open')))
-const isDarkTheme = computed(() => themeStore.themePreset.includes('-dark'))
+const { icon: darkModeIcon, label: darkModeLabel } = useDarkModeLook()
 const showsToolbarToggle = computed(
   () => isBookViewActive.value || activeTab.value?.route === '/pdf-view' || activeTab.value?.route === '/fast-doc-view',
 )
@@ -335,7 +334,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     items.push({ label: t('layout.tabStrip.splitTab'), title: splitLabel.value, shortcut: splitShortcut.value || undefined, icon: IconSplitVertical20Regular, action: toggleSplit })
   items.push({ label: t('layout.widgets.title'), icon: IconAppsAddIn20Regular, action: () => { widgetsOpen.value = true } })
   items.push({ label: t('layout.workspaces'), icon: workspacesIcon.icon24, action: () => { void nextTick(() => workspacesSubmenu.value?.toggle()) } })
-  items.push({ label: isDarkTheme.value ? t('theme.toLight') : t('theme.toDark'), icon: isDarkTheme.value ? IconWeatherMoon20Regular : IconBrightnessHigh20Regular, action: () => themeStore.toggleDarkMode() })
+  items.push({ label: `${darkModeLabel.value} (Ctrl+Shift+L)`, icon: darkModeIcon.value, action: () => themeStore.cycleDarkMode() })
   if (isHtmlTab.value)
     items.push({ label: t('layout.htmlTheme'), icon: settingsStore.htmlPageFilters ? IconColor24Filled : IconColor24Regular, action: () => { settingsStore.htmlPageFilters = !settingsStore.htmlPageFilters } })
   if (showsToolbarToggle.value)

@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useThemeStore } from '@/theme/themeStore'
+import { matchHostLabel } from '@/theme/darkModeLook'
 import SettingRow from './SettingRow.vue'
 import SliderSetting from './SliderSetting.vue'
 import ToggleGroup from './ToggleGroup.vue'
 import ThemePicker from './ThemePicker.vue'
 import ThemeBackgroundTintSlider from './ThemeBackgroundTintSlider.vue'
+import ThemeTextBrightnessSlider from './ThemeTextBrightnessSlider.vue'
 import UiLanguageToggle from './UiLanguageToggle.vue'
 import { hasAppZoom } from '@/webview-host/bridge'
 import { canSwitchTabMode, hasTabStrip } from '@/webview-host/tabMode'
@@ -16,13 +17,7 @@ const settings = useSettingsStore()
 const { appZoom, tabsEnabled, newTabPage, scrollbarsHidden, showRecentlyOpened, showFrequentFolders, selectionToolbarEnabled } = storeToRefs(settings)
 
 const themeStore = useThemeStore()
-const { themePreset } = storeToRefs(themeStore)
-
-const isDarkMode = computed(() => themePreset.value.includes('-dark'))
-
-function applyDarkMode(value: boolean) {
-  if (value !== isDarkMode.value) themeStore.toggleDarkMode()
-}
+const { darkMode } = storeToRefs(themeStore)
 </script>
 
 <template>
@@ -38,14 +33,17 @@ function applyDarkMode(value: boolean) {
 
     <SettingRow id="nav-dark-mode" :data-nav-label="$t('settings.theme.darkMode')" :label="$t('settings.theme.darkMode')" :hint="$t('settings.theme.darkModeHint')">
       <ToggleGroup
-        :model-value="isDarkMode"
+        :model-value="darkMode"
         :options="[
-          { label: $t('settings.theme.light'), value: false },
-          { label: $t('settings.theme.dark'), value: true },
+          { label: $t('settings.theme.light'), value: 'light' },
+          { label: $t('settings.theme.dark'), value: 'dark' },
+          { label: matchHostLabel(), value: 'host' },
         ]"
-        @update:model-value="applyDarkMode"
+        @update:model-value="themeStore.setDarkMode"
       />
     </SettingRow>
+
+    <ThemeTextBrightnessSlider id="nav-text-brightness" :data-nav-label="$t('settings.theme.textBrightness')" />
 
     <SettingRow id="nav-scrollbars-hidden" :data-nav-label="$t('settings.theme.hideScrollbars')" :label="$t('settings.theme.hideScrollbars')" :hint="$t('settings.theme.hideScrollbarsHint')">
       <ToggleGroup

@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       scenarios:
-        description: 'By name, a job each: notebook file-editing page-edge (these three when empty); a part of notebook: notebook-text -format -notes -breaks; undo-redraw view-switch field-typing caret-places field-counters find-expression justified-break narrow-column header-footer cell-selection; pdf-unsaved; timings beside Monaco: held-enter replace-speed command-speed-flow-start (or -middle, -end; pages-start, ...)'
+        description: 'By name, a job each: notebook file-editing page-edge (these three when empty); a part of notebook: notebook-text -format -notes -breaks; undo-redraw view-switch field-typing caret-places field-counters find-expression justified-break large-reply narrow-column file-watch header-footer cell-selection; pdf-unsaved; timings beside Monaco: held-enter replace-speed command-speed-flow-start (or -middle, -end; pages-start, ...)'
         type: string
         default: ''
       command_speed_filter:
@@ -118,7 +118,7 @@ jobs:
     # a service that was kept is not built: that job is skipped
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.app.result == 'success' && (needs.service.result == 'success' || needs.service.result == 'skipped') }}
     runs-on: windows-latest
-    timeout-minutes: ${{ startsWith(matrix.scenario.name, 'command-speed') && 180 || 60 }}
+    timeout-minutes: ${{ startsWith(matrix.scenario.name, 'command-speed') && 80 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -157,6 +157,8 @@ jobs:
       - name: Monaco's side, before
         if: ${{ matrix.scenario.before }}
         timeout-minutes: 25
+        env:
+          COMMAND_SPEED_ONLY: ${{ inputs.command_speed_filter }}
         run: |
           $monaco = Join-Path $env:RUNNER_TEMP 'monaco/node_modules/monaco-editor'
           node e2e-hosted/${{ matrix.scenario.before }}

@@ -30,6 +30,17 @@ const STALE_FILES: &[&str] = &[
     r"x86\SQLite.Interop.dll",
     "SQLite.Interop.dll",
     "System.Data.SQLite.dll",
+    // one DLL a patch, before WordPatches32.dll and WordPatches64.dll
+    "hebnum.dll",
+    "centerlast.dll",
+    "ftnlay.dll",
+    "hangwin.dll",
+    "vjfix.dll",
+    r"x86\hebnum.dll",
+    r"x86\centerlast.dll",
+    r"x86\ftnlay.dll",
+    r"x86\hangwin.dll",
+    r"x86\vjfix.dll",
 ];
 
 pub fn keep_existing(relative: &Path) -> bool {

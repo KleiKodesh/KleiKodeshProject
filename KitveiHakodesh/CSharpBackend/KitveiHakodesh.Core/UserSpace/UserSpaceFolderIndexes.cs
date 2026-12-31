@@ -24,7 +24,7 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// PDFium (<see cref="UserSpaceFolderIndexPdfText"/>).</item>
 /// </list>
 /// </summary>
-public sealed class UserSpaceFolderIndexes : IDisposable
+public sealed partial class UserSpaceFolderIndexes : IDisposable
 {
     private readonly object _gate = new();
     private readonly List<UserSpaceFolderIndexEntry> _entries = new();
@@ -184,7 +184,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     }
 
     /// <summary>
-    /// Work a stop would cut short is running: the indexes are still being opened, a folder pass is queued or running, or PDF page
+    /// Work a stop would cut short is running: the indexes are still being opened, an index is being imported, a folder pass is queued or running, or PDF page
     /// texts are being extracted. False before <see cref="Start"/>, and for PDFs left waiting because pdf.js is missing.
     /// </summary>
     public bool IsBusy
@@ -195,7 +195,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             lock (_gate) opening = _opening;
             if (opening is null || Volatile.Read(ref _disposed) == 1) return false;
             // the queue itself too: a pass queued while one was building shows no phase until it is taken
-            if (!opening.IsCompleted || _passQueue.Count > 0 || _pdfText.IsBusy) return true;
+            if (!opening.IsCompleted || Volatile.Read(ref _importsRunning) > 0 || _passQueue.Count > 0 || _pdfText.IsBusy) return true;
             foreach (UserSpaceFolderIndexEntry entry in Entries())
                 lock (entry.State) if (entry.State.Phase is "queued" or "building") return true;
             return false;

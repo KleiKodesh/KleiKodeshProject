@@ -69,7 +69,7 @@ const pdfOnly = flag('--pdf-only')
 const issueChecks = flag('--issue-checks')
 // --two-hosts: after the other checks, a second host process as the Word pane on the same profile (two-hosts-scenario.mjs)
 const twoHosts = flag('--two-hosts')
-// --notebook, --view-switch, --undo-redraw, --field-typing, --caret-places, --field-counters, --pdf-unsaved, --find-expression, --justified-break, --narrow-column, --header-footer, --cell-selection: one of the editor's scenarios (EDITOR_SCENARIOS in rig-tools.mjs); the host starts with no file
+// --notebook, --view-switch, --undo-redraw, --field-typing, --caret-places, --field-counters, --pdf-unsaved, --find-expression, --justified-break, --large-reply, --narrow-column, --file-watch, --header-footer, --cell-selection: one of the editor's scenarios (EDITOR_SCENARIOS in rig-tools.mjs); the host starts with no file
 const editorScenario = Object.keys(EDITOR_SCENARIOS).find((name) => flag(`--${name}`)) ?? null
 const notebookPart = option('--notebook-part', null)     // only the checks of this part (notebook-parts.mjs)
 // --file-editing: the user's own .docx edited, saved, recovered after a crash (file-editing-scenario.mjs); alone, or after --notebook
@@ -90,7 +90,7 @@ if (flag('--replace-speed') && !replaceSpeed) throw new Error('--replace-speed n
 const heldEnter = flag('--held-enter')
 // --semantic [--query <text>]: search by meaning as a new user meets it (semantic-scenario.mjs; the workflow lays out the library)
 const semantic = flag('--semantic')
-// --command-speed <flow|pages>-<start|middle|end> --monaco <results.json>: every small command timed beside Monaco's (command-speed-scenario.mjs)
+// --command-speed <flow|pages>-<start|middle|end>[-1|-2] --monaco <results.json>: every small command timed beside Monaco's (command-speed-scenario.mjs)
 const commandSpeed = option('--command-speed', null)
 const noFileLaunch = !!commandSpeed || semantic || !!editorScenario || heldEnter || !!replaceSpeed || fileEditing || userspace || !!pdfGlyphDir
 // --require-all: a check that could not run here (NOT-CHECKED) fails the run (CI: every check must run)

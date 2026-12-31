@@ -13,7 +13,8 @@ import { censorDivineNames } from '@/utils/censorDivineNames'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useBookCleanTextOptions } from '../useBookCleanTextOptions'
 import { useLinkPreviewTooltip } from './useWordLinkTooltip'
-import { LINE_NOTE_SELECTOR, notesForMarker } from './lineNotes'
+import { inlineNoteBody, LINE_NOTE_SELECTOR, notesForMarker } from './lineNotes'
+import './inlineNoteBodies.css'
 import { highlightSearchMatches } from '@/utils/searchMatchHighlight'
 
 const EMPTY: LineNote[] = []
@@ -134,6 +135,9 @@ export function useLineNotesTooltip(
     },
     preview: async (marker) => {
       const at = rowOf(marker)
+      // A text stored in the line was cleaned, censored and marked with it.
+      const inline = at && inlineNoteBody(marker, at.row)
+      if (inline) return { bookTitle: '', tocPath: '', html: `<div class="line-note-body">${inline}</div>` }
       const notes = at ? notesForMarker(marker, at.row, getLineNotesForLine(at.lineId)) : []
       if (!notes.length) return null
       const terms = at ? searchTermsForLine?.(at.lineId) ?? [] : []

@@ -1,4 +1,6 @@
 {
-  "toLight": "עבור למצב בהיר (Ctrl+Shift+L)",
-  "toDark": "עבור למצב כהה (Ctrl+Shift+L)"
+  "light": "מצב בהיר",
+  "dark": "מצב כהה",
+  "matchWindows": "לפי Windows",
+  "matchWord": "לפי Word"
 }

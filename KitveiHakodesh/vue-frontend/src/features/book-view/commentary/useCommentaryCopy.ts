@@ -19,6 +19,7 @@ import {
   type WordLinkEndnote,
   type WordLinkTargetContent,
 } from '../lines/wordLinkExport'
+import { stripInlineNoteBodies } from '../lines/lineNotes'
 import type { WordLinkTarget } from '../lines/wordLinkAnchors'
 import type { Note } from '../lines/useBookViewNotes'
 import BookViewAnnotationMenuRow from '../lines/BookViewAnnotationMenuRow.vue'
@@ -456,6 +457,8 @@ export function useCommentaryCopy(
         if (!joined.trim()) return null
       }
     }
+
+    joined = stripInlineNoteBodies(joined)
 
     // ── Step 1: note markers ─────────────────────────────────────────────────
     let html: string

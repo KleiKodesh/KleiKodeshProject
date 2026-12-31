@@ -69,21 +69,23 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
 }
 
 describe('a command pressed at once after the caret moved to another paragraph', () => {
-  const PARAGRAPH: [string, Partial<FastDocViewParagraphLooks>, Partial<FastDocViewParagraphLooks>, (p: ReturnType<typeof useFastDocViewParagraph>) => void, object][] = [
-    ['bullets, onto an item: the list goes', {}, { listKind: 'bullet' }, (p) => p.toggleBullets(), { list: 'none' }],
-    ['bullets, off an item: a list comes', { listKind: 'bullet' }, {}, (p) => p.toggleBullets(), { list: 'bullet:•' }],
-    ['numbering, onto an item: the list goes', {}, { listKind: 'number' }, (p) => p.toggleNumbering(), { list: 'none' }],
-    ['a border it has: taken away', {}, { borders: ['bottom'] }, (p) => p.border('bottom'), { borders: 'bottom-' }],
-    ['a box it has not: put on', { borders: ['top', 'bottom', 'left', 'right'] }, {}, (p) => p.border('outside'), { borders: 'top+,bottom+,left+,right+' }],
-    ['space before it has: taken away', {}, { spaceBefore: 240 }, (p) => p.toggleSpace('before'), { spaceBefore: 0 }],
-    ['align left in a left-to-right paragraph', { rightToLeft: true }, { rightToLeft: false }, (p) => p.align('left'), { alignment: 'left' }],
+  const PARAGRAPH: [string, (p: ReturnType<typeof useFastDocViewParagraph>) => void, object][] = [
+    ['bullets', (p) => p.toggleBullets(), { list: 'bullet:•', toggle: 'bullet' }],
+    ['numbering', (p) => p.toggleNumbering(), { list: 'continue:number:hebrew1:%1.', toggle: 'number' }],
+    ['the one list button', (p) => p.toggleList('bullet'), { list: 'bullet:•', toggle: 'list' }],
+    ['a border', (p) => p.border('bottom'), { borders: 'bottom+', toggle: 'borders' }],
+    ['a box', (p) => p.border('outside'), { borders: 'top+,bottom+,left+,right+', toggle: 'borders' }],
+    ['space before', (p) => p.toggleSpace('before'), { spaceBefore: 240, toggle: 'spaceBefore' }],
+    ['align left', (p) => p.align('left'), { alignment: 'visualLeft' }],
   ]
-  for (const [name, first, second, press, expected] of PARAGRAPH)
-    it(name, async () => {
-      const page = await opened(['אבג', 'דהו'], [first, second])
+  for (const [name, press, expected] of PARAGRAPH)
+    it(`${name}: what is there the service reads in the edit, nothing is asked first`, async () => {
+      const page = await opened(['אבג', 'דהו'], [{}, { listKind: 'bullet', borders: ['bottom'], spaceBefore: 240, rightToLeft: false }])
       page.select(1)
+      const before = page.asked.mock.calls.length
       press(page.paragraph)
       expect(await page.edit()).toMatchObject({ action: 'paragraph', block: 1, endBlock: 1, ...expected })
+      expect(page.asked.mock.calls.length).toBe(before)
     })
 
   const RUN: [string, string, (f: ReturnType<typeof useFastDocViewFormatting>) => void, object][] = [
@@ -310,11 +312,11 @@ describe('the ribbon\'s boxes and menus, pressed at once after the caret moved',
     expect(await page.edit()).toMatchObject({ block: 1, fontSizeHalfPoints: 48 })
   })
 
-  it('the list button takes a numbered paragraph\'s numbers off, the last kind shown being bullets', async () => {
+  it('the list button sends the last list used, to be taken off where there is one, of either kind', async () => {
     const page = await shown([{}, { listKind: 'number' }])
     page.select(1)
     page.control('ribbon-list').click()
-    expect(await page.edit()).toMatchObject({ block: 1, list: 'none' })
+    expect(await page.edit()).toMatchObject({ block: 1, toggle: 'list' })
   })
 
   it('the spacing menu says remove where the new paragraph has space', async () => {

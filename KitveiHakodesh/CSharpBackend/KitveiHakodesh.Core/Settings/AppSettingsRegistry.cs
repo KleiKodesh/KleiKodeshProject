@@ -181,23 +181,55 @@ namespace KitveiHakodesh.Core.Settings
         // painted correctly at startup, before the frontend has loaded and sent its first
         // setTheme message. Core only stores and returns them; it never interprets a colour.
 
-        public static bool GetDarkMode() =>
+        /// <summary>Dark or light now: the host's own theme when the user chose to follow it, else the user's choice.</summary>
+        public static bool GetDarkMode() => GetFollowHostTheme() ? HostIsDark() : SavedDarkMode();
+
+        /// <summary>What the page last showed; the colours below were saved under it.</summary>
+        private static bool SavedDarkMode() =>
             Get(AppKitveiHakodesh, "Appearance", "DarkMode", "0") == "1";
+
+        /// <summary>The user chose to match the host's theme: Windows' in the desktop app, Word's in its side pane.</summary>
+        public static bool GetFollowHostTheme() => Get(AppKitveiHakodesh, "Appearance", "FollowHostTheme", "0") == "1";
+        public static void SetFollowHostTheme(bool follow) => Set(AppKitveiHakodesh, "Appearance", "FollowHostTheme", follow ? "1" : "0");
+
+        /// <summary>Whether this process's host is dark now. Windows' app theme, unless the Word add-in sets its own.</summary>
+        public static Func<bool> HostIsDark { get; set; } = WindowsIsDark;
+
+        /// <summary>Windows' "app mode" is dark (Settings, Personalization, Colors).</summary>
+        public static bool WindowsIsDark()
+        {
+#if NET
+            if (!OperatingSystem.IsWindows()) return false;
+#endif
+            try
+            {
+                using var key = UserProfile.Hive.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+                return key?.GetValue("AppsUseLightTheme") is int light && light == 0;
+            }
+            catch (Exception) { return false; }   // no such value or no access: Windows' own default, light
+        }
+
+        /// <summary>
+        /// A saved colour, or "" when it was saved under the other mode (the host's theme changed while the app was closed,
+        /// or Word and Windows differ): the callers then use their plain light or dark colour until the page sends its own.
+        /// </summary>
+        private static string ColorOfThisMode(string key) =>
+            SavedDarkMode() == GetDarkMode() ? Get(AppKitveiHakodesh, "Appearance", key, "") : "";
 
         public static void SetDarkMode(bool isDark) =>
             Set(AppKitveiHakodesh, "Appearance", "DarkMode", isDark ? "1" : "0");
 
-        public static string GetChromeColor() => Get(AppKitveiHakodesh, "Appearance", "ChromeColor", "");
+        public static string GetChromeColor() => ColorOfThisMode("ChromeColor");
         public static void SetChromeColor(string hex) => Set(AppKitveiHakodesh, "Appearance", "ChromeColor", hex);
 
         public static string GetAccentColor() => Get(AppKitveiHakodesh, "Appearance", "AccentColor", "");
         public static void SetAccentColor(string hex) => Set(AppKitveiHakodesh, "Appearance", "AccentColor", hex);
 
-        public static string GetBorderColor() => Get(AppKitveiHakodesh, "Appearance", "BorderColor", "");
+        public static string GetBorderColor() => ColorOfThisMode("BorderColor");
         public static void SetBorderColor(string hex) => Set(AppKitveiHakodesh, "Appearance", "BorderColor", hex);
 
         // The page's own background (hex): the loading overlay paints it before the page is up.
-        public static string GetBackgroundColor() => Get(AppKitveiHakodesh, "Appearance", "BackgroundColor", "");
+        public static string GetBackgroundColor() => ColorOfThisMode("BackgroundColor");
         public static void SetBackgroundColor(string hex) => Set(AppKitveiHakodesh, "Appearance", "BackgroundColor", hex);
 
         // Vue's UI language ("he" | "en"), so the native chrome starts in the right direction/texts.

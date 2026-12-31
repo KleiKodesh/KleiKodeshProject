@@ -4,6 +4,7 @@
  *   #389 the home page's search box holds the focus (caret ready to type).
  *   #467 the taskbar menu holds the workspaces beside all ten recent items (jump-list-check.ps1).
  *        A workspace picked there while the app is closed opens at once, with its own tabs and windows.
+ *   #503 dark mode "as Windows": the app follows a switch of Windows' app theme, also after a reload, and saves nothing (windows-theme.ps1).
  *   #462 each workspace keeps its own windows: how many, where, how big, maximized or snapped (window-place.ps1).
  */
 import { spawnSync } from 'node:child_process'
@@ -87,6 +88,38 @@ export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir 
       { encoding: 'utf8', timeout: 60_000 })
     if (r.status !== 0) throw new Error(`${r.stdout ?? ''}${r.stderr ?? ''}${r.error ?? ''}`.trim())
     return r.stdout.trim()
+  })
+
+  await check('#503 set to match Windows, the app follows its light and dark', async () => {
+    const windowsTheme = (theme) => {
+      const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'windows-theme.ps1')
+      const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Theme', theme], { encoding: 'utf8', timeout: 60_000 })
+      if (r.status !== 0) throw new Error(`${r.stdout ?? ''}${r.stderr ?? ''}${r.error ?? ''}`.trim())
+      return r.stdout.trim()
+    }
+    const shows = (side) => waitFor(`the app ${side}`, () => page.evaluate((s) =>
+      window.__khTest?.themeStore.themePreset.endsWith(`-${s}`) && document.documentElement.classList.contains('dark') === (s === 'dark'), side), 15_000)
+    const stored = () => page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([k]) => k.includes('app.theme'))))
+    const before = windowsTheme('light')
+    try {
+      await page.evaluate(() => window.__khTest.themeStore.setDarkMode('host'))
+      await shows('light')
+      const saved = await stored()
+      windowsTheme('dark')
+      const t0 = Date.now()
+      await shows('dark')
+      const ms = Date.now() - t0
+      if (await stored() !== saved) throw new Error(`Windows' switch was saved as the user's choice: ${saved} -> ${await stored()}`)
+      await page.reload()   // the injected fact is still "light"
+      await shows('dark')
+      windowsTheme('light')
+      await shows('light')
+      await page.evaluate(() => window.__khTest.themeStore.setDarkMode('light'))
+      windowsTheme('dark')
+      await new Promise((r) => setTimeout(r, 1500))
+      await shows('light')
+      return `dark ${ms} ms after Windows; a chosen mode stays`
+    } finally { windowsTheme(before === 'dark' ? 'dark' : 'light') }
   })
 }
 

@@ -153,6 +153,12 @@ mod tests {
     }
 
     #[test]
+    fn silent_mode_never_ends_a_hidden_word() {
+        use install::Reporter;
+        assert!(!SilentReporter { close_apps: true }.confirm_end_hidden_word());
+    }
+
+    #[test]
     fn interactive_mode_may_elevate() {
         use install::Reporter;
         assert!(Interactive.may_elevate());

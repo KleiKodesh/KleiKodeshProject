@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { FastDocViewEditAction, FastDocViewStepChange } from '@/webview-host/notebooksApi'
 import { CELL_MARK, PARAGRAPH_MARK } from '@/features/notebooks/notebookDomText'
-import { shownAfter, textChangesBetween, caretAfterTextChanges, withTextChanges, followedSelection, joinedTextChange, replacedBetween, caretAfterTextChange, followedPlace, followedRange, movedAction, replacedBy, movedTextChange, spliceAfter, madeAs, textChangeAt, textChangeBetween, textChangeOf, stepChangeOf, thingPutBy, withTextChange, type FastDocViewReplacedRange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
+import { shownAfter, textChangeBack, textChangesBetween, caretAfterTextChanges, withTextChanges, followedSelection, joinedTextChange, replacedBetween, caretAfterTextChange, followedPlace, followedRange, movedAction, replacedBy, movedTextChange, spliceAfter, madeAs, textChangeAt, textChangeBetween, textChangeOf, stepChangeOf, thingPutBy, withTextChange, type FastDocViewReplacedRange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
 
 /** VS Code's own rule, step by step (intervalTree.ts nodeAcceptEdit, the end of a tracked range with AlwaysGrowsWhenTypingAtEdges, forceMoveMarkers false). */
 function nodeEndAfter(nodeEnd: number, start: number, end: number, textLength: number): number {
@@ -83,6 +83,19 @@ describe('a change of a paragraph and what another view typed there', () => {
         expect(made(made(HELD, first), thenMoved), JSON.stringify({ first, then })).toBe(made(made(HELD, then), firstMoved))
       }
       expect(moved).toBeGreaterThan(500)
+    })
+    it('one that is taken back (the edit was refused) leaves the text as it was, and a caret beside it on its side', () => {
+      for (const change of changes(HELD)) {
+        const [from, to] = endsIn(HELD, change), taken = HELD.slice(from, to), after = made(HELD, change), was = taken.split(THING).join('')
+        const back = textChangeBack(change, was), [start, end] = endsIn(after, back)
+        // (what stands between the letters it took is drawn again with the row: `things` tells those at its end)
+        const text = after.slice(0, start) + back.text + THING.repeat(back.things ?? 0) + after.slice(end)
+        if (/^P*[^P]*P*$/.test(taken) && (was === '' || !taken.startsWith(THING))) expect(text, JSON.stringify(change)).toBe(HELD)
+        for (let caret = 0; caret <= after.length; caret++) if (caret < from || caret > from + change.text.length) {
+          const moved = followedPlace(spliceOf(back), { block: 0, ...placeAt(after, caret) })!
+          expect(indexOf(HELD, moved), JSON.stringify({ change, caret })).toBe(caret < from ? caret : caret - from - change.text.length + to)
+        }
+      }
     })
   })
 

@@ -1119,6 +1119,28 @@ export async function folderIndexReset(location: FolderIndexLocationKind): Promi
   return serviceCall('userSpaceFolderIndexReset', { location })
 }
 
+/** An index of another installation or computer (Core UserSpaceFolderIndexFound). */
+export type ImportableFolderIndex = {
+  directory: string
+  /** The folder it indexes, as it was called there. */
+  folder: string
+  isHebrewBooks: boolean
+  sizeBytes: number
+  /** The folder here that holds the same files; '' = not found by that path. */
+  targetFolder: string
+}
+
+/** The indexes in a folder the user picked (an index folder, or another installation's folder), without the ones in use here. */
+export async function folderIndexFindImportable(folder: string): Promise<ImportableFolderIndex[]> {
+  return (await serviceCall<{ indexes: ImportableFolderIndex[] }>('userSpaceFolderIndexFindImportable', { folder })).indexes
+}
+
+/** Copies the index in `source` here as the index of `folder` (the same files on this computer). 'exists': the folder has an index and
+ *  `replace` was not given; 'inside': the indexed `folder` answered is around it; 'olderLayout': an older version's, not readable now. */
+export async function folderIndexImport(source: string, folder: string, replace: boolean): Promise<{ outcome: 'imported' | 'exists' | 'inside' | 'olderLayout'; folder: string }> {
+  return serviceCall('userSpaceFolderIndexImport', { source, folder, replace })
+}
+
 export async function folderIndexStatus(): Promise<FolderIndexStatus> {
   return serviceCall<FolderIndexStatus>('userSpaceFolderIndexStatus', {})
 }
@@ -1555,6 +1577,7 @@ export async function getWordSynonyms(word: string): Promise<string[]> {
  * strip derives its full palette from it so it matches the Vue theme exactly.
  * accentColor drives the active-tab indicator in the native tab-list dropdown.
  * uiLanguage ('he' | 'en') switches the native chrome's direction (RTL/LTR) and texts.
+ * followHost: the user chose to match the host's theme, so the host starts its own chrome in that.
  * Fire-and-forget — no meaningful return value.
  */
 export function setTheme(
@@ -1564,10 +1587,12 @@ export function setTheme(
   borderColor?: string,
   uiLanguage?: string,
   backgroundColor?: string,
+  followHost = false,
 ): void {
   if (typeof window.__webviewAction !== 'function') return
   action('setTheme', {
     isDark,
+    followHost,
     ...(backgroundColor ? { backgroundColor } : {}),
     ...(uiLanguage ? { uiLanguage } : {}),
     ...(chromeColor ? { chromeColor } : {}),
@@ -1705,9 +1730,9 @@ export interface TaskbarJumpListItem {
  * Sends the taskbar jump list to the host. The reply names the icon keys the host has no
  * saved .ico for yet - only those need drawing (sendTaskbarJumpListIcons).
  */
-export async function sendTaskbarJumpList(category: string, items: TaskbarJumpListItem[], workspaces: TaskbarJumpListItem[]): Promise<string[]> {
+export async function sendTaskbarJumpList(items: TaskbarJumpListItem[], workspaces: TaskbarJumpListItem[]): Promise<string[]> {
   if (typeof window.__webviewAction !== 'function') return []
-  const reply = (await action('taskbarJumpList', { category, items, workspaces })) as { missingIcons?: string[] } | null
+  const reply = (await action('taskbarJumpList', { items, workspaces })) as { missingIcons?: string[] } | null
   return reply?.missingIcons ?? []
 }
 

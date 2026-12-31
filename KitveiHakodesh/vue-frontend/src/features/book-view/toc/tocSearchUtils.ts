@@ -2,31 +2,11 @@
 export type { TocNode, TocSearchNode } from '@/utils/tocSearchPaths'
 export { SegmentSearchTree as SearchableTree } from '@/utils/segmentSearchTree'
 export type { SearchableNode } from '@/utils/segmentSearchTree'
-import { rootRepeatsTitle } from './titleRoot'
-
-// Chars stripped before fuzzy title comparison: Hebrew geresh/gershayim, ASCII/curly quotes, maqaf, hyphen
-const TITLE_STRIP_RE = /["\u05f4\u05f3\u201c\u201d\u2018\u2019\u05be\-]/g
-
-// Minimum ratio: shorter word-set must be >= this fraction of the longer one
-const TITLE_RATIO = 0.6
-
-function normTitle(s: string): string[] {
-  return s.replace(TITLE_STRIP_RE, '').split(/\s+/).filter(Boolean)
-}
-
-function isTitleVariant(bookTitle: string, rootText: string): boolean {
-  const bt = normTitle(bookTitle)
-  const rt = normTitle(rootText)
-  if (!bt.length || !rt.length) return false
-  const [shorter, longer] = bt.length <= rt.length ? [bt, rt] : [rt, bt]
-  if (shorter.length < longer.length * TITLE_RATIO) return false
-  return shorter.every((w) => longer.includes(w))
-}
+import { addedToTitle } from './titleRoot'
 
 /**
- * Remove root TOC entries whose text is a title variant of the book title.
- * That is a root that repeats the title (rootRepeatsTitle), or a near one that adds a word or two:
- * the shorter word-set is a subset of the longer one, with a minimum overlap ratio of 0.6.
+ * Take the book's name out of the root TOC entries (addedToTitle): a root that adds nothing to the
+ * title is removed, one that adds something keeps only that ('ראש יוסף על חולין חלק א': 'חלק א').
  *
  * When a root is removed its direct children are re-parented to null.
  * If nodes carry a `level` field it is decremented by 1 for affected descendants.
@@ -43,10 +23,9 @@ export function stripTocTitleRoots<T extends { id: number; parentId: number | nu
   if (!bookTitle || !nodes.length) return nodes
   const roots = nodes.filter((n) => n.parentId === null)
   if (options.singleRootOnly && roots.length !== 1) return nodes
-  const rootIds = new Set(
-    roots.filter((r) => rootRepeatsTitle(bookTitle, r.text) || isTitleVariant(bookTitle, r.text)).map((r) => r.id),
-  )
-  if (!rootIds.size) return nodes
+  const addedByRoot = new Map(roots.map((r) => [r.id, addedToTitle(bookTitle, r.text)]))
+  const rootIds = new Set(roots.filter((r) => !addedByRoot.get(r.id)).map((r) => r.id))
+  if (roots.every((r) => addedByRoot.get(r.id) === r.text)) return nodes
   const hasLevel = 'level' in nodes[0]!
   // Every descendant of a stripped root moves up one level, not only its children.
   const parentOf = new Map(nodes.map((n) => [n.id, n.parentId]))
@@ -66,13 +45,15 @@ export function stripTocTitleRoots<T extends { id: number; parentId: number | nu
     kept.forEach((n, i) => {
       if (n.parentId !== null && rootIds.has(n.parentId)) n.parentId = null
       if (lift?.[i]) (n as unknown as { level: number }).level--
+      n.text = addedByRoot.get(n.id) ?? n.text
     })
     return kept
   }
   return kept
     .map((n) => {
       const parentWasRoot = n.parentId !== null && rootIds.has(n.parentId)
-      const updated = parentWasRoot ? { ...n, parentId: null } : n
+      const text = addedByRoot.get(n.id) ?? n.text
+      const updated = parentWasRoot || text !== n.text ? { ...n, text, parentId: parentWasRoot ? null : n.parentId } : n
       if (hasLevel && isUnderStrippedRoot(n.id)) {
         return { ...updated, level: (updated as unknown as { level: number }).level - 1 }
       }

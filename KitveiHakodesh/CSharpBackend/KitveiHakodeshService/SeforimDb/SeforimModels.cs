@@ -396,6 +396,12 @@ public sealed class FindCatalogBooksArgs { public string Query { get; set; } = "
 public sealed class CatalogBooksResult { public List<CatalogBookRow> Rows { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class FindCatalogCategoryTitlesArgs { public string Query { get; set; } = ""; public int Limit { get; set; } }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class CatalogCategoryTitlesResult { public List<string> Titles { get; set; } = new(); }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class ResolveCatalogBookArgs { public int? BookId { get; set; } public string? Title { get; set; } }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]

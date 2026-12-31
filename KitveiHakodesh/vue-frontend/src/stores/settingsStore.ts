@@ -1,3 +1,4 @@
+import type { FastDocViewLook } from '@/features/fast-doc-view/fastDocViewDefaultView'
 import type { DtSearchOptions } from '@/features/hebrewbooks/dtSearchQuery'
 import type { AllWords } from '@/features/full-text-search/queryWordSyntax'
 import { defineStore } from 'pinia'
@@ -58,6 +59,7 @@ const KEYS = {
   SETTINGS_FAST_DOC_VIEW_IGNORE_MARGINS: 'fastDocView.ignoreMargins',
   SETTINGS_PDF_FLAT_PAGES: 'pdf.flatPages',
   SETTINGS_FAST_DOC_VIEW_FLAT_PAGES: 'fastDocView.flatPages',
+  SETTINGS_FAST_DOC_VIEW_DEFAULT_LOOK: 'fastDocView.defaultLook',
   // the ribbon (was the formatting bar, off by default): a new key so an old saved "off" does not hide it
   SETTINGS_FAST_DOC_VIEW_FORMAT_BAR: 'fastDocView.ribbon',
   SETTINGS_FAST_DOC_VIEW_RIBBON_LAYOUT: 'fastDocView.ribbonLayout',
@@ -351,6 +353,8 @@ const DEFAULTS = {
   // Flat pages (no shadow around each page), one choice per viewer: the PDF viewer, FastDocView's Pages view, the book's Pages view.
   pdfFlatPages: false,
   fastDocViewFlatPages: false,
+  /** The view and zoom documents open in ("set as default" in the view menu); null = none set. */
+  fastDocViewDefaultLook: null as FastDocViewLook | null,
   /** Editing mode (notebooks): the formatting bar under the toolbar is shown. */
   fastDocViewFormatBar: true,
   /** The notebook ribbon's layout, as Word's: two rows (classic) or one (single line). */
@@ -547,6 +551,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const fastDocViewIgnoreMargins = ref(DEFAULTS.fastDocViewIgnoreMargins)
   const pdfFlatPages = ref(DEFAULTS.pdfFlatPages)
   const fastDocViewFlatPages = ref(DEFAULTS.fastDocViewFlatPages)
+  const fastDocViewDefaultLook = ref(DEFAULTS.fastDocViewDefaultLook)
   const fastDocViewFormatBar = ref(DEFAULTS.fastDocViewFormatBar)
   const fastDocViewRibbonLayout = ref(DEFAULTS.fastDocViewRibbonLayout)
   const fastDocViewAutoSave = ref(DEFAULTS.fastDocViewAutoSave)
@@ -888,6 +893,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_IGNORE_MARGINS, fastDocViewIgnoreMargins)
     loadSetting(KEYS.SETTINGS_PDF_FLAT_PAGES, pdfFlatPages)
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_FLAT_PAGES, fastDocViewFlatPages)
+    loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_DEFAULT_LOOK, fastDocViewDefaultLook)
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_FORMAT_BAR, fastDocViewFormatBar)
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_RIBBON_LAYOUT, fastDocViewRibbonLayout)
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_AUTO_SAVE, fastDocViewAutoSave)
@@ -1035,6 +1041,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(fastDocViewIgnoreMargins, KEYS.SETTINGS_FAST_DOC_VIEW_IGNORE_MARGINS)
   persistSetting(pdfFlatPages, KEYS.SETTINGS_PDF_FLAT_PAGES, applyPdfFlatPages)
   persistSetting(fastDocViewFlatPages, KEYS.SETTINGS_FAST_DOC_VIEW_FLAT_PAGES)
+  persistSetting(fastDocViewDefaultLook, KEYS.SETTINGS_FAST_DOC_VIEW_DEFAULT_LOOK)
   persistSetting(fastDocViewFormatBar, KEYS.SETTINGS_FAST_DOC_VIEW_FORMAT_BAR)
   persistSetting(fastDocViewRibbonLayout, KEYS.SETTINGS_FAST_DOC_VIEW_RIBBON_LAYOUT)
   persistSetting(fastDocViewAutoSave, KEYS.SETTINGS_FAST_DOC_VIEW_AUTO_SAVE)
@@ -1278,6 +1285,7 @@ export const useSettingsStore = defineStore('settings', () => {
     fastDocViewIgnoreMargins.value = DEFAULTS.fastDocViewIgnoreMargins
     pdfFlatPages.value = DEFAULTS.pdfFlatPages
     fastDocViewFlatPages.value = DEFAULTS.fastDocViewFlatPages
+    fastDocViewDefaultLook.value = DEFAULTS.fastDocViewDefaultLook
     fastDocViewFormatBar.value = DEFAULTS.fastDocViewFormatBar
     fastDocViewRibbonLayout.value = DEFAULTS.fastDocViewRibbonLayout
     fastDocViewAutoSave.value = DEFAULTS.fastDocViewAutoSave
@@ -1356,6 +1364,7 @@ export const useSettingsStore = defineStore('settings', () => {
     searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy, readerSearchOptions,
     copyStripNikkud, copyStripTeamim, copyStripModernPunctuation, copyCleanFlags,
     fastDocViewIgnoreMargins,
+    fastDocViewDefaultLook,
     pdfFlatPages, fastDocViewFlatPages, fastDocViewFormatBar, fastDocViewRibbonLayout, fastDocViewAutoSave, bookFlatPages,
     copyJoinLines,
     copySourcePosition,

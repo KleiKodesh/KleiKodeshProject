@@ -94,6 +94,11 @@ pub trait Reporter: Send {
     fn progress(&self, fraction: f32);
     /// Programs that must close. True = close them and continue; false = stop.
     fn confirm_close(&self, apps: &[RunningApp]) -> bool;
+    /// Word runs with no window, so the user cannot close it. True = end it (unsaved work in it is lost).
+    /// Silent mode says no: only the user may decide that.
+    fn confirm_end_hidden_word(&self) -> bool {
+        false
+    }
     /// May the service steps show the admin (UAC) prompt? Silent mode says no: nobody may be
     /// there to answer it (first sign-in, a user without the admin password), and the prompt
     /// waits forever. Without the registration the app offers it once at first launch (one
@@ -450,21 +455,32 @@ fn close_apps(layout: &Layout, candidates: &[RunningApp], reporter: &dyn Reporte
     if open.is_empty() {
         return Ok(());
     }
+    if open.contains(&RunningApp::Word) {
+        apps::log_word("open");
+    }
     if !reporter.confirm_close(&open) {
         return Err(Failure::apps_open(Text::new("ההתקנה בוטלה.", "Setup was cancelled."), "user kept apps open"));
     }
     reporter.step(Text::new("סוגר תוכנות פתוחות", "Closing open programs"));
-    let stuck = apps::close(&open);
-    if !stuck.is_empty() {
+    let mut stuck = apps::close(&open);
+    if !stuck.hidden_word.is_empty() {
+        if !reporter.confirm_end_hidden_word() {
+            return Err(Failure::apps_open(Text::new("ההתקנה בוטלה.", "Setup was cancelled."), "Word runs with no window and was not ended"));
+        }
+        if apps::end_hidden_word(&stuck.hidden_word) {
+            stuck.apps.retain(|app| *app != RunningApp::Word);
+        }
+    }
+    if !stuck.apps.is_empty() {
         // Named: "Word could not be closed", "Word, the calendar could not be closed". One message
         // per failed install, so leaking it for the 'static Text is harmless.
-        let names = |english: bool| stuck.iter().map(|a| a.name().get(english)).collect::<Vec<_>>().join(", ");
+        let names = |english: bool| stuck.apps.iter().map(|a| a.name().get(english)).collect::<Vec<_>>().join(", ");
         let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
         let text = Text::new(
             leak(format!("לא ניתן היה לסגור את: {}. סגרו ונסו שוב.", names(false))),
-            leak(format!("Could not close: {}. Close {} and try again.", names(true), if stuck.len() > 1 { "them" } else { "it" })),
+            leak(format!("Could not close: {}. Close {} and try again.", names(true), if stuck.apps.len() > 1 { "them" } else { "it" })),
         );
-        let exes = stuck.iter().map(|a| a.exe_name()).collect::<Vec<_>>().join(", ");
+        let exes = stuck.apps.iter().map(|a| a.exe_name()).collect::<Vec<_>>().join(", ");
         return Err(Failure::apps_open(text, format!("did not exit: {exes}")));
     }
     Ok(())

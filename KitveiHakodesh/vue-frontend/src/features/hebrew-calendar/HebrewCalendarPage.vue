@@ -87,7 +87,7 @@ const themeStore = useThemeStore()
 useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   if (!inWidget.value || !(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || e.code !== 'KeyL') return
   e.preventDefault()
-  themeStore.toggleDarkMode()
+  themeStore.cycleDarkMode()
 })
 
 // The calendar opened by its Windows shortcut is alone on screen: a button brings up the app.

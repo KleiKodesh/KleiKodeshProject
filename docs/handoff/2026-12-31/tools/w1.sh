@@ -1,0 +1,1 @@
+until [ "$(gh api repos/KleiKodesh/$1/actions/runs/$2 --jq .status 2>/dev/null)" = completed ]; do sleep 45; done; gh api "repos/KleiKodesh/$1/actions/runs/$2/jobs?per_page=60" --jq '.jobs[]|"\(.name) \(.conclusion) \(.id)"'

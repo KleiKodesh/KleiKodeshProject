@@ -88,6 +88,37 @@ public sealed class UserSpaceFolderIndexLocationResult
     public string MoveError { get; set; } = "";
 }
 
+/// <summary>An index of another installation or computer that can be copied here (<see cref="UserSpaceFolderIndexImport.Find"/>).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexFound
+{
+    /// <summary>The index's own directory: what an import is told.</summary>
+    public string Directory { get; set; } = "";
+    /// <summary>The folder it indexes, as it was called there.</summary>
+    public string Folder { get; set; } = "";
+    public bool IsHebrewBooks { get; set; }
+    public long SizeBytes { get; set; }
+    /// <summary>That folder on this computer; "" when there is none by that path (the user says where it is).</summary>
+    public string TargetFolder { get; set; } = "";
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexFoundList
+{
+    public List<UserSpaceFolderIndexFound> Indexes { get; set; } = new();
+}
+
+/// <summary>What importing an index did.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexImportResult
+{
+    public const string Imported = "imported", Exists = "exists", Inside = "inside", OlderLayout = "olderLayout";
+    /// <summary><see cref="Imported"/>; <see cref="Exists"/>: the folder has an index and replacing it was not asked for;
+    /// <see cref="Inside"/>: <see cref="Folder"/>, around it, is indexed; <see cref="OlderLayout"/>: written by a version this one cannot read.</summary>
+    public string Outcome { get; set; } = "";
+    public string Folder { get; set; } = "";
+}
+
 /// <summary>What removing a folder's index did.</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexRemoveResult

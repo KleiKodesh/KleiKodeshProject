@@ -15,6 +15,7 @@ import { checksOf, notebookChecks, PARTS } from './notebook-parts.mjs'
 // rig: the flags of run-hosted-rig.mjs. before / after: Monaco's side of a timing, on the same runner (its files in $monaco). alone: checks without the app, by spaces.
 // names: the frontend with its function names (a run with --profile). minutes: a hang ends there. The strings are read by PowerShell.
 const sample = '../FastDocView/samples/dor-hamelaktim-shabbat.docx'
+const COMMAND_SPEED = ['flow-start', 'flow-middle', 'flow-end', 'pages-start', 'pages-middle', 'pages-end']
 const SCENARIOS = {
   // typing, Enter, Backspace, paste, undo, formatting, find & replace, notes, tables, the Pages view, 50,000 paragraphs
   // in parts side by side (PARTS in notebook-parts.mjs), each by its own name too; notebook = all of them
@@ -34,11 +35,19 @@ const SCENARIOS = {
   'field-counters': { rig: '--field-counters', minutes: 12 },
   // a PDF with a note and pages turned in the organizer, both unsaved, closed: asked once, both in the file
   'pdf-unsaved': { rig: '--pdf-unsaved', minutes: 12 },
+  'format-drawing': { rig: '--format-drawing', minutes: 10 },
+  'format-two-windows': { rig: '--format-two-windows', minutes: 8 },
+  'join-at-key': { rig: '--join-at-key', minutes: 5 },
+  // a run without text makes no line: big words deleted, typed on
+  'empty-runs': { rig: '--empty-runs', minutes: 5 },
   // Replace All by expressions: groups, the case kept, over a field and a note's mark, both views; a match without an end stopped
   'find-expression': { rig: '--find-expression', minutes: 12 },
   // keys, selections, a copy and a find around the manual breaks of justified paragraphs, against the saved file
   'justified-break': { rig: '--justified-break', minutes: 15 },
+  // an answer larger than the memory the host shares with the page comes as the ordinary message
+  'large-reply': { rig: '--large-reply', minutes: 5 },
   // words beside an object: whole in a column of 160 pt or more, broken in a narrower one, whatever makes it narrow
+  'file-watch': { rig: '--file-watch', minutes: 12 },
   'narrow-column': { rig: '--narrow-column', minutes: 12 },
   // headers and footers typed on the page, what each page shows; timing: a letter typed in one, beside a letter in Monaco
   'header-footer': { before: 'monaco-held-enter.mjs $monaco "$env:RUNNER_TEMP/monaco-typed.json" typed', rig: '--header-footer --monaco "$env:RUNNER_TEMP/monaco-typed.json"', minutes: 15 },
@@ -48,14 +57,19 @@ const SCENARIOS = {
   'held-enter': { before: 'monaco-held-enter.mjs $monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', rig: '--held-enter --monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', minutes: 15 },
   // timing: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text (replace_cases: which)
   'replace-speed': { rig: `--replace-speed ${sample} --cases "$env:REPLACE_CASES" --profile "$env:RUNNER_TEMP/replace.cpuprofile"`, after: `monaco-replace-speed.mjs ${sample} $monaco "$env:REPLACE_CASES"`, chromium: true, names: true, minutes: 40 },
-  // timing: every small command on 50,000 paragraphs, where the user stands (command_speed_filter: only the commands it matches)
-  ...Object.fromEntries(['flow-start', 'flow-middle', 'flow-end', 'pages-start', 'pages-middle', 'pages-end'].map((place) => [`command-speed-${place}`, {
+  // timing, two jobs for each place (SETS: command-speed-flow-start = both; command-speed = all twelve): every small command on 50,000 paragraphs, where the user stands (command_speed_filter: only the commands it matches)
+  ...Object.fromEntries(COMMAND_SPEED.flatMap((place) => [`${place}-1`, `${place}-2`]).map((place) => [`command-speed-${place}`, {
     before: `monaco-command-speed.mjs ${place} $monaco "$env:RUNNER_TEMP/monaco-command-speed.json"`,
-    rig: `--command-speed ${place} --monaco "$env:RUNNER_TEMP/monaco-command-speed.json" --profile unused`, names: true, minutes: 130,
+    rig: `--command-speed ${place} --monaco "$env:RUNNER_TEMP/monaco-command-speed.json" --profile unused`, names: true, minutes: 45,
   }])),
 }
 const WHOLE = ['notebook', 'file-editing', 'page-edge']
-const SETS = { notebook: Object.keys(PARTS).map((part) => `notebook-${part}`) }
+const halves = (place) => [`command-speed-${place}-1`, `command-speed-${place}-2`]
+const SETS = {
+  notebook: Object.keys(PARTS).map((part) => `notebook-${part}`),
+  'command-speed': COMMAND_SPEED.flatMap(halves),
+  ...Object.fromEntries(COMMAND_SPEED.map((place) => [`command-speed-${place}`, halves(place)])),
+}
 
 const asked = (process.argv[2] ?? '').split(/[\s,]+/).filter(Boolean)
 const names = [...new Set((asked.length > 0 ? asked : WHOLE).flatMap((name) => Object.hasOwn(SETS, name) ? SETS[name] : name))]

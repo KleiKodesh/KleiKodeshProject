@@ -2,6 +2,7 @@
 // in two columns, and the opening word of a paragraph.
 import { DEFAULT_SECTION, type PagedSection } from '@fast-doc-view-paged'
 import type { PagesTextLayout } from '@/stores/settingsStore'
+import { SEIF_LABEL_CLASS, SEIF_LABEL_OWN_LINE_CLASS } from '../lines/seifLabel'
 
 /** The gap between the two columns (Word's default: half an inch). */
 const COLUMN_GAP_TWIPS = 720
@@ -228,6 +229,8 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean,
     if (!(lineHeight > 0)) return 0
     let height = 0
     for (const part of paragraph.getClientRects()) height += part.height
+    // a seif label on a line of its own is no line of the paragraph's text
+    for (const label of paragraph.querySelectorAll(`div.${SEIF_LABEL_CLASS}, .${SEIF_LABEL_OWN_LINE_CLASS}`)) height -= label.getBoundingClientRect().height
     return height / scale / lineHeight
   }
   return (root) => {

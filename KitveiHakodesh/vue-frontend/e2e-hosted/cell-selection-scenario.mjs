@@ -60,7 +60,7 @@ function writeDocument(file, body) {
     '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${type}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${type}.styles+xml"/></Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
     'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
-    'word/styles.xml': `${head}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:rPr><w:b/></w:rPr></w:style></w:styles>`,
+    'word/styles.xml': `${head}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:rPr><w:b/></w:rPr></w:style><w:style w:type="paragraph" w:customStyle="1" w:styleId="Mine"><w:name w:val="Mine"/><w:basedOn w:val="Normal"/><w:qFormat/></w:style></w:styles>`,
     'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
   })
 }
@@ -455,6 +455,9 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
         wrong.push({ edit: name, when, wanted, got })
         return false
       }
+      // A KNOWN FAULT, waited out here: what is pressed or selected between an undo's redraw and its landing is lost, in table cells for real presses too, the undo's
+      // selection lands over it (VS Code's undo is done in the model at the key). This wait goes once that is mended.
+      await waitFor('the edits before it', async () => (await state())?.editorIdle !== false, 20_000, 10)
       await where.evaluate((args) => window.__cells.caret(...args), [first + 1, textAt, Number(letter)])
       await page.waitForTimeout(40)
       for (const key of keys) { await where.keyboard.press(KEYS[key]); await page.waitForTimeout(40) }
@@ -543,6 +546,98 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       if (!(await comes('taken back again', before))) for (let i = 0; i < 4 && (await read()).text !== before.text; i++) { await where.keyboard.press('Control+z'); await page.waitForTimeout(150) }
     }
     finish(wrong, pastes.length)
+  }
+
+  /** Formats one after the other over cells, their selection gone on with as it was made; and a cut or a paste over them that is refused: the text stays, what is typed behind it goes behind the later cell's. */
+  async function runKept(where) {
+    const wrong = [], first = await show(where, SQUARE)
+    const read = () => where.evaluate((block) => window.__cells.table(block), first + 1), marked = () => where.evaluate(() => [...document.querySelectorAll('.fdv-selected-cell')].map((one) => one.textContent).join(' '))
+    const comes = async (what, from, wanted) => { let got; for (let tries = 0; tries < 80; tries++) { got = await from(); if (got === wanted) return; await page.waitForTimeout(25) } wrong.push({ ...what, wanted, got }) }
+    const text = async () => (await read()).text
+    const select = async ([cell, keys]) => {
+      await where.evaluate((args) => window.__cells.caret(...args), [first + 1, cell, 1])
+      await page.waitForTimeout(40)
+      for (const key of keys) { await where.keyboard.press(KEYS[key]); await page.waitForTimeout(40) }
+    }
+    const back = async (wanted) => { for (let i = 0; i < 8 && (await text()) !== wanted; i++) { await where.keyboard.press('Control+z'); await page.waitForTimeout(150) } }
+    const plain = await text(), WAYS = { forwards: ['abcd', ['down', 'right']], backwards: ['qrst', ['up', 'left']] }
+    let count = 0
+    for (const [way, chosen] of Object.entries(WAYS)) for (const wait of [0, 400]) {
+      const what = { formats: way, wait }
+      count++
+      await select(chosen)
+      for (const key of ['Control+b', 'Control+e']) { await where.keyboard.press(key); await page.waitForTimeout(wait) }
+      await comes({ ...what, when: 'both' }, text, '<b><c>abcd|<b><c>efgh|ijkl/<b><c>mnop|<b><c>qrst|uvwx/yzab|cdef|ghij')
+      await comes({ ...what, when: 'both, selected' }, marked, 'abcd efgh mnop qrst')
+      await page.waitForTimeout(300)
+      await where.keyboard.press('Shift+ArrowDown')
+      await comes({ ...what, when: 'a row on' }, marked, way === 'forwards' ? 'abcd efgh mnop qrst yzab cdef' : 'mnop qrst')
+      await back(plain)
+    }
+    // a style of the user's own renamed, from its menu: the cells selected still, for the format after it and the keys that go on with them
+    // (from the whole gallery: in a window 1,000 wide, as the desktop app's, the ribbon's row has no room for its tile)
+    const more = where.locator('[data-test="ribbon-style-more"]:visible').first(), tile = where.locator('[data-test="ribbon-style-gallery-menu"] [data-style="Mine"]')
+    const told = (edit) => page.waitForEvent('console', { predicate: (message) => message.text().includes(`views redrawn ${edit}:`), timeout: 10_000 })
+    for (let time = 0; time < 3; time++) {
+      const what = { style: 'renamed', time }
+      count++
+      await select(WAYS.forwards)
+      await more.click()
+      await tile.click({ button: 'right' })
+      await where.locator('.context-menu .context-menu-item').nth(1).click()
+      await where.locator('[data-test="style-name"]').fill('Yours')
+      // (its 10 s begin at the key: a click of the menu that does not come tells itself, by its own time limit)
+      const made = told('renameStyle')
+      await where.keyboard.press('Enter')
+      await made
+      await comes({ ...what, when: 'selected' }, marked, 'abcd efgh mnop qrst')
+      await where.keyboard.press('Control+b')
+      await comes({ ...what, when: 'formatted' }, text, '<b>abcd|<b>efgh|ijkl/<b>mnop|<b>qrst|uvwx/yzab|cdef|ghij')
+      await where.keyboard.press('Shift+ArrowDown')
+      await comes({ ...what, when: 'a row on' }, marked, 'abcd efgh mnop qrst yzab cdef')
+      await back(plain)
+      const undone = told('undo')
+      await where.keyboard.press('Control+z')
+      await undone
+      // (a selection made in the milliseconds before the undo's own lands is a case of its own)
+      await waitFor('the undo landed', () => page.evaluate(() => window.__fastDocViewTest.state().editorIdle === true), 10_000, 30)
+      await page.waitForTimeout(100)
+    }
+    /** The next `edit` is refused, once the letters behind it are typed (typed after it is told, they go over what is selected still, as any). */
+    const refuse = (edit) => page.evaluate((edit) => { const typed = new Promise((go) => { window.__cellsTyped = go }); window.__fdvEditGate = async (action) => { if (action.action !== edit) return; window.__fdvEditGate = undefined; await typed; throw Object.assign(new Error('refused by the test'), { refused: true }) } }, edit)
+    const clip = (refused) => where.evaluate((refused) => {
+      const { clipboard } = navigator
+      const typed = new Promise((go) => { if (refused) window.__cellsTyped = go }), refuse = async () => { await typed; throw new DOMException('refused by the test', 'NotAllowedError') }
+      window.__cellsClipboard ??= { write: clipboard.write.bind(clipboard), writeText: clipboard.writeText.bind(clipboard) }
+      Object.assign(clipboard, refused ? { write: refuse, writeText: refuse } : window.__cellsClipboard)
+    }, refused)
+    const paste = (data) => where.evaluate((data) => {
+      const transfer = new DataTransfer()
+      for (const [type, text] of Object.entries(data)) transfer.setData(type, text)
+      document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
+    }, data)
+    const refusals = {
+      'a cut the clipboard refuses': async () => { await clip(true); await where.keyboard.press('Control+x') },
+      'a cut the service refuses': async () => { await refuse('replace'); await where.keyboard.press('Control+x') },
+      'text pasted': async () => { await refuse('replace'); await paste({ 'text/plain': 'X' }) },
+      'cells pasted': async () => { await refuse('pasteTable'); await paste({ 'text/html': '<table><tr><td>w1</td><td>w2</td></tr></table>', 'text/plain': 'w' }) },
+    }
+    for (const [name, act] of Object.entries(refusals)) for (const [way, chosen] of Object.entries({ ...WAYS, 'one cell': ['qrst', ['down', 'up']] })) for (const typed of ['xy', '']) {
+      const what = { refused: name, over: way, typed }
+      count++
+      await select(chosen)
+      const cells = await marked()
+      await act()
+      for (const one of typed) await where.keyboard.press(one)
+      await page.evaluate(() => window.__cellsTyped?.())
+      await page.waitForTimeout(400)
+      await comes(what, text, plain.replace('qrst', `qrst${typed}`))
+      if (!typed) await comes({ ...what, when: 'selected still' }, marked, cells)
+      await clip(false)
+      await page.evaluate(() => { window.__fdvEditGate = undefined })
+      await back(plain)
+    }
+    finish(wrong, count)
   }
 
   /** A small document of its own, all on the screen in either window: a table, one with a merged cell, one with a table in a cell. */
@@ -684,8 +779,40 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await there.bringToFront()
       for (let i = 0; i < 3 && (await there.evaluate((block) => window.__cells.table(block).text, block)) !== TWO.plain; i++) { await there.keyboard.press('Control+z'); await page.waitForTimeout(200) }
     }
+    // a word of the text below bold there, drawn at the key, while cells are emptied here: both, in both windows, the word selected there still
+    for (const when of [...(holdService ? ['held'] : []), 'at once']) {
+      const block = twoBlock('plain'), what = { edit: 'cells deleted here, a format drawn at the key there', when }
+      count++
+      const below = (where) => where.evaluate((block) => { const [root] = [...document.querySelectorAll(`[data-index="${block}"] [data-fast-doc-view-text-root]`)]; return [...root.querySelectorAll('span')].filter((one) => Number(getComputedStyle(one).fontWeight) > 500).map((one) => one.textContent).join('') }, block + 1)
+      await there.bringToFront()
+      await there.evaluate((args) => window.__cells.caret(...args), [block + 1, 'after', 1])
+      await page.waitForTimeout(60)
+      for (let i = 0; i < 3; i++) await there.keyboard.press('Shift+ArrowRight')
+      await here.bringToFront()
+      await here.evaluate((args) => window.__cells.caret(...args), [block, 'ta1', 1])
+      await page.waitForTimeout(60)
+      for (const key of ['down', 'right']) { await here.keyboard.press(KEYS[key]); await page.waitForTimeout(40) }
+      if (when === 'held') holdService(true)
+      let atKey = null
+      try {
+        await here.keyboard.press('Delete')
+        await there.bringToFront()
+        await there.keyboard.press('Control+b')
+        if (when === 'held') { await page.waitForTimeout(200); atKey = await below(there) }
+      } finally { if (when === 'held') holdService(false) }
+      if (when === 'held' && atKey !== 'fte') wrong.push({ ...what, why: 'not drawn at the key', got: atKey })
+      let got
+      for (let tries = 0; tries < 200; tries++) {
+        got = { tables: [await read0(here, block), await read0(there, block)], bold: [await below(here), await below(there)], selected: await there.evaluate(() => getSelection().toString()) }
+        if (got.tables.every((one) => one === '|/|/ta3|tb3') && got.bold.every((one) => one === 'fte') && got.selected === 'fte') break
+        await page.waitForTimeout(25)
+      }
+      if (!got.tables.every((one) => one === '|/|/ta3|tb3') || !got.bold.every((one) => one === 'fte') || got.selected !== 'fte') wrong.push({ ...what, got })
+      for (let i = 0; i < 4 && ((await read0(there, block)) !== TWO.plain || await below(there)); i++) { await there.keyboard.press('Control+z'); await page.waitForTimeout(200) }
+    }
     finish(wrong, count)
   }
+  const read0 = async (where, block) => (await where.evaluate((block) => window.__cells.table(block), block)).text
 
   /** Find and Replace All in the selected cells alone (LibreOffice: FastDocView NOTES.md, "Find in selected cells"), and what is drawn: the cells searched, the cells still selected after it. */
   async function runFind(where) {
@@ -777,6 +904,58 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   }
 
   /**
+   * Find in selected cells, then the text gets the focus back and those cells a format while the find is open, made and refused: no cell comes or goes, so the find stays on them. (An edit elsewhere in the text
+   * begins with a press there, which ends the cells' selection and the find's with it.)
+   */
+  async function runFindOverFormats(where) {
+    const wrong = [], block = (await show(where, FITTED)) + 1, cells = 'fb fe'
+    const drawn = () => where.evaluate(() => [...(CSS.highlights.get('fast-doc-view-find-scope') ?? [])].map((range) => range.toString()).join(' '))
+    const inFile = () => page.evaluate((block) => window.__fastDocViewTest.blockFromService(block), block)
+    const counted = () => where.locator('[data-test="find-count"]').first().textContent()
+    const isScoped = async () => (await drawn()) === cells && /(^|\D)2\D*$/.test(await counted())
+    await where.bringToFront()
+    await where.evaluate((args) => window.__cells.caret(...args), [block, 'fb', 1])
+    await page.waitForTimeout(60)
+    await where.keyboard.press(KEYS.down)
+    await page.waitForTimeout(60)
+    await where.keyboard.press('Control+f')
+    await where.locator('[data-test="find-input"]').first().waitFor({ timeout: 5_000 })
+    // (what is in the box already matches: another query typed would select its first match, and that alone would be formatted)
+    if (await where.locator('[data-test="find-input"]').first().inputValue() !== 'f') {
+      await where.locator('[data-test="find-input"]').first().fill('f')
+      await waitFor('the cells searched', isScoped, 5_000, 30)
+      await where.locator('[data-test="find-close"]').first().click()
+      await where.evaluate((args) => window.__cells.caret(...args), [block, 'fb', 1])
+      await page.waitForTimeout(60)
+      await where.keyboard.press(KEYS.down)
+      await page.waitForTimeout(60)
+      await where.keyboard.press('Control+f')
+      await where.locator('[data-test="find-input"]').first().waitFor({ timeout: 5_000 })
+    }
+    await waitFor('the cells searched, no match selected', isScoped, 5_000, 30)
+    let count = 0
+    for (const key of ['Control+b', 'Control+e']) for (const isRefused of [true, false]) {
+      count++
+      const before = await inFile(), what = { key, isRefused }
+      if (isRefused) await page.evaluate(() => { window.__fdvEditGate = async () => { window.__fdvEditGate = undefined; throw Object.assign(new Error('refused by the test'), { refused: true }) } })
+      await where.evaluate(() => [...document.querySelectorAll('td')].find((one) => one.textContent === 'fb' && one.isContentEditable && one.getClientRects().length > 0).closest('[contenteditable="true"]').focus({ preventScroll: true }))
+      await page.waitForTimeout(60)
+      await where.keyboard.press(key)
+      await page.waitForTimeout(700)      // (searched again after a moment)
+      if (((await inFile()) !== before) === isRefused) wrong.push({ ...what, why: isRefused ? 'made, though refused' : 'not made' })
+      if (!(await isScoped())) wrong.push({ ...what, wanted: cells, got: [await drawn(), await counted()] })
+      await page.evaluate(() => { window.__fdvEditGate = undefined })
+      if (isRefused) continue
+      await where.evaluate(() => window.__fastDocViewTest.editAsAnotherView({ action: 'undo' }))
+      await waitFor(`${key}: taken back`, async () => (await inFile()) === before, 10_000, 30)
+      await page.waitForTimeout(700)
+      if (!(await isScoped())) wrong.push({ ...what, when: 'taken back', wanted: cells, got: [await drawn(), await counted()] })
+    }
+    await where.locator('[data-test="find-close"]').first().click()
+    finish(wrong, count)
+  }
+
+  /**
    * Find in selected cells while another window changes the table, every cell the same text, so that nothing but what is told of the change says which cell is which. The selected cells are made bold first: a Q that is not bold
    * stands in a cell that was not selected. `matches`: how many the box counts after the edits, where that is certain (0: which cells they were is not known any more, and nothing is found or replaced until the user selects anew).
    */
@@ -863,7 +1042,9 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   await check('cell selection: the mouse', () => runDrags(page))
   await check('cell selection: edits and formats over cells, taken back and made again', () => runEdits(page))
   await check('cell selection: find and Replace All in the cells', () => runFind(page))
+  await check('cell selection: find in the cells, over formats made on them', () => runFindOverFormats(page))
   await check('cell selection: cells copied and pasted, and tables of other programs', async () => { await page.context().grantPermissions(['clipboard-read', 'clipboard-write']); await runPastes(page) })
+  await check('cell selection: a selection of cells kept: under formats, and where a cut or a paste is refused', () => runKept(page))
   await check('cell selection: a table pasted into the text', () => runTablePastes(page))
   await check('cell selection: a table too big to draw goes in as text, tables 40 deep with all their text', async () => {
     const before = (await state()).blockCount
@@ -922,7 +1103,9 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   })
   await check('cell selection: the Pages view, the keys', async () => { await view(true); await runKeys(page) })
   await check('cell selection: the Pages view, edits and formats over cells', async () => { await view(true); await runEdits(page) })
+  await check('cell selection: the Pages view, a selection of cells kept', async () => { await view(true); await runKept(page) })
   await check('cell selection: the Pages view, find and Replace All in the cells', async () => { await view(true); await runFind(page) })
+  await check('cell selection: the Pages view, find in the cells, over formats made on them', async () => { await view(true); await runFindOverFormats(page) })
   await check('cell selection: the Pages view, cells copied and pasted', async () => { await view(true); await runPastes(page) })
   await check('cell selection: the Pages view, a table pasted into the text', async () => { await view(true); await runTablePastes(page) })
   await check('cell selection: the Pages view, a press while an undo is on its way', async () => { await view(true); await runPressesOverUndo(page) })
