@@ -15,6 +15,7 @@ import { checksOf, notebookChecks, PARTS } from './notebook-parts.mjs'
 // rig: the flags of run-hosted-rig.mjs. before / after: Monaco's side of a timing, on the same runner (its files in $monaco). alone: checks without the app, by spaces.
 // names: the frontend with its function names (a run with --profile). minutes: a hang ends there. The strings are read by PowerShell.
 const sample = '../FastDocView/samples/dor-hamelaktim-shabbat.docx'
+const COMMAND_SPEED = ['flow-start', 'flow-middle', 'flow-end', 'pages-start', 'pages-middle', 'pages-end']
 const SCENARIOS = {
   // typing, Enter, Backspace, paste, undo, formatting, find & replace, notes, tables, the Pages view, 50,000 paragraphs
   // in parts side by side (PARTS in notebook-parts.mjs), each by its own name too; notebook = all of them
@@ -60,14 +61,19 @@ const SCENARIOS = {
   'held-enter': { before: 'monaco-held-enter.mjs $monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', rig: '--held-enter --monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', minutes: 15 },
   // timing: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text (replace_cases: which)
   'replace-speed': { rig: `--replace-speed ${sample} --cases "$env:REPLACE_CASES" --profile "$env:RUNNER_TEMP/replace.cpuprofile"`, after: `monaco-replace-speed.mjs ${sample} $monaco "$env:REPLACE_CASES"`, chromium: true, names: true, minutes: 40 },
-  // timing: every small command on 50,000 paragraphs, where the user stands (command_speed_filter: only the commands it matches)
-  ...Object.fromEntries(['flow-start', 'flow-middle', 'flow-end', 'pages-start', 'pages-middle', 'pages-end'].map((place) => [`command-speed-${place}`, {
+  // timing, two jobs for each place (SETS: command-speed-flow-start = both; command-speed = all twelve): every small command on 50,000 paragraphs, where the user stands (command_speed_filter: only the commands it matches)
+  ...Object.fromEntries(COMMAND_SPEED.flatMap((place) => [`${place}-1`, `${place}-2`]).map((place) => [`command-speed-${place}`, {
     before: `monaco-command-speed.mjs ${place} $monaco "$env:RUNNER_TEMP/monaco-command-speed.json"`,
-    rig: `--command-speed ${place} --monaco "$env:RUNNER_TEMP/monaco-command-speed.json" --profile unused`, names: true, minutes: 130,
+    rig: `--command-speed ${place} --monaco "$env:RUNNER_TEMP/monaco-command-speed.json" --profile unused`, names: true, minutes: 45,
   }])),
 }
 const WHOLE = ['notebook', 'file-editing', 'page-edge']
-const SETS = { notebook: Object.keys(PARTS).map((part) => `notebook-${part}`) }
+const halves = (place) => [`command-speed-${place}-1`, `command-speed-${place}-2`]
+const SETS = {
+  notebook: Object.keys(PARTS).map((part) => `notebook-${part}`),
+  'command-speed': COMMAND_SPEED.flatMap(halves),
+  ...Object.fromEntries(COMMAND_SPEED.map((place) => [`command-speed-${place}`, halves(place)])),
+}
 
 const asked = (process.argv[2] ?? '').split(/[\s,]+/).filter(Boolean)
 const names = [...new Set((asked.length > 0 ? asked : WHOLE).flatMap((name) => Object.hasOwn(SETS, name) ? SETS[name] : name))]

@@ -3,8 +3,10 @@
  * the rounds. Ours: command-speed-scenario.mjs; Monaco's: monaco-command-speed.mjs.
  */
 export const PARAGRAPHS = 50_000
-/** Halves of 5 and 4: of 3 and 2, one slow round moved a half's median (the margin on Windows was 3.7 ms, run 52240936513). */
-export const ROUNDS = 9
+/** Enough for a limit of two frames (command-speed-scenario.mjs CLOSE_ENOUGH_MS): nine were for a limit of 1 to 2 ms, and made a part 72 to 95 minutes (run 52939255144). */
+export const ROUNDS = 3
+/** A command over the limit is measured again with these before it is told: one slow round of three is not a slow command. */
+export const ROUNDS_TO_BE_SURE = 9
 /** Between the selection and the press: the ribbon has read the selection's look (useWhenInputRests.ts, 200 ms after it), so its read is not in the command's time. Shorter by the environment: what a reader who presses sooner waits. */
 const REST_MS = Number(process.env.COMMAND_SPEED_REST ?? 300)
 export const PLACES = { start: 2, middle: 25_000, end: PARAGRAPHS - 14 }

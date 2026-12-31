@@ -2,7 +2,7 @@
  * Monaco's side of the command speed test (notebook-live.yml, scenarios command-speed-...): the same 50,000 paragraphs as lines in Monaco
  * (monaco-editor from npm) in the runner's own Edge, whose engine the app's WebView2 is; real keys, the same meter and the same rounds
  * (command-speed-meter.mjs). Writes the numbers for the rig to compare with, and prints MONACO RESULT lines.
- *   node e2e-hosted/monaco-command-speed.mjs <view-place> <monaco-editor folder> <results.json>
+ *   node e2e-hosted/monaco-command-speed.mjs <view-place[-half]> <monaco-editor folder> <results.json>        (only what the part's commands stand beside)
  *
  * Monaco has no formatting, notes or tables; each of ours stands beside the command of Monaco that does the same kind of work on the text:
  *   mark             a character format puts something at both ends of the selection = Toggle Block Comment (blockCommentCommand.ts)
@@ -20,6 +20,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { chromium } from 'playwright'
+import { commandsOf } from './command-speed-scenario.mjs'
 import { HEADINGS, LINES, PARAGRAPHS, PLACES, TABLE_ROWS, WORD, installMeter, keyPress, kindOf, mousePress, summary, textOf, timeCommand } from './command-speed-meter.mjs'
 
 const [part, monacoDir, output] = process.argv.slice(2)
@@ -36,7 +37,7 @@ for (let i = 0; i < PARAGRAPHS; i++) {
 }
 
 /** The line the outline's pick shows: the heading's. */
-const away = lines.indexOf(textOf(HEADINGS[part.endsWith('end') ? 0 : 1])) + 1
+const away = lines.indexOf(textOf(HEADINGS[part.split('-')[1] === 'end' ? 0 : 1])) + 1
 
 const vs = path.join(monacoDir, 'min', 'vs')
 const server = http.createServer((request, response) => {
@@ -131,7 +132,8 @@ try {
     ['narrowWrapped', ['caret'], chord('l'), { ...back(() => window.editor.layout({ width: 1200, height: 700 })), wraps: true }],
     ['reveal', ['caret'], chord('r'), { undoable: false, scrolls: true }],
   ]
-  for (const [name, scopes, key, how = {}] of commands) for (const scope of scopes) {
+  const wanted = new Set(commandsOf(part).flatMap(({ monaco, beside }) => [monaco, beside]))
+  for (const [name, scopes, key, how = {}] of commands.filter(([one]) => wanted.has(one))) for (const scope of scopes) {
     try {
       const line = scope === 'table' ? table : first
       await page.evaluate((wordWrap) => window.editor.updateOptions({ wordWrap }), how.wraps ? 'on' : 'off')

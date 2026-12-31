@@ -6,7 +6,7 @@
  * longest frame until the editor is idle again, and the time in the service, the redraw and the page layout. A command more than CLOSE_ENOUGH_MS over
  * Monaco's fails its check; the worst are then run again under the CPU profiler.
  *
- *   <view>: flow | pages; <place>: start | middle | end (one run each: all six in one are over the job's hour)
+ *   <view>: flow | pages; <place>: start | middle | end; then -1 or -2: every other command, the two halves side by side (neither: all of them)
  *
  * Not timed here, and why: the Font / Paragraph / Notes dialog and menus opening, find next / its options - no edit (the dialog's OK makes the edits
  * timed here); character formats at a bare caret - nothing in the text changes until a key; Layout > Page Setup and Columns
@@ -17,7 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { writeDocxParts } from './docx-files.mjs'
 import { logProfile } from './replace-speed-scenario.mjs'
-import { HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, TABLE_AT, TABLE_ROWS, WORD, installMeter, keyPress, kindOf, mousePress, rounded, spread, summary, textOf, timeCommand } from './command-speed-meter.mjs'
+import { HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, ROUNDS_TO_BE_SURE, TABLE_AT, TABLE_ROWS, WORD, installMeter, keyPress, kindOf, mousePress, rounded, spread, summary, textOf, timeCommand } from './command-speed-meter.mjs'
 
 const HEADING_TEXT = (i) => `כותרת ${i}`
 
@@ -214,14 +214,22 @@ const CLOSE_ENOUGH_MS = 2 * 1000 / 60
 /** 1.5 frames of it. */
 const LONGEST_FRAME_MS = 1.5 * 1000 / 60
 /** `monacoResults`: null where speed is not judged (run-linux-rig.mjs): each command, its undo and its redo must still show what they should. */
+/** The commands of a part: its half, and of those COMMAND_SPEED_ONLY=<regular expression> (while working on one). Whole commands, so that a command's `do` is told from one job. */
+export function commandsOf(part) {
+  const half = Number(part.split('-')[2] ?? 0), only = process.env.COMMAND_SPEED_ONLY ? new RegExp(process.env.COMMAND_SPEED_ONLY) : null
+  return COMMANDS.filter((command, i) => (!half || i % 2 === half - 1) && (!only || only.test(command.id)))
+}
+
+/** Not close to Monaco. */
+const isOver = (ours, theirs) => ours.ms > theirs.ms + CLOSE_ENOUGH_MS || ours.longest > theirs.longest + CLOSE_ENOUGH_MS
+const isOverOneFrame = (command, ours) => command.oneFrame && (ours.frames > 1 || ours.longest > LONGEST_FRAME_MS)
+
 export async function runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part, monacoResults }) {
   const [view, place] = part.split('-')
-  if (!['flow', 'pages'].includes(view) || !(place in PLACES)) throw new Error(`--command-speed ${part}: <flow|pages>-<start|middle|end>`)
+  if (!/^(flow|pages)-(start|middle|end)(-[12])?$/.test(part)) throw new Error(`--command-speed ${part}: <flow|pages>-<start|middle|end>[-1|-2]`)
   const base = PLACES[place]
   const monaco = monacoResults !== null && fs.existsSync(monacoResults) ? JSON.parse(fs.readFileSync(monacoResults, 'utf8')) : { results: {} }
   if (monacoResults !== null) log(`SPREAD command-speed ${spread(monaco.results)} ms: how far apart the medians of Monaco's own two halves are, the middle one of ${Object.keys(monaco.results).length} actions`)
-  // COMMAND_SPEED_ONLY=<regular expression>: while working on one command, only those it matches
-  const only = process.env.COMMAND_SPEED_ONLY ? new RegExp(process.env.COMMAND_SPEED_ONLY) : null
   const locale = (name) => ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, `${name}.json`), 'utf8')))
   const docLabels = (pick) => locale('fastDocView').map(pick), bookLabels = (pick) => locale('bookView').map(pick)
   const artifacts = path.resolve(process.env.NOTEBOOK_ARTIFACTS ?? path.join(root, 'notebook-artifacts'))
@@ -518,7 +526,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   /** The service calls of the round nearest the median, for the cause. */
   const callsOf = (rounds) => [...rounds].sort((a, b) => a.ms - b.ms)[rounds.length >> 1].calls
   const longFrame = (rounds) => rounds.map((r) => r.long).filter(Boolean).sort((a, b) => b.ms - a.ms)[0] ?? null
-  const wanted = COMMANDS.filter((command) => !only || only.test(command.id))
+  const wanted = commandsOf(part)
   /** Pages: the commands that keep the texts and the count first, on a layout no undo has dropped. */
   const isInPlace = (command) => ['mark', 'lineMark', 'indent', 'outdent'].includes(command.monaco) && !command.strip && !command.tab
   const jobs = wanted.flatMap((command) => command.scopes.map((scope) => ({ command, scope, how: view === 'flow' || UNDONE_IN_PAGES.includes(`${command.id} / ${scope}`) ? 'undo' : isInPlace(command) ? 'restore' : 'afresh' })))
@@ -531,7 +539,19 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       if ((await pages() !== null) !== (view === 'pages')) await showPages(view === 'pages')      // a failure before left the other view
       if ((await pages() !== null) !== (view === 'pages')) throw new Error(`not the ${view} view`)
       let timed
-      try { timed = await run(command, scope, ROUNDS, how) } catch (error) {
+      const theirsOf = (action) => monaco.results[`${command.monaco}|${command.monacoScope ?? scope}|${command.monacoAction ?? action}`] ?? null
+      const isSlow = () => ['do', 'undo', 'redo'].some((action) => {
+        if (!timed[action].length) return false
+        const ours = summary(timed[action]), theirs = theirsOf(action)
+        return isOverOneFrame(command, ours) || (theirs && isOver(ours, theirs))
+      })
+      try {
+        timed = await run(command, scope, ROUNDS, how)
+        if (monacoResults !== null && isSlow()) {
+          log(`AGAIN ${name}: over the limit in ${ROUNDS} rounds, measured with ${ROUNDS_TO_BE_SURE}`)
+          timed = await run(command, scope, ROUNDS_TO_BE_SURE, how)
+        }
+      } catch (error) {
         if (monacoResults === null && error.message.startsWith('no menu item Tahoma ')) {      // (the Linux rig)
           await cleaned(blockCount)
           return { notChecked: 'no Tahoma on this machine' }
@@ -556,16 +576,16 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       const told = [], shown = []
       for (const action of ['do', 'undo', 'redo']) {
         if (!timed[action].length || (action === 'do' && results.some((r) => r.command === command.id && r.scope === scope && r.action === 'do'))) continue
-        const ours = summary(timed[action]), theirs = monaco.results[`${command.monaco}|${command.monacoScope ?? scope}|${command.monacoAction ?? action}`] ?? null
+        const ours = summary(timed[action]), theirs = theirsOf(action)
         const line = { view, place, command: command.id, scope, action, ours, monaco: theirs, monacoCommand: command.monaco, ratio: theirs && rounded(ours.ms / theirs.ms), long: longFrame(timed[action]), calls: callsOf(timed[action]) }
         results.push(line)
         const beside = command.beside && monaco.results[`${command.beside}|${scope}|${action}`]
         shown.push(`${action} ${ours.ms}/${theirs?.ms ?? '?'}${beside ? ` (${command.beside} ${beside.ms})` : ''}`)
         log(`RESULT command-speed ${JSON.stringify(line)}`)
         if (monacoResults === null) continue
-        if (command.oneFrame && (ours.frames > 1 || ours.longest > LONGEST_FRAME_MS)) told.push(`${action} shown in frame ${ours.frames}, the longest ${ours.longest} ms (one frame of ${rounded(LONGEST_FRAME_MS)})`)
+        if (isOverOneFrame(command, ours)) told.push(`${action} shown in frame ${ours.frames}, the longest ${ours.longest} ms (one frame of ${rounded(LONGEST_FRAME_MS)})`)
         if (!theirs) told.push(`${action}: Monaco's ${command.monaco} was not measured`)
-        else if (ours.ms > theirs.ms + CLOSE_ENOUGH_MS || ours.longest > theirs.longest + CLOSE_ENOUGH_MS) {
+        else if (isOver(ours, theirs)) {
           told.push(`${action} ${ours.ms} ms, longest frame ${ours.longest} (Monaco ${theirs.ms}, ${theirs.longest}; ${rounded(CLOSE_ENOUGH_MS)} over is close enough)`)
           over.push({ command, scope, how, excess: ours.ms - theirs.ms })
         }

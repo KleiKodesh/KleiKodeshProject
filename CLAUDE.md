@@ -36,26 +36,14 @@ portable, dev). Registry settings and file associations are outside this rule; a
 
 # Native DLLs ship beside the app - no installed runtime (VITAL, user 2026-12-21)
 
-- Windows 10 or later only (user, 2026-12-22; the installer refuses older). The app never relies on an
-  installed Visual C++ redistributable. The search engine's
-  `seforim_search_native.dll` imports `vcruntime140`, `vcruntime140_1`, `msvcp140`, `vcomp140`; they ship
-  beside it (service folder, x64), fetched by Core's csproj (`FetchEngineVcRuntime`) from the engine's
-  `native-<pinned sha>` release, which copies them from the Visual Studio that built the DLL.
-- `onnxruntime.dll` (semantic search, nikud) ships beside it too: Core's `OnnxRuntime\`, our own x64 build
-  with the static MSVC runtime (`onnxruntime-native.yml`), so it needs no redistributable. The engine has no ONNX.
-- Any new native dependency: ship it beside the file that loads it and keep
-  `.github/scripts/check_native_imports.py` green (branch-check.yml, release.yml scan every output).
+- Windows 10 or later only. The app never relies on an installed runtime: every native DLL and what it imports ships beside the file
+  that loads it. READ docs/rules/native-and-submodules.md before touching one; keep `.github/scripts/check_native_imports.py` green.
 
 # Submodules - pins move by Dependabot
 
-- Every repo holding submodules has `.github/dependabot.yml` (gitsubmodule, daily) and
-  `.github/workflows/dependabot-auto-merge.yml` (today: this repo, FastDocView). New submodule:
-  add both to its parent repo if missing (copy from here), recursively.
-- Every commit inside a submodule: push it, then commit + push the new pin in the parent right away.
-- Never enable `submodule.recurse`. After every pull and before a local build, run
-  `git submodule status`; a `+` folder that is clean and behind its pin
-  (`git merge-base --is-ancestor HEAD <pin>`) gets `git -C <path> merge --ff-only <pin>`.
-  Never move a folder backward or touch one with uncommitted changes; report those.
+- Every commit inside a submodule: push it, then commit + push the new pin in the parent right away. Never enable `submodule.recurse`,
+  never move a folder backward or touch one with uncommitted changes. After a pull, before a local build or for a new submodule: READ
+  docs/rules/native-and-submodules.md.
 
 # Workflow
 
@@ -114,95 +102,45 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 
 # Data as MS Word, everything else as LibreOffice (VITAL CANON, user 2026-12-23)
 
-- The goal: the user edits a document in MS Word and in our app, back and forth, and feels no real difference.
-- That is a rule about DATA: what Word wrote in the .docx is kept, and what we write is what Word writes and
-  expects, saved in the .docx itself (track changes included). Checked in real Word in CI, both ways.
-- How to ask real Word (user, 2026-12-26): through its API (COM, the object model VSTO uses). A question about what Word
-  does is answered by a script that drives Word, never from memory. Word needs Windows, so in the cloud it runs in GitHub
-  Actions, and ONE run with Word stays open for all sessions (FastDocView `word-open.yml`): do not install Word per question.
-  Ask from a FastDocView checkout: `scripts/ask-word.sh scripts/<probe>.ps1 [-Name value] [--file doc] [--harness '<mode>']`
-  (exit 69 = none is open: it prints the command that opens one; it closes itself after 40 idle minutes). About the
-  script's own time plus seconds. Asks and answers are PUBLIC: only test texts. The check of our saved files before a
-  landing stays `docx-package-save.yml`. The API types (`Selection.TypeText`), switches the keyboard (`KeyboardBidi`, `KeyboardLatin`),
-  edits, formats, reads and saves. `TypeText` is not a real key press; say so when it matters. Keep Word's answers as test
-  cases, so that they are checked again on Linux without Word.
-- Everything else (what a formatting or document command does, layout, lists, tables, views) goes by
-  LibreOffice's actual code, read, never remembered (below).
-- VS Code / Monaco stays the model for instant windowed rendering, editing and speed (below).
-- Not a difference to fix: commands the user left off the ribbon on purpose because they are elsewhere
-  (search and replace, copy and paste, side bar and tab strip buttons).
+- The user edits a document in Word and in our app, back and forth, and feels no real difference. DATA as Word: what Word wrote is
+  kept, what we write is what Word writes. What commands do and layout: LibreOffice's actual code. Editing and speed: VS Code / Monaco.
+- How to ask real Word, and the rest of this rule: docs/rules/editor.md.
 
 # Two sources of truth: VS Code and LibreOffice (VITAL CANON, user 2026-12-21)
 
-- Why: LibreOffice is a real, fully featured paged layout editor like Word; VS Code has the windowed
-  rendering and fast, efficient editing style we also use. Our editor is the hybrid of the two, and it
-  wins only by learning from both, never by reinventing their hard-won solutions.
-- Every editor, viewer, layout or docx change, and anything else where VS Code or LibreOffice has an
-  answer, is checked against the REAL source, read in full along the whole path, BEFORE design or
-  code: VS Code (github.com/microsoft/vscode) for editing, rendering and speed; LibreOffice
-  (github.com/LibreOffice/core, sw/...) for pages, layout, docx handling and
-  what commands do; what is saved in the file follows Word (above).
-  Never from memory or a guess; cite file:function in code comments and reports.
-- Written "read" is not proof (user, 2026-12-23): no design, plan or report is accepted, and nothing is built on
-  it, until someone other than its author (the coordinator or a QA reviewer) has opened the cited functions in the
-  real source and compared them with it line by line. They also look for what was not cited: a rule with no citation, or a function on
-  the path left out, is a finding. What differs is fixed or named with its reason; what was
-  not opened is listed as "not verified", and nothing is built on that
-  part until it is. The user is told "verified" only for what passed this.
-- "Bug" is a claim too (user, 2026-12-23: a coordinator called it a bug that pasting a picture deletes the selected text;
-  LibreOffice does the same and puts the picture there). Before anyone, the coordinator included, calls editor behaviour a bug,
-  gives someone the fix or accepts one, they read the source that decides it: LibreOffice for what a command does to the
-  document and for layout, VS Code for editing, rendering and speed, real Word for what is saved. If that source does the
-  same, it is not a bug and stays, even if it looks wrong or deletes text.
-  Every task, report and QA review about editor behaviour has the line "LibreOffice (or VS Code / Word) does: <what>,
-  <file:function>" (for Word: the run that shows it). A worker who gets a task without it looks it up first, and asks the
-  coordinator only if the source does not settle it. Agreeing with Word alone does not prove a command or layout: LibreOffice
-  is read as well, and a difference is named.
-  Not covered: a crash, text lost through our own error, slowness, or a breach of our own written rules. Those are bugs as
-  they stand.
-- What the user sees is never invented (user, 2026-12-27: a coordinator accepted a reviewer's idea that closing a tab stops a
-  running Replace All, without a word to the user; VS Code and LibreOffice both let it finish). Closing, stopping, waiting, asking,
-  messages, defaults, what a key or click does: BEFORE it is built or accepted, open the source of the known app and do as it
-  does (VS Code for tabs, windows, find, editing; LibreOffice for document commands; Word asked through its API). A reviewer's
-  or agent's idea is not a source. No app has the case: take the nearest thing one does, name it, and tell the user it is our choice.
+- **Before ANY editor, viewer, layout or docx work or review, READ docs/rules/editor.md in full** (binding; every agent brief says so).
+- The real source is read along the whole path BEFORE design, code or calling something a bug, and cited file:function; never from
+  memory. Someone other than the author opens the cited functions before anything is built on them or called verified.
+- What the user sees is never invented (every area, not only the editor): closing, stopping, waiting, asking, messages, defaults, keys, clicks
+  do as the known app does, its source opened first. No app has the case: take the nearest, name it, and tell the user it is our choice.
 - What the user started is never dropped silently: it finishes, or the user is asked or told.
-- Every session follows this unreminded: each subagent brief states it, and each QA review treats a
-  citation not actually read in this session as a finding.
-- Speed and efficiency in all code: the editor close to VS Code / Monaco in speed, measured side by side
-  with Monaco in the same GitHub Actions run, never assumed. It does not have to be exactly as fast: close
-  enough is fine (user, 2026-12-31; wins over every older "as fast as Monaco" / "at or under Monaco" in the notes).
 
-# Held to a standard, not matched tit for tat (user, 2026-12-31)
+# Quality: held to a standard, not matched tit for tat (user, 2026-12-31)
 
-- VS Code / Monaco, LibreOffice and Word are the standard we are held to. We do not have to match them tit for tat.
+- Quality is defined by three things (user, 2026-12-31): **Monaco's standard of efficiency and speed; LibreOffice's layout; MS Office's
+  XML structure, with NO deviations.** Speed close to Monaco is enough; the XML is exact.
+- Otherwise not tit for tat: what we do stays, HOW we do it is with judgement and some flexibility, not a rule carried out rigidly.
 - Rare cases are accounted for too. Impossible cases are ignored.
+- The priority, now and from now on: development is efficient, fast and easy, at the same quality as until now (user, 2026-12-31). Time is
+  saved by small pieces, short tests side by side and modular code, never by dropping a check.
 - Development that comes to a halt is red-flagged and reported to the user: what is stuck, on what, since when.
-- "We can't have bugs" (user, 2026-12-31): every bug found is fixed. One that a piece brings or makes worse is fixed before the piece
+- No bug is tolerable if a user can ever encounter it, but fixing bugs must not stop proper development efficiency (user, 2026-12-31). One that a piece brings or makes worse is fixed before the piece
   lands. One that master already has does not hold the landing: it is written down with how to reproduce it, and fixed right after, before anything new.
-- Do not repeat (2026-12-31): a coordinator held "text beside objects" to within 16 ms a letter of master, and the attempts to get
-  there broke the layout in five test documents; and it kept listing commands a few ms over Monaco as bugs.
+- Do not repeat: a 16 ms a letter limit that broke the layout of five test documents; commands a few ms over Monaco listed as bugs.
 
 # A small change costs a small change (VITAL CANON, user 2026-12-23)
 
-- The work an action causes follows the size of WHAT CHANGED plus what is on screen, never the size of the document,
-  or of everything after the change. The bug this comes from: Enter threw away every paragraph after the caret and read
-  them all again, only because a list number might have changed. They are kept, as VS Code keeps the lines after an added
-  one and moves only their number (viewLayer.ts RenderedLinesCollection.onLinesInserted).
-- Keep and shift, never drop and read again. What depends on the change (list, note and field numbers, the neighbour's
-  spacing and borders) is told exactly: which blocks. "It might have changed" is not a reason to drop the rest.
-- Not allowed in an ordinary action: emptying or marking stale a whole cache, reloading all, a loop over all blocks,
-  rebuilding or sending again a whole index, laying out again more than the change reached, asking for data that is
-  then thrown away, a whole-document walk that a key press waits for. If one is truly unavoidable in an
-  ordinary action, ask the user first, and name it in NOTES.md with its reason and measured time.
-- Ordinary action = typing, Enter, Backspace, a paste, a format or a table command where the user stands, scrolling, and
-  undoing an edit. Commands on the whole document (Find, Replace All, select-all formatting, save) and the first index
-  or layout on open may walk it once: windowed, never held whole in memory, what is on screen first, the rest without
-  holding up input. They too change, send and lay out again only what they changed.
-- Every design and report says for each action what its work is proportional to, beside VS Code's or LibreOffice's.
-  Every QA review looks for this and treats a breach as a bug, not a nit.
-- Proof, for a change on an edit path (in GitHub Actions): count the blocks read, laid out and drawn by an ordinary
-  action on 1,000 and on 50,000 paragraphs; the counts must not grow with the document. What is kept must equal a fresh
-  read (random edits).
+- The work an action causes follows the size of WHAT CHANGED plus what is on screen, never the size of the document. Keep and shift,
+  never drop and read again; no whole cache, index or layout made anew in an ordinary action. If truly unavoidable: ask the user first.
+- Every design, report and QA review looks for this; a breach is a bug. In full, with the proof asked for: docs/rules/editor.md.
+
+# Modular code (CANON, user 2026-12-31)
+
+- Modularity is canon, for ease of development: one file, one job, with a small clear interface, so that two sessions can work side by
+  side and a change is read in one place. New code goes into a module of its own, never onto the end of a big file.
+- A file that has grown to hold several jobs is split by job: moved as it is, no change in behaviour in the same commit, the old place
+  deleted, its tests moved along. Not while other branches hold work on it: right after they land.
+- First: `useFastDocViewEditor.ts` (6,700 lines), as soon as the three pieces of 2026-12-31 have landed. Every QA review looks for this.
 
 # Do what was asked; claim only what was checked (VITAL, user 2026-12-11)
 
@@ -260,24 +198,16 @@ Every comment Claude posts on GitHub (issue or PR) says that Claude wrote it, si
 `<sub>תגובה זו נכתבה על ידי Claude (בינה מלאכותית), ולא על ידי המפתח עצמו.</sub>`
 Session title: the issue's own title (in its language), never "issue #N" or "Fix #N".
 
-# Notebook editor (FastDocView editing)
-
-Before ANY notebook / FastDocView editing work, READ KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md
-first and follow it (user dogma, overrides other rules). Not auto-loaded, to save tokens.
-
 # Moving work to a cloud session (user, 2026-12-13)
 
 When the user says "switch / move to a cloud session", READ docs/CLOUD-HANDOFF-PROCEDURE.md first
 and do the whole handoff it describes in one pass. Not auto-loaded, to save tokens.
 
-# Notebook editor: cloud coordinator handoff (2026-12-20)
+# What to read for your own area (not loaded by itself: user, 2026-12-31)
 
-@docs/NOTEBOOK-CLOUD-HANDOFF.md
-
-# Semantic search: cloud handoff
-
-@docs/SEMANTIC-CLOUD-HANDOFF.md
-
-# Search engine / Otzaria issues: handoff (2026-12-27)
-
-@docs/handoff/2026-12-27/search-engine.md
+Open only the files of the area you work in; there they are binding, as if they stood here.
+- Notebook / FastDocView editing: KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md (user dogma, overrides other rules), docs/rules/editor.md,
+  docs/NOTEBOOK-CLOUD-HANDOFF.md, then docs/NOTEBOOK-CONTINUE.md.
+- Semantic search: docs/SEMANTIC-CLOUD-HANDOFF.md.
+- Search engine, Otzaria issues: docs/handoff/2026-12-27/RELEASE-0.3.5.md, then docs/handoff/2026-12-27/search-engine.md.
+- These loaded notes stay under 300 lines together with the orchestrator skill: a new rule here is a line or two, its details go in docs/rules/.
