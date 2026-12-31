@@ -111,6 +111,12 @@ public sealed class FastDocViewEditArgs
     /// <summary>"format": Grow (+) / Shrink (-) Font steps; runs without their own size start from <see cref="GrowBaseHalfPoints"/>.</summary>
     public int? GrowSteps { get; set; }
     public int GrowBaseHalfPoints { get; set; } = 22;
+    /// <summary>"format" of what is pasted in a note: as <see cref="FastDocViewPastedRun.SetsApart"/>.</summary>
+    public bool SetsApart { get; set; }
+    public bool? BidiBold { get; set; }
+    public bool? BidiItalic { get; set; }
+    public int? BidiFontSizeHalfPoints { get; set; }
+    public string? BidiFontName { get; set; }
     /// <summary>
     /// "format": Word's "Clear character formatting" (Ctrl+Space) - every direct run property removed first
     /// (<see cref="DocxRunFormat.Clear"/>). "text": the new text has no direct run formatting (typed after Ctrl+Space at a caret).
@@ -260,8 +266,11 @@ public sealed class FastDocViewPastedStyle
     public string Name { get; set; } = "";
     /// <summary>Shown in Home > Styles (w:qFormat).</summary>
     public bool Gallery { get; set; }
+    /// <summary>Of the Latin letters; the Bidi ones: of the right-to-left ones.</summary>
     public bool? Bold { get; set; }
+    public bool? BidiBold { get; set; }
     public bool? Italic { get; set; }
+    public bool? BidiItalic { get; set; }
     public bool? Underline { get; set; }
     public string? Color { get; set; }
     public string? Shading { get; set; }
@@ -292,7 +301,21 @@ public sealed class FastDocViewPastedRun
     public string? Color { get; set; }
     public string? Highlight { get; set; }
     public int? FontSizeHalfPoints { get; set; }
+    public string? FontName { get; set; }
+    /// <summary>The Latin letters' and the right-to-left ones' apart (<see cref="DocxRunFormat.SetsApart"/>): the Bidi ones are the second set's.</summary>
+    public bool SetsApart { get; set; }
+    public bool? BidiBold { get; set; }
+    public bool? BidiItalic { get; set; }
+    public int? BidiFontSizeHalfPoints { get; set; }
+    public string? BidiFontName { get; set; }
     public bool ClearFormat { get; set; }
+
+    internal DocxRunFormat? Format =>
+        ClearFormat || SetsApart || Bold is not null || Italic is not null || Underline is not null || Color is not null || Highlight is not null || FontSizeHalfPoints is not null || FontName is not null
+            ? new DocxRunFormat(Bold, Italic, Underline, Color, Highlight, FontSizeHalfPoints, ClearFormat)
+            {
+                FontName = FontName, SetsApart = SetsApart, BidiBold = BidiBold, BidiItalic = BidiItalic, BidiFontSizeHalfPoints = BidiFontSizeHalfPoints, BidiFontName = BidiFontName,
+            } : null;
 }
 
 /// <summary>A note's plain text (one line per note paragraph) and its id, for the page's note editor.</summary>
@@ -822,7 +845,14 @@ public sealed class FastDocViewSaveCopyResult
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
-public sealed class FastDocViewSelectionTextArgs
+public sealed class FastDocViewSelectionCopy
+{
+    public string Text { get; set; } = "";
+    public string Html { get; set; } = "";
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewSelectionCopyArgs
 {
     public string DocumentId { get; set; } = "";
     public int Block { get; set; }
@@ -835,9 +865,25 @@ public sealed class FastDocViewSelectionTextArgs
     public int? EndPlacesBefore { get; set; }
     /// <summary>The range is one cell of a table, selected as a cell and not as its text.</summary>
     public bool IsCell { get; set; }
-    /// <summary>The text is for a cut, whose "replace" will have these offsets: refused where that edit would be. Null: a copy.</summary>
+    /// <summary>It is for a cut, whose "replace" will have these offsets: refused where that edit would be. Null: a copy.</summary>
     public int? CutOffset { get; set; }
     public int? CutEndOffset { get; set; }
+    /// <summary>The note, header or footer it is in, whose own paragraphs <see cref="Block"/> and <see cref="EndBlock"/> then are; null: the document's text.</summary>
+    public FastDocViewSelectionStory? Story { get; set; }
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewSelectionStory
+{
+    /// <summary>The note referenced <see cref="Ordinal"/>-th in block <see cref="Block"/>, <see cref="NoteId"/> and <see cref="NoteKind"/> as in <see cref="FastDocViewEditArgs"/>.</summary>
+    public int Block { get; set; }
+    public int Ordinal { get; set; }
+    public int NoteId { get; set; }
+    public string NoteKind { get; set; } = "";
+    /// <summary>A header's or footer's part (<see cref="FastDocViewHeaderFooterText.PartName"/>); null: it is a note.</summary>
+    public string? PartName { get; set; }
+    /// <summary>What the selected paragraphs' fields show (<see cref="DocxStorySelection.ShownFields"/>).</summary>
+    public string?[][]? ShownFields { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -1025,6 +1071,7 @@ public sealed partial class FastDocViewOpenDocuments
         {
             UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
             ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints,
+            SetsApart = args.SetsApart, BidiBold = args.BidiBold, BidiItalic = args.BidiItalic, BidiFontSizeHalfPoints = args.BidiFontSizeHalfPoints, BidiFontName = args.BidiFontName,
         },
         args.ResetParagraphs, args.ToDocumentEnd) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart, PlacesBefore = args.PlacesBefore, EndPlacesBefore = args.EndPlacesBefore };
 
@@ -1851,21 +1898,25 @@ public sealed partial class FastDocViewOpenDocuments
         }
     }
 
-    /// <summary>The plain text of a selection (copy / cut, select-all included): paragraphs joined by '\n', as edit offsets count it.</summary>
-    public string SelectionText(FastDocViewSelectionTextArgs args) =>
+    /// <summary>
+    /// A selection for the clipboard (copy / cut, select-all included): its plain text, paragraphs joined by '\n', as edit offsets count it, and its HTML
+    /// (<see cref="DocxWindowedDocument.SelectionHtml"/>: Word-like paragraphs, headings and lists, each run's formatting inline), read in windows of blocks.
+    /// </summary>
+    public FastDocViewSelectionCopy SelectionCopy(FastDocViewSelectionCopyArgs args) =>
         Refusable(() => Use(args.DocumentId, document =>
         {
             DocxWindowedDocument docx = Editable(document);
+            if (args.Story is { } story)
+            {
+                var selection = new DocxStorySelection(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.PlacesBefore, args.EndPlacesBefore, story.ShownFields);
+                (string text, string html) = story.PartName is { } part ? docx.HeaderFooterSelection(part, selection)
+                    : docx.NoteSelection(story.Block, story.Ordinal, (NoteKindOf(story.NoteKind), story.NoteId), selection);
+                return new FastDocViewSelectionCopy { Text = text, Html = html };
+            }
             if (args is { CutOffset: { } from, CutEndOffset: { } to }) docx.CheckDelete(args.Block, from, args.EndBlock, to, args.PlacesBefore, args.EndPlacesBefore);
-            return docx.SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.PlacesBefore, args.EndPlacesBefore, args.IsCell);
+            (string bodyText, string bodyHtml) = docx.SelectionCopy(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.PlacesBefore, args.EndPlacesBefore, args.IsCell);
+            return new FastDocViewSelectionCopy { Text = bodyText, Html = bodyHtml };
         }));
-
-    /// <summary>
-    /// The selection as clipboard HTML (copy / cut over paragraphs): Word-like paragraphs, headings and lists with each run's
-    /// formatting inline (<see cref="DocxWindowedDocument.SelectionHtml"/>), read in windows of blocks.
-    /// </summary>
-    public string SelectionHtml(FastDocViewSelectionTextArgs args) =>
-        Refusable(() => Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.PlacesBefore, args.EndPlacesBefore, args.IsCell)));
 
     /// <summary>
     /// What makes the document's paragraphs of a paste's. The styles it brings, for a document that lacks them: each definition once, with its first paragraph (the document has the style
@@ -1880,9 +1931,7 @@ public sealed partial class FastDocViewOpenDocuments
         string? DefinitionOf(string? id) => id is null || !defined.Add(id) ? null
             : brought.TryGetValue(id, out FastDocViewPastedStyle? look) ? Notebooks.PastedStyleDefinition.Of(Notebooks.NotebookTemplate.StyleName(id)!, look, docx.DefaultParagraphStyleId) : null;
         return paragraph => new DocxPastedParagraph(
-            Array.ConvertAll(paragraph.Runs, run => new DocxPastedRun(run.Text,
-                run.ClearFormat || run.Bold is not null || run.Italic is not null || run.Underline is not null || run.Color is not null || run.Highlight is not null || run.FontSizeHalfPoints is not null
-                    ? new DocxRunFormat(run.Bold, run.Italic, run.Underline, run.Color, run.Highlight, run.FontSizeHalfPoints, run.ClearFormat) : null)),
+            Array.ConvertAll(paragraph.Runs, run => new DocxPastedRun(run.Text, run.Format)),
             paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), DefinitionOf(paragraph.StyleId),
             paragraph.ListKind, paragraph.ListLevel);
     }

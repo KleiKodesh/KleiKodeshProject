@@ -55,11 +55,10 @@ Ops go through `serviceCall` (MessagePack envelope, camelCase keys) - see `webvi
   - `fastDocViewSaveEdits` `{ documentId, overwrite }` -> `{ summary, changedOutside, cannotOverwrite, historyKept }`: the saved file opened
     again (`summary`, a new `documentId`), or `changedOutside` (nothing written: ask the user; `overwrite` writes over it, refused
     with `cannotOverwrite` when the references the body uses are gone); `historyKept`: undo goes on across the save (false: the old text it needs could not be kept, told to the user).
-  - `fastDocViewSelectionText` `{ documentId, block, offset, endBlock, endOffset }` -> the plain text of that range (copy / cut,
-    select-all included) as the page copy shapes it: one line per paragraph (edit offsets; hyperlink text and text boxes included),
+  - `fastDocViewSelectionCopy` `{ documentId, block, offset, endBlock, endOffset }` -> `{ text, html }`, that range for the clipboard (every copy / cut of the
+    text, select-all included). `text`: as the page copy shapes it: one line per paragraph (edit offsets; hyperlink text and text boxes included),
     table cells one per line, no trailing line end, blocks clamped; tables and field / tracked-deletion paragraphs whole.
-  - `fastDocViewSelectionHtml` (same args) -> the same range as clipboard HTML, written beside the text by copy / cut over
-    paragraphs: `h1`-`h6` for heading styles, `li` in nested `ul` / `ol` for list items, `p` else (alignment, direction), each run's
+    `html`: `h1`-`h6` for heading styles, `li` in nested `ul` / `ol` for list items, `p` else (alignment, direction), each run's
     direct formatting as an inline-styled `span`; read in batches of blocks.
   - `fastDocViewSaveEditsAsCopy` `{ documentId }` -> `{ path, textOnly }`: the rescue after `cannotOverwrite` - the held version written
     to a new file beside the original ("<name> (my version).docx", numbered when taken), the original untouched, the edits still held;

@@ -1,6 +1,7 @@
-import type { FastDocViewPastedBlock, FastDocViewPastedTable, FastDocViewHeaderFooterState, FastDocViewHeaderFooterText, FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
+import type { FastDocViewPastedBlock, FastDocViewPastedParagraph, FastDocViewPastedTable, FastDocViewHeaderFooterState, FastDocViewHeaderFooterText, FastDocViewSelectionCopy, FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
+import type { ParagraphBefore, ParagraphsNow } from './fastDocViewReopened'
 
 /**
  * FastDocViewPage in editing mode: the page shows a file whose edits another owner makes (a notebook,
@@ -12,8 +13,8 @@ import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
  * gone or changed on disk goes to `recoverCopy`. The page's editor (useFastDocViewEditor) draws typing, Enter, joins and
  * deletes over paragraphs at once and sends them here as edits.
  */
-/** What an edit does in its turn before it is made, with the document as the edit finds it (a cut: its text to the clipboard); throwing, the edit is not made. `text`, `html`: selectionText and selectionHtml, not queued. */
-export type FastDocViewBeforeEdit = (action: FastDocViewEditAction, read: { text: FastDocViewEditingSession['selectionText']; html: FastDocViewEditingSession['selectionText'] }) => Promise<void>
+/** What an edit does in its turn before it is made, with the document as the edit finds it (a cut: its text to the clipboard); throwing, the edit is not made. `read`: selectionCopy, not queued. */
+export type FastDocViewBeforeEdit = (action: FastDocViewEditAction, read: FastDocViewEditingSession['selectionCopy']) => Promise<void>
 
 export interface FastDocViewEditingSession {
   /** The file edited; the page opens it after the owner did (it attaches to the owner's copy). */
@@ -33,7 +34,8 @@ export interface FastDocViewEditingSession {
    * A field is one character of it, or its own text (the library's DocxNoteFields). Refused for a field that begins or ends in another paragraph or a tracked deletion in it, unless `keepsCodes` (an edit of the look: they count no text). */
   paragraphText(block: number, keepsCodes?: boolean): Promise<string>
   knownText(block: number): string | undefined
-  save(): Promise<void>
+  /** `ready`: what it waits for before it takes its turn after the edits. */
+  save(ready?: Promise<unknown>): Promise<void>
   /** Every edit made is in the file and no save runs (the live tests read the file then). */
   isSaved?(): boolean
   /** Typing drawn outside the page's own element (a note's field) and not sent yet; `composing`: an IME holds it. */
@@ -44,10 +46,8 @@ export interface FastDocViewEditingSession {
   isLocked?(): boolean
   /** Draws every view from the file again (after a drawn edit failed, an IME changed the DOM). */
   reloadAll(): Promise<void>
-  /** The text between two places (copy / cut over a selection whose rows are not all drawn), after the edits queued before. */
-  selectionText(block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string>
-  /** The same range as clipboard HTML (paragraphs, headings, lists, run formatting inline), after the edits queued before. */
-  selectionHtml?(block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string>
+  /** What stands between two places for the clipboard (copy / cut), after the edits queued before: its text, and its HTML (paragraphs, headings, lists, run formatting inline). */
+  selectionCopy(block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<FastDocViewSelectionCopy>
   /** The note referenced `ordinal`-th in paragraph `block` as it is edited in place, after the edits queued before. */
   noteText(block: number, ordinal: number): Promise<FastDocViewNoteText>
   /** The footnote and endnote properties (Word's "Footnote and Endnote" dialog), after the edits queued before. */
@@ -92,6 +92,8 @@ export interface FastDocViewEditingSession {
 
 /** A clipboard with a table in it, to paste: all of it in order, and the table it begins with, for a place in a table; the one that is asked for is made. */
 export interface FastDocViewPastedTables { blocks: () => FastDocViewPastedBlock[]; cells?: () => FastDocViewPastedTable }
+/** What a paste puts in: its lines, a rich one's runs and styles, and the tables in it. */
+export interface FastDocViewPasteBuilt { lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; tables?: FastDocViewPastedTables }
 
 /** A paste that was made. */
 export interface FastDocViewPasteMade {
@@ -107,6 +109,8 @@ export interface FastDocViewEditorHooks {
   /** The blocks [first, end) the view shows: those an edit changes come back drawn with its reply. */
   shownRange?: () => readonly [number, number] | null
   beforeRedraw: () => void
+  /** The file is about to be opened again (another program wrote it, the service was started anew): the rows still show it as it was. `opened`: where those it answers with are, once it is open (the rows follow later). */
+  opensAgain?: (opened: Promise<ParagraphsNow>) => ParagraphBefore[]
   redrawn: () => void
   /** Sends typing not sent yet (an IME still composing too): the owner calls it before it closes or saves on leaving. */
   flush: () => Promise<void>
@@ -116,6 +120,8 @@ export interface FastDocViewEditorHooks {
 
 /** The text an edit was for changed before its turn (another window's edit, the file opened again): not made. */
 export class FastDocViewTextChanged extends Error {}
+/** The paragraph something was put in at a caret (letters, an Enter) is not known in the file opened again: it is not written. */
+export class FastDocViewPlaceChanged extends FastDocViewTextChanged {}
 
 /** The page refuses an edit itself: its place is not edited, or is not known any more. */
 export class RefusedEdit extends Error {}

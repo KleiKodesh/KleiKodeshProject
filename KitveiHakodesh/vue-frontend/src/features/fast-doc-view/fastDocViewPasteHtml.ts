@@ -3,12 +3,16 @@
  * pastes HTML by itself (the editor intercepts the paste, VS Code's clipboardUtils.ts createClipboardPasteEvent ->
  * setHandled), it builds the paragraphs here and sends them as one "replace" edit.
  *
- * Paste options, as Word's paste-options button: `keepSource` (Keep Source Formatting: each run's bold / italic / underline /
- * colour / highlight / size, the paragraph's heading style), `merge` (Merge Formatting: only the emphasis - bold, italic,
- * underline - the rest takes the destination's formatting), `textOnly` (Keep Text Only: plain lines). Word's own definitions
- * of the three are from memory (Microsoft's support page could not be fetched here); LibreOffice's nearest is the paste
- * special list (sw/source/uibase/dochdl/swdtflvr.cxx aPasteSpecialIds: HTML / RTF formatted, STRING = unformatted,
- * SwTransferable::PasteUnformatted).
+ * Paste options, as Word's paste-options button: `keepSource` (Keep Source Formatting: each run's font / size / bold / italic /
+ * underline / colour / highlight, the paragraph's heading style), `merge` (Merge Formatting: only the emphasis - bold, italic,
+ * underline - the rest takes the destination's formatting), `textOnly` (Keep Text Only: plain lines). What each keeps is Word's
+ * answer (run: scripts/word-merged-letters-probe.ps1 of FastDocView); LibreOffice's nearest is the paste special list
+ * (sw/source/uibase/dochdl/swdtflvr.cxx aPasteSpecialIds: HTML / RTF formatted, STRING = unformatted, SwTransferable::PasteUnformatted),
+ * without a Merge.
+ *
+ * Font, size, bold and italic are two sets, the Latin letters' and the right-to-left ones' (Word's): said plainly they are both sets',
+ * by Word's names (`mso-ansi-`, `mso-ascii-font-family`, `mso-bidi-`) one's (run: scripts/word-font-nested-probe.ps1). LibreOffice reads the
+ * plain ones for all scripts too and does not know Word's names (sw/source/filter/html/svxcss1.cxx ParseCSS1_font_family, _size, _weight, _style).
  *
  * Walked once, linear in the HTML: block elements end a paragraph, <br> is a line break ('\n', as the editor's Shift+Enter),
  * table cells are joined by a tab (for the plain lines; `htmlToPasteBlocks` and `pasteTableOf` read a table as one), white space collapses as HTML shows it (not inside <pre> / white-space: pre).
@@ -16,19 +20,29 @@
  * nesting depth, and Word's own list paragraphs (`mso-list: lN levelM lfoK`, their label in a `mso-list: Ignore` span that is
  * not text) by the label's look - the service makes them docx lists.
  */
-import { declaration, readPasteStyleSheet, type PasteStyleSheet } from './fastDocViewPasteStyles'
+import { declaration, familyOf, isBold, isItalic, readPasteStyleSheet, type PasteStyleSheet } from './fastDocViewPasteStyles'
 import { CELL_LOOK_ATTRIBUTES, pasteCellLook, pasteRowLook, pasteTableLook } from './fastDocViewPasteTables'
 import type { FastDocViewHighlight, FastDocViewPastedBlock, FastDocViewPastedParagraph, FastDocViewPastedRun, FastDocViewPastedStyle, FastDocViewPastedTable } from '@/webview-host/notebooksApi'
 
 export type FastDocViewPasteOption = 'keepSource' | 'merge' | 'textOnly'
 
 interface RunLook {
-  bold: boolean
-  italic: boolean
+  /** Of the Latin letters, as `italic`, `halfPoints` and `fontName`; the `bidi` ones: of the right-to-left ones. Off: the HTML says so (undefined: it says nothing). */
+  bold?: boolean
+  italic?: boolean
+  bidiBold?: boolean
+  bidiItalic?: boolean
+  fontName?: string
+  bidiFontName?: string
+  /** `bidiFontName` was said by its own name: a font said plainly further in leaves it (Word, run; a size, bold or italic does not stay so). */
+  isBidiFontOwn?: boolean
   underline: boolean
   color?: string
+  /** The HTML says the automatic colour (`windowtext`), not nothing; kept only over a style with a colour. */
+  isColorAuto?: boolean
   highlight?: Exclude<FastDocViewHighlight, 'none'>
   halfPoints?: number
+  bidiHalfPoints?: number
   pre: boolean
   /** Word's mark of repeated blanks (mso-spacerun): it writes them as no-break spaces and blanks, all of them are blanks. */
   blanks?: boolean
@@ -87,36 +101,60 @@ function halfPointsOf(css: string): number | null {
   return half >= 2 && half <= 3277 ? half : null
 }
 
+/** A font for both sets of letters; the right-to-left ones keep one said by its own name. */
+function setFonts(look: RunLook, family: string | undefined): void {
+  if (!family) return
+  look.fontName = family
+  if (!look.isBidiFontOwn) look.bidiFontName = family
+}
+
+/** Font, size, bold and italic of one element's declarations: the plain ones for both sets of letters, then those by Word's names for one. */
+function setLetters(look: RunLook, css: string): void {
+  const sizeOf = (size: string | null) => (size && halfPointsOf(size)) || undefined
+  const bold = isBold(declaration(css, 'font-weight')), italic = isItalic(declaration(css, 'font-style')), size = sizeOf(declaration(css, 'font-size'))
+  look.bold = isBold(declaration(css, 'mso-ansi-font-weight')) ?? bold ?? look.bold
+  look.bidiBold = isBold(declaration(css, 'mso-bidi-font-weight')) ?? bold ?? look.bidiBold
+  look.italic = isItalic(declaration(css, 'mso-ansi-font-style')) ?? italic ?? look.italic
+  look.bidiItalic = isItalic(declaration(css, 'mso-bidi-font-style')) ?? italic ?? look.bidiItalic
+  look.halfPoints = sizeOf(declaration(css, 'mso-ansi-font-size')) ?? size ?? look.halfPoints
+  look.bidiHalfPoints = sizeOf(declaration(css, 'mso-bidi-font-size')) ?? size ?? look.bidiHalfPoints
+  setFonts(look, familyOf(declaration(css, 'font-family')))
+  look.fontName = familyOf(declaration(css, 'mso-ascii-font-family')) ?? look.fontName
+  const bidiFont = familyOf(declaration(css, 'mso-bidi-font-family'))
+  if (bidiFont) { look.bidiFontName = bidiFont; look.isBidiFontOwn = true }
+}
+
 const LOOK_TAGS = /^(B|STRONG|I|EM|CITE|DFN|U|INS|PRE|H[1-6]|FONT|SPAN)$/
 function lookOf(element: Element, parent: RunLook, sheet: PasteStyleSheet): RunLook | null {
   const tag = element.tagName.toUpperCase()
   if (!LOOK_TAGS.test(tag) && !element.hasAttribute('style')) return parent
   const look = { ...parent }
-  if (tag === 'B' || tag === 'STRONG') look.bold = true
-  if (tag === 'I' || tag === 'EM' || tag === 'CITE' || tag === 'DFN') look.italic = true
+  if (tag === 'B' || tag === 'STRONG') look.bold = look.bidiBold = true
+  if (tag === 'I' || tag === 'EM' || tag === 'CITE' || tag === 'DFN') look.italic = look.bidiItalic = true
   if (tag === 'U' || tag === 'INS') look.underline = true
   if (tag === 'PRE') look.pre = true
-  if (/^H[1-6]$/.test(tag)) look.bold = true
+  if (/^H[1-6]$/.test(tag)) look.bold = look.bidiBold = true
   if (tag === 'FONT') {
     const color = element.getAttribute('color')
     const hex = color ? cssColorToHex(color) : null
-    if (hex) look.color = hex
+    if (hex) { look.color = hex; delete look.isColorAuto }
+    setFonts(look, familyOf(element.getAttribute('face')))
   }
+  // its character style's sets of letters, then its own over them (a size said plainly is over both of the style's: Word, run)
+  const own = element.getAttribute('style') ?? '', ofClass = tag === 'SPAN' ? sheet.inlineCss(element) : ''
+  if (ofClass) setLetters(look, ofClass)
+  if (own) setLetters(look, own)
   // its own declarations first: they win over its character style's
-  const style = (element.getAttribute('style') ?? '') + (tag === 'SPAN' ? sheet.inlineCss(element) : '')
+  const style = own + ofClass
   if (style) {
     if (/display\s*:\s*none|mso-hide\s*:\s*all|visibility\s*:\s*hidden/i.test(style)) return null
-    const weight = declaration(style, 'font-weight')
-    if (weight) look.bold = weight === 'bold' || weight === 'bolder' || (Number(weight) >= 600)
-    const fontStyle = declaration(style, 'font-style')
-    if (fontStyle) look.italic = fontStyle === 'italic' || fontStyle === 'oblique'
     const decoration = declaration(style, 'text-decoration') ?? declaration(style, 'text-decoration-line')
     if (decoration) look.underline = /underline/.test(decoration)
     const color = declaration(style, 'color')
     if (color) {
       const hex = cssColorToHex(color)
-      if (hex) look.color = hex
-      else if (/windowtext|auto/i.test(color)) delete look.color
+      if (hex) { look.color = hex; delete look.isColorAuto }
+      else if (/windowtext|auto/i.test(color)) { delete look.color; look.isColorAuto = true }
     }
     const msoHighlight = declaration(style, 'mso-highlight')
     const background = declaration(style, 'background-color') ?? declaration(style, 'background')
@@ -124,11 +162,6 @@ function lookOf(element: Element, parent: RunLook, sheet: PasteStyleSheet): RunL
     else if (background) {
       const hex = cssColorToHex(background.split(/\s+/)[0]!)
       if (hex) look.highlight = nearestHighlight(hex)
-    }
-    const size = declaration(style, 'font-size')
-    if (size) {
-      const half = halfPointsOf(size)
-      if (half) look.halfPoints = half
     }
     const whiteSpace = declaration(style, 'white-space')
     if (whiteSpace) look.pre = /^pre/.test(whiteSpace)
@@ -153,7 +186,7 @@ function msoListLevel(style: string | null): number | null {
   return level ? Math.min(8, Math.max(0, Number(level[1]) - 1)) : 0
 }
 
-const BASE_LOOK: RunLook = { bold: false, italic: false, underline: false, pre: false }
+const BASE_LOOK: RunLook = { underline: false, pre: false }
 
 /**
  * The most cells a copy's tables may be made of, those a merged cell covers and the room between cells among them, to go in as tables; of a bigger one the text goes in, its cells joined by tabs, and the reader is told. OURS, no such limit is in Word or LibreOffice: the
@@ -199,6 +232,7 @@ function paragraphsIn(scope: Element, base: RunLook, sheet: PasteStyleSheet, onT
   }
   function add(text: string, look: RunLook) {
     if (!text) return
+    if (look.isColorAuto && !hasColor(current.style)) look = { ...look, isColorAuto: undefined }
     const last = current.runs.at(-1)
     if (last && sameLook(last.look, look)) last.text += text
     else current.runs.push({ text, look })
@@ -306,8 +340,12 @@ function hasBlockInside(element: Element): boolean {
   return false
 }
 
+/** Whether the style gives its letters a colour: one the paste brings says so, a heading may. */
+const hasColor = (style?: BlockStyle) => !!style?.brought?.color || /^Heading\d$/.test(style?.id ?? '')
+
 function sameLook(a: RunLook, b: RunLook): boolean {
-  return a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.color === b.color && a.highlight === b.highlight && a.halfPoints === b.halfPoints
+  return a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.color === b.color && a.isColorAuto === b.isColorAuto && a.highlight === b.highlight && a.halfPoints === b.halfPoints
+    && a.bidiBold === b.bidiBold && a.bidiItalic === b.bidiItalic && a.bidiHalfPoints === b.bidiHalfPoints && a.fontName === b.fontName && a.bidiFontName === b.bidiFontName
 }
 
 /** A table of the clipboard. `before`: the columns left out before a row's first cell; `isCovered`: the cell above goes down over it. */
@@ -458,25 +496,36 @@ function tableAs(option: Exclude<FastDocViewPasteOption, 'textOnly'>, paragraph:
 export function pastedParagraphs(paragraphs: PasteParagraph[], option: Exclude<FastDocViewPasteOption, 'textOnly'>): FastDocViewPastedParagraph[] {
   return paragraphs.map(pastedAs(option))
 }
+/**
+ * A run's font, size, bold and italic as they are sent: once where both sets of letters have the same, else apart. A bold or italic the HTML takes off is sent off only where the
+ * paragraph's style (`style`) may bring it, or the run's other set has it: a page writes `font-weight:400` on all its text.
+ */
+function lettersOf(look: Partial<RunLook>, style?: BlockStyle): Partial<FastDocViewPastedRun> {
+  const isHeading = /^Heading\d$/.test(style?.id ?? ''), brought = style?.brought
+  const kept = (own: boolean | undefined, others: boolean | undefined, styles: boolean | undefined) => own || (own === false && (others || styles || isHeading) ? false : undefined)
+  const latin = { bold: kept(look.bold, look.bidiBold, brought?.bold), italic: kept(look.italic, look.bidiItalic, brought?.italic), fontSizeHalfPoints: look.halfPoints, fontName: look.fontName }
+  const bidi = { bold: kept(look.bidiBold, look.bold, brought?.bidiBold), italic: kept(look.bidiItalic, look.italic, brought?.bidiItalic), fontSizeHalfPoints: look.bidiHalfPoints, fontName: look.bidiFontName }
+  const isApart = (Object.keys(latin) as (keyof typeof latin)[]).some((name) => latin[name] !== bidi[name])
+  const sent = isApart
+    ? { ...latin, setsApart: true, bidiBold: bidi.bold, bidiItalic: bidi.italic, bidiFontSizeHalfPoints: bidi.fontSizeHalfPoints, bidiFontName: bidi.fontName } : latin
+  return Object.fromEntries(Object.entries(sent).filter(([, value]) => value !== undefined))
+}
 /** What turns the paragraphs of one paste, in order, to what is sent. */
 function pastedAs(option: Exclude<FastDocViewPasteOption, 'textOnly'>): (paragraph: PasteParagraph) => FastDocViewPastedParagraph {
   const sent = new Set<FastDocViewPastedStyle>()       // a style's look goes once, with its first paragraph
   return (paragraph) => {
     const runs: FastDocViewPastedRun[] = paragraph.runs.map(({ text, look }) => {
       if (option === 'merge') {
-        const run: FastDocViewPastedRun = { text }
-        if (look.bold) run.bold = true
-        if (look.italic) run.italic = true
+        const run: FastDocViewPastedRun = { text, ...lettersOf({ bold: look.bold || undefined, italic: look.italic || undefined, bidiBold: look.bidiBold || undefined, bidiItalic: look.bidiItalic || undefined }) }
         if (look.underline) run.underline = true
         return run
       }
-      const run: FastDocViewPastedRun = { text, clearFormat: true }
-      if (look.bold) run.bold = true
-      if (look.italic) run.italic = true
+      const run: FastDocViewPastedRun = { text, clearFormat: true, ...lettersOf(look, paragraph.style) }
       if (look.underline) run.underline = true
       if (look.color) run.color = look.color
+      // over a style with a colour, as Word (FastDocView scripts/word-pasted-auto-colour-probe.ps1, run); elsewhere the place's own stands, as there
+      else if (look.isColorAuto) run.color = 'auto'
       if (look.highlight) run.highlight = look.highlight
-      if (look.halfPoints) run.fontSizeHalfPoints = look.halfPoints
       return run
     })
     // a list item stays one with either option (Word's Merge Formatting keeps the list too - from memory, not checked)

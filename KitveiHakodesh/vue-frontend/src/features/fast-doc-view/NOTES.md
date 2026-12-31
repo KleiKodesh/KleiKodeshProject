@@ -72,6 +72,55 @@ Once drawn it is told also when that drawing is gone (another view, a row or pag
 selection), so an end anywhere else is the user's. VS Code asks this of its text area, not of the drawn text: textAreaEditContextInput.ts _installSelectionChangeListener takes a selection
 reported there as the cursor's, unless it comes within 100 ms of its own change, while composing, or when the area's text is not what it wrote (Chrome only).
 
+## Commands and buttons behind what waits (2026-12-31)
+
+Read on main / master, 2026-12-31: VS Code cursor.ts, clipboard.ts, cursorDeleteOperations.ts `cut`, modelService.ts, the functions named; LibreOffice crsrsh.cxx `UpdateCursor` and txtattr.cxx `ExecCharAttr` in full.
+
+| Step | VS Code / LibreOffice | Ours | Difference and reason |
+|---|---|---|---|
+| Ctrl+B, Ctrl+X, a ribbon button behind an arrow that waits | cursor.ts `_executeEditOperation`: a command reads `getSelections()`, which `_interpretCommandResult` of the one before set in its key | `commandInTurn`: behind anything that may still move the selection (`isSelectionToCome`: a move, a landing, an edit) it runs in its turn and reads the selection then; else at once | the edits are a round trip away. A format or a copy moves nothing (`isStanding`): the next one does not wait for it |
+| The same, an edit before it refused because the text changed meanwhile | none: VS Code runs a command in its key, LibreOffice at once | not made, and told (`refusals`), as a cut and letters typed there | our own choice; no app read has the case |
+| A letter, a selection made by two Shift+arrows and Ctrl+B, a click behind that letter, a letter, all before the first is answered | none: each key is over before the click | the click's place is moved through the first letter by the rule for a tracked place (`caretAfterTextChange`) | our own choice; VS Code has no such moment |
+| What a format leaves selected | `_interpretCommandResult`: the command's own selection, its direction kept | `standingOf`: the model's selection, from the same end (`isPoint`) | same |
+| Shift and arrows over cells, faster than `selectionchange` | crsrsh.cxx `SwCursorShell::UpdateCursor`: the table cursor is made when the key's action ends, and stays with P back in M's cell | `cells.keepEnds` in the key, after the step | same |
+| Ctrl+V behind a copy or cut that waits | clipboard.ts `registerExecCommandImpl`: the copy writes in its key, the paste finds it | the paste takes what that copy will write (`clipboardToCome`); it writes nothing: the clipboard as it was at the paste | same text |
+| A selection changed with no press or key (a braille display, touch handles) | textAreaEditContextInput.ts `_installSelectionChangeListener`: another selection than the one it set is the user's; not the first change within 100 ms of its own (it clears the mark), nor one less than 5 ms after the one before, nor while the text differs (screenReaderContentSimple.ts `_setSelectionChangeListener`, the other input path, does not look at the text) | `noteMoveFromTyping` behind a letter, `noteUntoldMove` while inputs wait (`selectionRests`), also where nothing was selected (a file just opened) | the same; in the milliseconds behind an undo or a format it is mostly not seen, as there |
+| The file read again (another program saved it, the service ended, the unsaved edits given up for the file's version) | modelService.ts `updateModel` -> `_computeEdits`: it comes as edits between the lines that are the same at its start and at its end, the cursor is tracked through them. A model with unsaved edits is never read again: a letter typed stays, and the save asks (textFileEditorModelManager.ts `onDidFilesChange`, textFileEditorModel.ts) | one way for all, `openAgain` (useNotebookDocument.ts), also when the page finds the change by itself (useFastDocViewFileWatch.ts) or a window that only reads the file does (fastDocViewSharedOpens.ts `retire`: the edited page asks its owner, and follows once that one leaves the old copy): the views are asked first for the paragraphs their caret is in, those are looked for at the old number and at that number moved by as many as there are more now (`paragraphNow`, fastDocViewReopened.ts: its own text and one paragraph beside it the same; or both beside it, in a file of as many). No other paragraph is read. The caret goes there (`keepCaretOverReopening`), and the letters and Enters on their way (`placeNow`), in order, each through what changed in the paragraph. Never twice: when the service ended after it took a letter and before its answer, its journal brings that one back; the whole paragraph is compared with what it was and with what the letter makes it, and what that does not tell (a note, a table) is not made again, and told. Not found, or found twice: none is written, there is no caret (`noCaret`), and that they were not written is told, for each key that would edit after it too. The caret Chromium puts at the document's start by itself at a key is taken away again (`isCaretPut`) | the file is read as it is needed, so the old text is gone once another program wrote it: the letters go into the new one, where VS Code keeps the old one and asks at the save. Paragraphs put in both above and below the caret's: not found, where VS Code's cursor would stay (its diff takes all between as one change). A Backspace or a delete on its way is refused: it was for the old text. Open: letters behind an Enter that is on its way are not written, and told, while the Enter is made |
+| Ctrl+S behind a letter whose paragraph's text is still read | the model has the letter in its key, a save holds it (textFileEditorModel.ts `doSave`) | the save waits for the edits on their way (`editsDone`) | none |
+
+How long keys wait: the page draws a letter at the key when it knows its paragraph's text. It asks for that text as the caret lands (`knowTextsAhead`), once the row is drawn from the file as it is now, behind the edits
+already queued; a key sooner is made by the service and drawn with its answer. Measured on the Linux rig, 5,000 paragraphs, continuous view, six times each, from the key to the letter in the page (2026-12-31):
+
+| Key after | a click | Ctrl+Home / End |
+|---|---|---|
+| 3-20 ms | 17-30 ms, the first of all 145 | 2-64 ms |
+| 23-31 ms | 2-34 ms | 1-26 ms |
+| 54 ms and more | 2-4 ms | 1-2 ms |
+
+Open bug: Shift+End / Home / up / down (Home and End alone too) behind an edit that waits, then a click before the answer: the move is not made, and told; the user pressed it and would see it made in VS Code, which has no such
+wait (cursorMoveCommands.ts `_moveToLineEnd` works from the model's cursor and the lines it has laid out). Case: a letter, Shift+End, a click in another paragraph, all within some 30 ms of a jump. Such a move is read from
+the drawn lines with the page's own selection, which is the click's by then (`moveInTurn`: only what the text alone tells, `modelMove`, is made behind it). To mend: find the line's end from the drawn row without that
+selection, once the row shows the edit.
+
+Known, a piece of its own: strikethrough, super / subscript, grow / shrink and change case read the browser's own selection (useFastDocViewFormatting.ts `runLooksNow`, `growFont`, `changeCase`,
+`cycleCase`). With a note opened while they waited that selection is the note's: the format goes to the text, but the toggle's direction, the size counted from or the word at a caret can be wrong.
+
+Open bug, older than this (the reviewer's probe, 2 of 9 rounds, on master too): an undo's caret is put twice, as the page is drawn (`keepCaret`) and again some milliseconds later (`placeCaretWhenDrawn`). A caret put
+between the two with no press or key (as in the table's row above) is lost, and a paste goes to the undo's. VS Code sets the undo's caret in the undo's own call (cursor.ts `onModelContentChanged`, `resultingSelection`).
+
+Open: Ctrl+S (`save`) and Save As (`saveAs`, useNotebookDocument.ts) do not wait for a letter that waits in ANOTHER window of the same document; the file menu's Save does (`sendTyped`). Nothing is lost: the letter stays an
+unsaved edit there. VS Code has one model for all its windows' editors.
+
+Open, older: a window that only reads the document in the Pages view does not show what is typed in another window or tab till it is saved (FastDocViewPage.vue makes `useFastDocViewPagedEditing`, which tells the pages of an
+edit, for an edited page alone; read in the continuous view it follows at once). Steps: open a .docx, Pages view, move its tab to a window of its own; open the same file in a tab, press edit, type a letter: the window keeps
+the old text. VS Code: one model, every editor of it follows.
+
+Seen while this was made, not mended (2026-12-29 to 31): a letter typed over several paragraphs and the letters after it are two undo steps, one in VS Code (LibreOffice not read); the styles gallery keeps the old name of a
+style renamed, until the document is read again (useFastDocViewStyles.ts refreshes on a whole change only); behind an undo over five paragraphs a table's cells are marked for some 8 ms.
+
+Work: a command that waits is one queued input; a step over a picture reads the caret's one paragraph (`thingsAt`), what changed in it since it was drawn worked out once (`MovedInText`). Nothing follows the document's size.
+Tests: live `keys-in-turn` (each case slowly, held back and 0-30 ms apart, both views), `file-changed`, `service-dies` (Linux rig alone).
+
 ## The answer to a click, read in the click's own frame (2026-12-28)
 
 After a click Chromium holds the page's tasks back, a service's answer too, until the frame the click asked for is drawn (main_thread_scheduler_impl.cc `MainThreadSchedulerImpl::Policy::IsQueueEnabled`: `UseCase::kDiscreteInputResponse` under `kDeferRendererTasksAfterInput`, read in 159.0.8154.112 and main, 2026-12-28): what the
@@ -304,7 +353,7 @@ hidden, and the same text shown is still wrong. So the moves go by the model or 
 | Step | VS Code | LibreOffice | Ours | Difference |
 |---|---|---|---|---|
 | Left / Right at an edge | `cursorMoveOperations.ts` `leftPosition` / `rightPosition`: the line before / after | `pam.cxx` `GoInContent` | `edgeStepHere`, also from and into a table, and with a kind not read yet | a break alone in its paragraph is one place, not two |
-| Ctrl+Left / Right, also with Shift | `wordOperations.ts` `MoveWordCommand._moveTo`: Shift moves the position alone | `wrtsh4.cxx` `PrvWrd_`: from a paragraph's start to the end of the one before | `wordMoveHere(direction, extend)`: as VS Code, to the last word of the paragraph before | LibreOffice's end-of-paragraph stop |
+| Ctrl+Left / Right, also with Shift | `wordOperations.ts` `MoveWordCommand._moveTo`: Shift moves the position alone | `wrtsh4.cxx` `PrvWrd_`: from a paragraph's start to the end of the one before | `wordMoveHere(direction, extend)`: as VS Code, to the last word of the paragraph before; with something selected too, from the end that moves | LibreOffice's end-of-paragraph stop |
 | Up / Down | `cursorMoveOperations.ts` `vertical`, by view lines, keeping the column; without Shift from the selection's start / end | `swcrsr.cxx` `SwCursor::UpDown`: `UnitUp` / `UnitDown` by the x from the frame's left | `lineMoveHere`: a line another page shows, else the browser's | the column is kept in pixels, from each page's edge |
 | Page Up / Down | `coreCommands.ts` `CursorMoveBasedCommand`: `pageSize` view lines | `viewport.cxx` `SwView::PageDownCursor`, by `GetPageScrollDownOffset`: the visible height; `move.cxx` `SwWrtShell::PushCursor`: the text at the caret's point moved by it | `pageMoveHere`: 0.9 of the visible height, the text at that point as far as the page shows text, line by line over a page's edge | the gaps between pages count as height |
 | What is brought into view | `cursor.ts` `revealAll`: the active position, never the selection's start | `crsrsh.cxx` `MakeSelVisible`: `m_aCharRect`, the cursor's | `revealCaretLine`: the focus end | none |

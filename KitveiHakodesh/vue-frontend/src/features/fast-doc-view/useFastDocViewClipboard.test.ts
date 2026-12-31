@@ -7,6 +7,8 @@ vi.mock('@/composables/useToast', () => ({ showToast: (text: string) => { toasts
 vi.mock('@/i18n', () => ({ t: (key: string) => key }))
 vi.mock('@/shortcuts/shortcutsStore', () => ({ useShortcutsStore: () => ({ which: () => null, textFor: () => '' }) }))
 
+import { copyUnderWay, startClipboardWriting } from './fastDocViewClipboardWriting'
+import { installTestClipboard } from './testClipboard'
 import { useFastDocViewClipboard } from './useFastDocViewClipboard'
 
 type Pasted = { lines: string[]; paragraphs?: unknown[]; at?: unknown; tables?: { blocks: () => unknown[]; cells?: () => { rows: unknown[] } } }
@@ -17,7 +19,12 @@ function mounted(made: object = {}) {
   document.body.append(host)
   const pastes: Pasted[] = []
   const editor = {
-    pasteContent: async (lines: string[], paragraphs?: unknown[], at?: unknown, tables?: { blocks: () => unknown[]; cells?: () => { rows: unknown[] } }) => { pastes.push({ lines, paragraphs, at, tables }); return { over: [{ block: 0, offset: 0 }, { block: 0, offset: 3 }], ...made } },
+    pasteContent: async (read: string[] | (() => Promise<Pasted | null>), paragraphs?: unknown[], at?: unknown, tables?: Pasted['tables']) => {
+      const built = typeof read === 'function' ? await read() : { lines: read, paragraphs, tables }
+      if (!built) return null
+      pastes.push({ ...built, at })
+      return { over: [{ block: 0, offset: 0 }, { block: 0, offset: 3 }], ...made }
+    },
     undo: async () => true,
   }
   const scope = effectScope()
@@ -182,6 +189,105 @@ describe('a table on the clipboard', () => {
       expect(toasts).toEqual(said)
       page.stop()
     })
+
+  /** A copy event's clipboard, and what is on it then. */
+  const copyEvent = () => { const held: Record<string, string> = {}; return { held, data: { setData: (type: string, text: string) => { held[type] = text } } as DataTransfer } }
+
+  it('another program copied since, our copy still being made: what is on the clipboard, by the keys and by the menu', async () => {
+    const clipboard = installTestClipboard(), other = { 'text/plain': 'from another program' }
+    for (const event of [null, copyEvent()]) {
+      const page = mounted(), writing = startClipboardWriting(window, event?.data, 'drawn')
+      if (!event) window.dispatchEvent(new Event('blur'))      // (nothing of ours is there to tell: the user was elsewhere)
+      await page.paste(other)
+      await vi.waitFor(() => expect(page.pastes).toHaveLength(1))
+      Object.assign(clipboard, { read: undefined, readText: async () => other['text/plain'] })
+      await page.clipboard.pasteFromClipboard()
+      void writing.give('ours', '')
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(page.pastes.map((one) => one.lines)).toEqual([['from another program'], ['from another program']])
+      page.stop()
+    }
+  })
+
+  it('no letters are drawn for it: nothing put on the clipboard, a paste by the keys or the menu waits for it; refused, what is there', async () => {
+    const clipboard = installTestClipboard(), old = { 'text/plain': 'old' }
+    Object.assign(clipboard, { read: undefined, readText: async () => 'old' })
+    for (const isMade of [true, false]) {
+      const page = mounted(), event = copyEvent(), writing = startClipboardWriting(window, event.data, '')
+      expect(event.held).toEqual({})
+      await page.paste(old)
+      const pasting = page.clipboard.pasteFromClipboard()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(page.pastes).toEqual([])
+      if (isMade) void writing.give('ours', '')
+      else writing.drop()
+      await pasting
+      await vi.waitFor(() => expect(page.pastes.map((one) => one.lines)).toEqual(isMade ? [['ours'], ['ours']] : [['old'], ['old']]))
+      page.stop()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+  })
+
+  it('no letters are drawn for it, and a field here copies by the browser since: the field\'s; its copy of nothing changes nothing', async () => {
+    const clipboard = installTestClipboard()
+    const page = mounted(), field = document.body.appendChild(document.createElement('div')), writing = startClipboardWriting(window, copyEvent().data, '')
+    field.textContent = 'field'
+    getSelection()!.removeAllRanges()
+    field.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))
+    expect(copyUnderWay({ text: 'field', id: '' })).not.toBeNull()
+    getSelection()!.selectAllChildren(field)
+    field.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))
+    expect(copyUnderWay({ text: 'field', id: '' })).toBeNull()
+    await expect(writing.give('ours', '')).resolves.toBeUndefined()      // (a cut goes on)
+    expect(clipboard.writeText).not.toHaveBeenCalled()      // (the field's stays there)
+    field.remove()
+    page.stop()
+  })
+
+  it('by the menu, which the clipboard does not show the name: ours while it holds what the copy put there', async () => {
+    const clipboard = installTestClipboard(), page = mounted(), event = copyEvent(), writing = startClipboardWriting(window, event.data, 'drawn\nlines')
+    Object.assign(clipboard, { read: undefined, readText: async () => 'drawn\r\nlines' })
+    const pasting = page.clipboard.pasteFromClipboard()
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(page.pastes).toEqual([])
+    void writing.give('ours', '')
+    await pasting
+    expect(page.pastes[0]!.lines).toEqual(['ours'])
+    page.stop()
+  })
+
+  it('two copies on their way, the first one\'s letters on the clipboard over the second one\'s name: the second one\'s', async () => {
+    installTestClipboard()
+    const page = mounted(), first = startClipboardWriting(window, copyEvent().data, 'a'), second = startClipboardWriting(window, copyEvent().data, 'b')
+    await first.give('first', '')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await page.paste({ 'text/plain': 'first' })
+    expect(page.pastes).toEqual([])
+    void second.give('second', '')
+    await vi.waitFor(() => expect(page.pastes.map((one) => one.lines)).toEqual([['second']]))
+    page.stop()
+  })
+
+  it('pressed while a copy of ours is made: what that copy gives, asked for in the paste\'s turn; one with nothing to copy: what is there', async () => {
+    installTestClipboard()
+    const page = mounted(), event = copyEvent()
+    const writing = startClipboardWriting(window, event.data, 'drawn')
+    expect(event.held['text/plain']).toBe('drawn')
+    await page.paste(event.held)
+    expect(page.pastes).toEqual([])
+    void writing.give('new', '<p><b>new</b></p>')
+    await vi.waitFor(() => expect(page.pastes).toHaveLength(1))
+    expect(page.pastes[0]).toMatchObject({ lines: ['new'], paragraphs: [{ runs: [{ text: 'new', bold: true }] }] })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    startClipboardWriting(window).drop()
+    await page.paste({ 'text/plain': 'old' })
+    await vi.waitFor(() => expect(page.pastes).toHaveLength(2))
+    expect(page.pastes[1]!.lines).toEqual(['old'])
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await page.paste({ 'text/plain': 'old' })
+    expect(page.pastes[2]!.lines).toEqual(['old'])
+    page.stop()
+  })
 
   it('another option: over what the first paste was put over; as text alone, no table', async () => {
     const page = mounted({ isOfCells: true, cellsLeftOut: 0 })

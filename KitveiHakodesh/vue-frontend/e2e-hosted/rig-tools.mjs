@@ -18,10 +18,13 @@ import { runEmptyRuns } from './empty-runs-scenario.mjs'
 import { runFindExpression } from './find-expression-scenario.mjs'
 import { runJustifiedBreak } from './justified-break-scenario.mjs'
 import { runLargeReply } from './large-reply-scenario.mjs'
+import { runServiceDies } from './service-dies-scenario.mjs'
 import { runCellSelection } from './cell-selection-scenario.mjs'
 import { runHeaderFooter } from './header-footer-scenario.mjs'
 import { runFileWatch } from './file-watch-scenario.mjs'
 import { runNarrowColumn } from './narrow-column-scenario.mjs'
+import { runFileChanged } from './file-changed-scenario.mjs'
+import { runKeysInTurn } from './keys-in-turn-scenario.mjs'
 
 /** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` for a window of its own (`connector` below, windows-of-app.mjs); on Linux also `localFileHost` (run-linux-rig.mjs). */
 export const EDITOR_SCENARIOS = {
@@ -40,10 +43,13 @@ export const EDITOR_SCENARIOS = {
   'find-expression': runFindExpression,
   'justified-break': runJustifiedBreak,
   'large-reply': runLargeReply,
+  'service-dies': runServiceDies,
   'narrow-column': runNarrowColumn,
   'file-watch': runFileWatch,
   'header-footer': runHeaderFooter,
   'cell-selection': runCellSelection,
+  'keys-in-turn': runKeysInTurn,
+  'file-changed': runFileChanged,
 }
 
 /** The checks of one run: `results` fills as they end, `log` is told of each. */

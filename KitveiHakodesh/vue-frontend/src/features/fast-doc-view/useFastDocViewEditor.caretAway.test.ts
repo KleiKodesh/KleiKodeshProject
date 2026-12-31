@@ -25,7 +25,7 @@ function scrolledAway(html = '<p>אב</p>') {
   const session = {
     filePath: 'x.docx', edit: vi.fn(() => new Promise(() => {})), drawLocally: vi.fn(),
     paragraphText: vi.fn(async (block: number) => texts[block]!), knownText: (block: number) => texts[block]!, paragraphLooks: vi.fn(async () => ({ listKind: null })),
-    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(), settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
+    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(), noteText: vi.fn(), settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
   }
   const fastDocument = {
     blockAt: (block: number) => ({ kind: 'paragraph', html: blocks[block] }), isBlockFresh: () => true, blockCount: ref(blocks.length),

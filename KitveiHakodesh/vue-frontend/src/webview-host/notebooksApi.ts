@@ -312,9 +312,18 @@ export async function fastDocViewNoteProperties(documentId: string): Promise<Fas
 }
 
 /** A rich paste's run: its text and formatting (clearFormat: the formatting of the text it joins dropped first). */
-export interface FastDocViewPastedRun extends FastDocViewRunFormat {
+export interface FastDocViewPastedRun extends FastDocViewRunFormat, FastDocViewSetsApart {
   text: string
   clearFormat?: boolean
+}
+
+export interface FastDocViewSetsApart {
+  /** The Latin letters' formatting and the right-to-left ones' differ (Word keeps both for every run): bold, italic, size and font are then the Latin set's alone, the bidi ones the other's. */
+  setsApart?: boolean
+  bidiBold?: boolean
+  bidiItalic?: boolean
+  bidiFontSizeHalfPoints?: number
+  bidiFontName?: string
 }
 
 /**
@@ -350,8 +359,11 @@ export interface FastDocViewPastedStyle {
   name: string
   /** Shown in Home > Styles. */
   gallery: boolean
+  /** Of the Latin letters, the bidi ones of the right-to-left ones. */
   bold?: boolean
+  bidiBold?: boolean
   italic?: boolean
+  bidiItalic?: boolean
   underline?: boolean
   color?: string
   shading?: string
@@ -657,26 +669,25 @@ export async function fastDocViewSaveEdits(documentId: string, overwrite = false
 /**
  * Which of what the offsets do not count (a picture, a link holding a field's code) the range takes at its ends: FastDocViewEditPlaces (the end not told: only
  * at the paragraph's end).
- * `cutOffset`, `cutEndOffset`: the text is asked for a cut, whose "replace" will have these offsets: refused where the edit would be, nothing is edited.
+ * `cutOffset`, `cutEndOffset`: it is asked for a cut, whose "replace" will have these offsets: refused where the edit would be, nothing is edited.
  */
-export interface FastDocViewSelectionSides extends FastDocViewEditPlaces { cutOffset?: number; cutEndOffset?: number; /** The range is one cell of a table, selected as a cell. */ isCell?: boolean }
+export interface FastDocViewSelectionSides extends FastDocViewEditPlaces { cutOffset?: number; cutEndOffset?: number; /** The range is one cell of a table, selected as a cell. */ isCell?: boolean; story?: FastDocViewSelectionStory }
 /** In a "replace": `offset`, the document's start with all that stands there; `endOffset`, its end (the service's DocxParagraphReplaceRange.DocumentEdge). */
 export const FAST_DOC_VIEW_DOCUMENT_EDGE = -1
 
-/** The range [block offset, endBlock endOffset) as clipboard HTML (Word-like paragraphs, headings, lists, run formatting inline). */
-export async function fastDocViewSelectionHtml(documentId: string, block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
-  return (await serviceCall<string>('fastDocViewSelectionHtml', { documentId, block, offset, endBlock, endOffset, ...sides })) ?? ''
-}
+export interface FastDocViewSelectionCopy { text: string; html: string }
+/** The note (referenced `ordinal`-th in block `block`), header or footer (`partName`) a selection is in, whose own paragraphs its blocks then are; `shownFields`: what each one's fields that are one character show. */
+export type FastDocViewSelectionStory = ({ block: number; ordinal: number; noteId: number; noteKind: FastDocViewNoteKind } | { partName: string }) & { shownFields?: string[][] }
 
 /**
- * The plain text from `offset` of `block` to `endOffset` of `endBlock` (copy / cut, select-all included), shaped as the
+ * The range for the clipboard (copy / cut, select-all included): `html`, Word-like paragraphs, headings, lists, run formatting inline; `text`, the plain text from `offset` of `block` to `endOffset` of `endBlock`, shaped as the
  * page copy: one line per paragraph, counted as edit offsets count them, hyperlink / content control text where it sits,
  * a text box's paragraphs after their paragraph; no trailing line end, out-of-range blocks clamped. A table, or a
  * paragraph the editor does not model (a field, a tracked deletion), gives all its paragraphs whole: offsets are not
  * applied inside it (a selection starting or ending there takes all of that block).
  */
-export async function fastDocViewSelectionText(documentId: string, block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
-  return (await serviceCall<string>('fastDocViewSelectionText', { documentId, block, offset, endBlock, endOffset, ...sides })) ?? ''
+export async function fastDocViewSelectionCopy(documentId: string, block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<FastDocViewSelectionCopy> {
+  return (await serviceCall<FastDocViewSelectionCopy>('fastDocViewSelectionCopy', { documentId, block, offset, endBlock, endOffset, ...sides })) ?? { text: '', html: '' }
 }
 
 export interface FastDocViewSaveCopyResult {

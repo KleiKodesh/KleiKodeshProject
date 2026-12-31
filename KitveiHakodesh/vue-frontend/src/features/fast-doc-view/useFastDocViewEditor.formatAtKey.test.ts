@@ -32,7 +32,7 @@ function setUp(html: string[], shown: readonly [number, number] | null = [0, htm
   const session = {
     filePath: 'x.docx', drawLocally: vi.fn(), paragraphText: vi.fn(async (block: number) => rows[block]!.textContent), knownText: () => undefined,
     edit: vi.fn((..._: unknown[]) => new Promise((resolve, reject) => { answer = (changed = true) => resolve({ caretBlock: changed ? 0 : -1, unformattedRuns: 0, skippedTables: 0, canUndo: true, canRedo: false }); refuse = reject })),
-    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(), settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
+    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(), noteText: vi.fn(), settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
   }
   const refetchBlocks = vi.fn((indexes: number[]) => { for (const index of indexes) blocks.set(index, { index, kind: 'paragraph', html: html[index]! }); draw() })
   const fastDocument = {

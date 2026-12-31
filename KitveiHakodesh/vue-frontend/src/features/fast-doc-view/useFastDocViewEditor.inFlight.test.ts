@@ -37,7 +37,7 @@ function setUp() {
     drawLocally: vi.fn(),
     paragraphText: vi.fn(async () => ''),
     knownText: () => '',
-    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(),
+    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(),
     attachEditor: (editor: FastDocViewEditorHooks) => { hooks = editor },
   }
@@ -61,7 +61,7 @@ function setUp() {
 describe('typing in flight, wired into the editor', () => {
   it('a block whose drawing lost the typing in flight is never typed on', () => {
     const t = setUp()
-    t.editor.forTests.sentInFlight.send(1, 'שו')
+    t.editor.forTests.sentInFlight.send(1, 'שו', '')
     expect(t.editor.forTests.drawnTextKnown(1)).toBeNull()
     expect(t.editor.forTests.drawnTextKnown(0)).toBe('')
     t.stop()
@@ -75,7 +75,7 @@ describe('typing in flight, wired into the editor', () => {
   ] as const) {
     it(`${what}: the flight stays, unknown - its drawing is not typed on even when it shows the text`, () => {
       const t = setUp()
-      const flight = t.editor.forTests.sentInFlight.send(1, '')     // the drawing ('') shows the flight's text
+      const flight = t.editor.forTests.sentInFlight.send(1, '', '')     // the drawing ('') shows the flight's text
       expect(t.editor.forTests.drawnTextKnown(1)).toBe('')
       fire(t)
       expect(t.editor.forTests.drawnTextKnown(1)).toBeNull()
@@ -85,6 +85,25 @@ describe('typing in flight, wired into the editor', () => {
       t.stop()
     })
   }
+
+  it('the copy typed into last is told with what its paragraph says now: typed, sent, in the file with the caret elsewhere, moved by paragraphs put in above it', async () => {
+    const t = setUp(), root = document.querySelector('[data-index="1"] p')!
+    let land = () => {}
+    t.session.edit.mockImplementation(() => new Promise((resolve) => { land = () => resolve({} as never) }))
+    expect(t.editor.typedCopy()).toBeNull()
+    t.editor.forTests.typeInPage('insertText', 'שו', { block: 1, offset: 0 }, { block: 1, offset: 0 })
+    expect(t.editor.typedCopy()).toEqual({ block: 1, text: 'שו', root })
+    t.editor.forTests.sendTyping()
+    t.editor.userMovedCaret()
+    expect(t.editor.typedCopy()).toEqual({ block: 1, text: 'שו', root })
+    t.session.knownText = () => 'שו'
+    land()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(t.editor.typedCopy()).toEqual({ block: 1, text: 'שו', root })
+    t.splice()(0, 0, 2, true)
+    expect(t.editor.typedCopy()).toMatchObject({ block: 3 })
+    t.stop()
+  })
 
   // the reply to letter 1 is read while letters 2 and 3 are only on screen: FastDocViewBlock may not draw the paragraph from it
   it('a paragraph typed in is not let go while a letter of it is buffered or in flight, nor in the paragraph next to it', async () => {
@@ -129,7 +148,7 @@ describe('typing in flight, wired into the editor', () => {
     await vi.waitFor(() => expect(t.editor.inputIdle()).toBe(true))
     // the row lost a typing: the IME composes into the model at the typing's caret (in the row the selection is in)
     getSelection()!.collapse(root.firstChild, 1)
-    const flight = t.editor.forTests.sentInFlight.send(1, 'שו')
+    const flight = t.editor.forTests.sentInFlight.send(1, 'שו', '')
     t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
     t.editor.forTests.onCompositionStart()
     t.editor.forTests.sentInFlight.landed(flight)
@@ -247,7 +266,7 @@ describe('typing in flight, wired into the editor', () => {
 
   it('the editor going clears every flight', () => {
     const t = setUp()
-    t.editor.forTests.sentInFlight.send(1, 'א')
+    t.editor.forTests.sentInFlight.send(1, 'א', '')
     t.stop()
     expect(t.editor.forTests.sentInFlight.size).toBe(0)
   })
@@ -256,7 +275,7 @@ describe('typing in flight, wired into the editor', () => {
   // draws from the file (redrawn) - the flight stays unknown, only its own paragraph is held to the model path
   it('an edit still out when the session reloads: only its paragraph waits, the others are typed on', () => {
     const t = setUp()
-    t.editor.forTests.sentInFlight.send(1, '')
+    t.editor.forTests.sentInFlight.send(1, '', '')
     t.hooks().redrawn()
     expect(t.editor.forTests.drawnTextKnown(1)).toBeNull()
     expect(t.editor.forTests.drawnTextKnown(0)).toBe('')
@@ -267,7 +286,7 @@ describe('typing in flight, wired into the editor', () => {
   // at the drawing's caret (0) - ahead of the typing. The caret the typing left is the key's place.
   it("a key after a relayout lost the typing goes at the typing's caret, not the stale drawing's", () => {
     const t = setUp()
-    t.editor.forTests.sentInFlight.send(1, 'שו')
+    t.editor.forTests.sentInFlight.send(1, 'שו', '')
     t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
     expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 2 })
     // the drawing shows the typing: nothing lost
@@ -280,7 +299,7 @@ describe('typing in flight, wired into the editor', () => {
   it('a buffered typing the drawing lost: the lost caret is the typing\'s, so the key is not typed on the drawing', () => {
     const t = setUp()
     document.querySelector('[data-index="1"] p')!.textContent = 'שורה '
-    t.editor.forTests.sentInFlight.send(1, 'שורה בעמודי')
+    t.editor.forTests.sentInFlight.send(1, 'שורה בעמודי', '')
     t.editor.forTests.setTypedCaret({ block: 1, offset: 11 })
     expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 11 })
     t.stop()
@@ -298,7 +317,7 @@ describe('typing in flight, wired into the editor', () => {
 
   it('an IME starting on a row that lost the typing composes into the model at the typing\'s caret', () => {
     const t = setUp()
-    t.editor.forTests.sentInFlight.send(1, 'שו')
+    t.editor.forTests.sentInFlight.send(1, 'שו', '')
     t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
     t.editor.forTests.onCompositionStart()
     expect(t.editor.forTests.compositionStart()).toMatchObject({ places: [{ block: 1, offset: 2, inModel: true }, { block: 1, offset: 2, inModel: true }], selected: null })
@@ -311,7 +330,7 @@ describe('typing in flight, wired into the editor', () => {
     const long = 'א'.repeat(200_000)
     root.textContent = long
     await Promise.resolve()                       // the mutation observer's record of that redraw
-    t.editor.forTests.sentInFlight.send(1, long)
+    t.editor.forTests.sentInFlight.send(1, long, '')
     t.editor.forTests.setTypedCaret({ block: 1, offset: long.length })
     expect(t.editor.forTests.lostTypingCaret()).toBeNull()       // the first check reads it once and settles
     domText.mockClear()      // counted, not timed: a clock says how busy the machine is
@@ -329,7 +348,7 @@ describe('typing in flight, wired into the editor', () => {
     const t = setUp()
     const root = document.querySelector('[data-index="1"] p')!
     root.textContent = 'שו'
-    t.editor.forTests.sentInFlight.send(1, 'שו')
+    t.editor.forTests.sentInFlight.send(1, 'שו', '')
     t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
     expect(t.editor.forTests.lostTypingCaret()).toBeNull()          // read once: the row shows the typing
     ;(root.firstChild as Text).data = 'x'                            // the drawing changes in place (no node replaced)
@@ -339,7 +358,7 @@ describe('typing in flight, wired into the editor', () => {
     ;(root.firstChild as Text).data = 'שו'
     expect(t.editor.forTests.lostTypingCaret()).toBeNull()
     // a new truth (another flight) with the row untouched: read again, not taken from the fast path
-    t.editor.forTests.sentInFlight.send(1, 'שוב')
+    t.editor.forTests.sentInFlight.send(1, 'שוב', '')
     expect(t.editor.forTests.lostTypingCaret()).toEqual({ block: 1, offset: 2 })
     t.stop()
   })
@@ -366,7 +385,7 @@ describe('typing in flight, wired into the editor', () => {
 
   it('an IME that started on a row that lost the typing ends in one model edit at the typing\'s caret, the row fetched again', async () => {
     const t = setUp()
-    t.editor.forTests.sentInFlight.send(1, 'שו')
+    t.editor.forTests.sentInFlight.send(1, 'שו', '')
     t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
     t.editor.forTests.onCompositionStart()
     t.session.edit.mockClear()

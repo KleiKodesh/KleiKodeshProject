@@ -26,7 +26,7 @@ function setUp(blocks: string[], { paged = false, kinds = {} as Record<number, s
   const session = {
     filePath: 'x.docx', edit: vi.fn(() => new Promise(() => {})), drawLocally: vi.fn(),
     paragraphText: vi.fn(async (block: number) => domText(roots[block]!)), knownText: () => undefined,
-    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(),
+    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
   }
   const fastDocument = {

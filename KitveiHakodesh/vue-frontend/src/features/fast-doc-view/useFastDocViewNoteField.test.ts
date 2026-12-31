@@ -6,9 +6,12 @@ const showToast = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/useToast', () => ({ showToast }))
 
 import { domPosition, domText } from '@/features/notebooks/notebookDomText'
-import type { FastDocViewNoteEdit } from '@/webview-host/notebooksApi'
+import { COPY_ID_TYPE } from './fastDocViewClipboardWriting'
+import type { FastDocViewNoteEdit, FastDocViewSelectionCopy } from '@/webview-host/notebooksApi'
 import { THING } from '@/features/notebooks/notebookDomText'
 import { placeAfterChange } from './fastDocViewNoteText'
+import { RefusedEdit } from './fastDocViewEditing'
+import { COPIED, installTestClipboard } from './testClipboard'
 import { useFastDocViewNoteField, type NoteContent, type NoteRange } from './useFastDocViewNoteField'
 
 const FIELD = '\uFFFC'
@@ -29,11 +32,12 @@ function open(...paragraphs: [string, string | null][]) {
   document.body.append(element)
   const content: NoteContent = { html: paragraphs.map(([html]) => `<p dir="ltr">${html}</p>`).join(''), paragraphs: paragraphs.map(([, text]) => text) }
   const sent: FastDocViewNoteEdit[][] = []
+  const copied = vi.fn(async (_range: NoteRange, _shownFields: string[][]): Promise<FastDocViewSelectionCopy> => COPIED)
   scope = effectScope()
   const model = scope.run(() => useFastDocViewNoteField({
     field: ref(element), content, prepareHtml: (html) => html,
     send: async (edits) => { sent.push(edits); return true },
-    undo: async () => null, read: async () => content, gone: () => {}, changed: () => {},
+    copy: copied, undo: async () => null, read: async () => content, gone: () => {}, changed: () => {},
   }))!
   model.draw()
   const paragraph = (index: number) => element.children[index] as HTMLElement
@@ -51,9 +55,65 @@ function open(...paragraphs: [string, string | null][]) {
     return !event.defaultPrevented
   }
   const made = () => vi.waitFor(() => expect(sent.length).toBe(1), 2000)
-  return { model, element, paragraph, select, press, sent, made }
+  return { model, element, paragraph, select, press, sent, made, copied }
 }
 const replace = (block: number, offset: number, endBlock: number, endOffset: number, ...lines: string[]) => ({ action: 'replace', block, offset, endBlock, endOffset, lines })
+
+describe('copy and cut: the service gives both, as of the text', () => {
+  const event = (t: ReturnType<typeof open>, type: 'copy' | 'cut') => {
+    const pressed = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clipboardData: { setData: vi.fn() } })
+    t.element.dispatchEvent(pressed)
+    return pressed
+  }
+
+  it('a part of one paragraph: its drawn letters at the key, then the service\'s; a cut takes it out after that', async () => {
+    for (const type of ['copy', 'cut'] as const) {
+      const clipboard = installTestClipboard(), t = open([`${mark}one two`, 'one two'])
+      t.select(0, 4, 0, 7)
+      const pressed = event(t, type)
+      expect(pressed.defaultPrevented).toBe(true)
+      expect(pressed.clipboardData.setData.mock.calls).toEqual([[COPY_ID_TYPE, expect.any(String)], ['text/plain', 'two']])
+      expect(clipboard.write).toHaveBeenCalledTimes(1)
+      await vi.waitFor(() => expect(clipboard.html).toEqual([COPIED.html]))
+      expect(t.copied.mock.calls[0]![0]).toEqual([expect.objectContaining({ paragraph: 0, offset: 4 }), expect.objectContaining({ paragraph: 0, offset: 7 })])
+      if (type === 'cut') { await t.made(); expect(t.sent).toEqual([[replace(0, 4, 0, 7, '')]]) }
+      else { await new Promise((resolve) => setTimeout(resolve, 5)); expect(t.sent).toEqual([]) }
+      scope!.stop()
+    }
+  })
+
+  it('typing not sent yet goes first; nothing selected: the browser\'s', async () => {
+    installTestClipboard()
+    const t = open(['one two', 'one two'])
+    t.select(0, 1)
+    expect(event(t, 'copy').defaultPrevented).toBe(false)
+    expect(t.press('insertText', 'x')).toBe(true)
+    ;(t.paragraph(0).firstChild as Text).insertData(1, 'x')
+    t.element.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: 'x', bubbles: true }))
+    t.select(0, 0, 0, 4)
+    t.copied.mockImplementation(async () => { expect(t.sent).toEqual([[replace(0, 1, 0, 1, 'x')]]); return COPIED })
+    expect(await t.model.copy()).toBe(true)
+  })
+
+  it('what fields show goes along; the service does not model the paragraph: a copy has its drawn letters, a cut is not made and told', async () => {
+    const clipboard = installTestClipboard(), t = open([`page ${page} end`, `page ${FIELD} end`], ['more', 'more'])
+    t.select(0, 0, 1, 2)
+    await t.model.copy()
+    expect(t.copied.mock.calls[0]![1]).toEqual([['#'], []])
+    t.copied.mockRejectedValue(new RefusedEdit())
+    t.select(1, 0, 1, 2)
+    const isTold = await t.model.cut()
+    expect([isTold, t.sent, showToast.mock.calls.length, clipboard.html]).toEqual([false, [], 1, [COPIED.html]])
+  })
+
+  it('the clipboard not given: a cut is not made', async () => {
+    installTestClipboard(async () => { throw new Error('Document is not focused.') })
+    const t = open(['one two', 'one two'])
+    t.select(0, 0, 0, 3)
+    expect(await t.model.cut()).toBe(false)
+    expect([t.sent, showToast.mock.calls.length]).toEqual([[], 1])
+  })
+})
 
 const PICTURE = '<img src="" alt="" data-place>', CONTROL = '<fdv-place><span>in</span></fdv-place>'
 describe('beside what has a place and no letter', () => {

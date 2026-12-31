@@ -30,7 +30,7 @@ export function useFastDocViewPagedEditing(options: {
   /** The Pages view's scrolling element (null while the continuous view shows, or before the pages opened). */
   host: Ref<HTMLElement | null>
   /** The editor: its caret put back after a page is drawn again; a block with typing not sent keeps its copy. */
-  editor: () => { keepCaret(): void; caretShown(): void; isBlockHeld(index: number): boolean; composedBlock(): number | null; composedRoot(): Element | null; typedText(): { block: number; text: string; root: HTMLElement | null } | null } | null
+  editor: () => { keepCaret(): void; caretShown(): void; isBlockHeld(index: number): boolean; composedBlock(): number | null; composedRoot(): Element | null; typedCopy(): { block: number; text: string; root: HTMLElement } | null } | null
   /** The Pages view, told of every block change. */
   pages: () => {
     blocksChanged(first: number, oldLast: number, newLast: number, reach: PagedEditReach, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown>
@@ -268,19 +268,20 @@ export function useFastDocViewPagedEditing(options: {
   }
 
   /**
-   * A page drawn to replace one still shown (PagedView keeps a replaced page until its replacement is filled): keys typed
-   * into the old page's copy meanwhile are not in the new one (drawn from the cache). The old copy that shows the typing
-   * goes into the new page in its place - the text the user typed into stays drawn, as VS Code never redraws a line from
-   * anything but the model's current text (viewLayer.ts renderLine reads the view model at render time).
+   * A page drawn anew (in place of one still shown, or block by block in the one that stands): keys typed into the old copy of a paragraph may not be in
+   * the new one, drawn from what was read before them: till the letters are in the file, and after it till the paragraph is read again. The old copy that shows what the
+   * paragraph says now goes there in its place - the text the user typed into stays drawn, as VS Code never redraws a line from
+   * anything but the model's current text (viewLine.ts ViewLine.renderLine reads the view model at render time). Else the paragraph is drawn without its letters for a frame
+   * or two, the selection falls to its start, and a Shift+arrow pressed then goes on from there into the paragraph before.
    */
   function adoptTypedCopy(page: HTMLElement): void {
-    const typed = options.editor()?.typedText()
+    const typed = options.editor()?.typedCopy()
     if (!typed) return
     const fresh = page.querySelectorAll<HTMLElement>(`.paged-block[data-block="${typed.block}"]`)
     if (fresh.length !== 1 || domText(fresh[0]!) === typed.text) return
     // the copy typed into last: out of the document (its page taken out) or in a page being replaced, and showing the typing
     const old = typed.root
-    if (!old || old === fresh[0] || old.dataset.block !== String(typed.block) || domText(old) !== typed.text) return
+    if (old === fresh[0] || old.dataset.block !== String(typed.block) || domText(old) !== typed.text) return
     if (old.isConnected && !old.closest('.paged-page[data-retiring]')) return
     // moving a node out of the document and back drops a selection inside it (the DOM collapses it to the parent): the
     // caret the user is typing at is put back on the same text nodes, which move with the copy

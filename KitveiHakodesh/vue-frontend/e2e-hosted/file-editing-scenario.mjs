@@ -828,14 +828,14 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await d.keepCopied()
       const saved = () => readDocx(file)
       const links = (xml) => (xml.match(/<w:hyperlink\b/g) ?? []).length
-      // a clipboard that refuses: drawn as cut meanwhile, then the text is there again, in the page and in the file, and what was typed meanwhile after it
+      // a clipboard that refuses (asked in the key, which draws the cut as well: looked at once the key is over): drawn as cut meanwhile, then the text is there again, in the page and in the file, and what was typed meanwhile after it
       await d.selectDrawn(first, 5, 'השורה השנייה')
-      await page.evaluate(() => { const { clipboard } = navigator, { write, writeText } = clipboard, refuse = () => { window.__shownAtCopy = document.body.innerText; return new Promise((_, no) => setTimeout(() => no(new Error('refused by the check')), 400)) }
+      await page.evaluate(() => { const { clipboard } = navigator, { write, writeText } = clipboard, refuse = () => { setTimeout(() => { window.__shownAtCopy = document.body.innerText }, 0); return new Promise((_, no) => setTimeout(() => no(new Error('refused by the check')), 400)) }
         window.__takeCopies = () => Object.assign(clipboard, { write, writeText }); Object.assign(clipboard, { write: refuse, writeText: refuse }) })
       await page.keyboard.press('Control+x')
       await page.keyboard.type('חד')
       await waitFor('the clipboard asked', () => page.evaluate(() => window.__shownAtCopy !== undefined), 15_000)
-      must(!(await page.evaluate(() => window.__shownAtCopy)).includes('השנייה'), 'the cut was not drawn before the clipboard was asked')
+      must(!(await page.evaluate(() => window.__shownAtCopy)).includes('השנייה'), 'the cut was not drawn in its key')
       await waitFor('the text drawn again', async () => (await d.shownText()).includes('השורה השנייה') && (await d.shownText()).includes(first), 20_000)
       await page.evaluate(() => window.__takeCopies())
       await d.idle()

@@ -58,6 +58,7 @@ import FastDocViewDetailsDialog from './FastDocViewDetailsDialog.vue'
 import FastDocViewInlineNoteEditor from './FastDocViewInlineNoteEditor.vue'
 import { noteParagraphOf, withNoteTyping } from './fastDocViewNoteTyping'
 import type { NoteContent, NoteRange } from './useFastDocViewNoteField'
+import { sidesOfRange } from './fastDocViewNoteText'
 import { moveNotes } from './fastDocViewEditReach'
 import FastDocViewHeaderControls from './FastDocViewHeaderControls.vue'
 import { drawnCaretBox } from './fastDocViewCaretLines'
@@ -2160,6 +2161,10 @@ const noteFieldOf = (note: EditedPart) => ({
   send: (edits: FastDocViewNoteEdit[]) => sendToNote(note, () => isStory(note)
     ? editor!.editBesideText(() => ({ action: 'headerFooterText', block: note.block, partName: note.partName, noteEdits: edits }))
     : editor!.editNote(() => ({ block: note.block, ordinal: note.ordinal, noteId: note.noteId, noteKind: note.kind }), edits)),
+  copy: ([start, end]: NoteRange, shownFields: string[][]) => sendToNote(note, () => editor!.copyBesideText(() => props.editing!.selectionCopy(start.paragraph, start.offset, end.paragraph, end.offset, {
+    ...sidesOfRange(start, end),
+    story: { ...(isStory(note) ? { partName: note.partName } : { block: note.block, ordinal: note.ordinal, noteId: note.noteId, noteKind: note.kind }), shownFields },
+  }))),
   undo: async (redo: boolean, steps: number) => {
     const undone = await editor!.undoInNote(redo, steps)
     return undone && isStory(note) && undone.headerStories?.length === 1 && undone.headerStories[0] === note.noteId ? storySelectionOf(undone) : null

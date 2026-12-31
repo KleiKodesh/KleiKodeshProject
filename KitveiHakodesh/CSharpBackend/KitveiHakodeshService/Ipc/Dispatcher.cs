@@ -262,13 +262,8 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.HeaderFooterText(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewHeaderFooterTextArgs>(req.Args))));
                 case "fastDocViewHeaderFooterState":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.HeaderFooterState(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewHeaderFooterStateArgs>(req.Args))));
-                case "fastDocViewSelectionHtml":
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SelectionHtml(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSelectionTextArgs>(req.Args))));
-                case "fastDocViewSelectionText":
-                {
-                    var a = MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSelectionTextArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SelectionText(a)));
-                }
+                case "fastDocViewSelectionCopy":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SelectionCopy(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSelectionCopyArgs>(req.Args))));
                 case "fastDocViewSaveEditsAsCopy":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SaveEditsAsCopy(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSaveCopyArgs>(req.Args))));
                 case "fastDocViewSaveEdits":

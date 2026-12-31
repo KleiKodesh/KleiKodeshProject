@@ -14,3 +14,19 @@ it('a command on the text reaches the editor with all it was given', () => {
   expect(applyRunFormat).toHaveBeenCalledWith(target, { bold: true })
   expect(clearFormatting).toHaveBeenCalledWith(target, true)
 })
+
+it('a command that waits its turn acts where its key was pressed, though a note opened or closed since', () => {
+  const queue: (() => void)[] = [], target = { selected: null, places: [{ block: 0, offset: 1 }, { block: 0, offset: 3 }] }
+  const body = { commandInTurn: (command: () => void) => { queue.push(command) }, captureFormatTarget: () => target, applyRunFormat: vi.fn(), selectionLooks: () => 'the text\'s' }
+  const field = { selection: () => [{ paragraph: 0, offset: 0 }, { paragraph: 0, offset: 1 }], applyRunFormat: vi.fn(), looks: () => 'the note\'s' }
+  let note: typeof field | null = null
+  const typing = withNoteTyping(body as never, () => note as never), looks: unknown[] = []
+  const bold = () => { looks.push(typing.selectionLooks()); typing.applyRunFormat(typing.captureFormatTarget(), { bold: true }) }
+  typing.commandInTurn(bold)
+  note = field
+  queue.shift()!()
+  expect([looks, body.applyRunFormat.mock.calls, field.applyRunFormat.mock.calls]).toEqual([['the text\'s'], [[target, { bold: true }]], []])
+  // (after it the note is asked again: its own commands do not wait)
+  typing.commandInTurn(bold)
+  expect([looks[1], queue.length, field.applyRunFormat.mock.calls.length]).toEqual(['the note\'s', 0, 1])
+})

@@ -16,7 +16,7 @@ import { useWhenInputRests } from './useWhenInputRests'
 import { selectedText } from './fastDocViewSelectedDrawing'
 
 export type FastDocViewFormatEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
-  'captureFormatTarget' | 'pendingFormatHere' | 'caretFormatVersion' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
+  'captureFormatTarget' | 'commandInTurn' | 'pendingFormatHere' | 'caretFormatVersion' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
 
 /** The last colour / highlight used, for every notebook of the session (as Word's split buttons). */
 export const lastColor = ref('C00000')
@@ -104,7 +104,9 @@ export function useFastDocViewFormatting(options: {
    * bindings.cxx SfxBindings::Invalidate, TIMEOUT_FIRST). Sooner it asks for a frame, and till that one is drawn Chromium holds the service's answer back (serviceReplyBuffer.ts): bold by
    * Ctrl+B was drawn a frame late for its button's sake.
    */
-  const isInKey = () => hostWindow.event?.type === 'keydown'
+  const isInKey = () => isKeysCommand || hostWindow.event?.type === 'keydown'
+  /** A key's command runs, maybe in its turn after the key (commandInTurn). */
+  let isKeysCommand = false
   const KEY_SHOWN_AFTER_MS = 50
   function showSentNow(format: FastDocViewRunFormat) {
     refreshLooks()
@@ -352,7 +354,10 @@ export function useFastDocViewFormatting(options: {
     if (!id) return
     event.preventDefault()
     event.stopPropagation()
-    ACTIONS[id]()
+    editor.commandInTurn(() => {
+      isKeysCommand = true
+      try { ACTIONS[id]() } finally { isKeysCommand = false }
+    })
   }, { capture: true })
 
   /** "Bold (Ctrl+B)" for a tooltip. */
@@ -361,10 +366,13 @@ export function useFastDocViewFormatting(options: {
     return keys ? `${label} (${keys})` : label
   }
 
+  /** The ribbon's button, as its key (VS Code: a menu, a button and a key run one command, editorExtensions.ts Command.runCommand). */
+  const inTurn = <A extends unknown[]>(command: (...args: A) => void) => (...args: A) => editor.commandInTurn(() => command(...args))
   return {
-    runLooks, runLooksNow, captureTarget: () => editor.captureFormatTarget(), looks, paragraphStyle, lastColor, lastHighlight, toggle, applyColor, applyHighlight,
-    applyFontSize, applyStyle, clearFormatting, withKeys, toggleStrike, toggleVertAlign, applyUnderlineStyle, applyFontName, growFont, changeCase,
-    cycleCase, openFontDialog,
+    runLooks, runLooksNow, captureTarget: () => editor.captureFormatTarget(), looks, paragraphStyle, lastColor, lastHighlight, withKeys,
+    toggle: inTurn(toggle), applyColor: inTurn(applyColor), applyHighlight: inTurn(applyHighlight), applyFontSize: inTurn(applyFontSize), applyStyle: inTurn(applyStyle),
+    clearFormatting: inTurn(clearFormatting), toggleStrike: inTurn(toggleStrike), toggleVertAlign: inTurn(toggleVertAlign), applyUnderlineStyle: inTurn(applyUnderlineStyle),
+    applyFontName: inTurn(applyFontName), growFont: inTurn(growFont), changeCase: inTurn(changeCase), cycleCase: inTurn(cycleCase), openFontDialog: inTurn(openFontDialog),
   }
 }
 

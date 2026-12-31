@@ -152,6 +152,8 @@ onBeforeUnmount(() => { if (visible.value) trackContextMenuOpen(false) })
 // Saved selection range at the time the menu opened — restored before executing
 // any action so that copy operations can read the user's original text selection.
 let _savedRange: Range | null = null
+/** It was selected from its end: a range alone does not tell. */
+let _isBackward = false
 const hasSelection = ref(false)
 
 const hostWindow = useHostWindow()
@@ -160,6 +162,7 @@ function saveSelection(): void {
   const sel = hostWindow.getSelection()
   if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
     _savedRange = sel.getRangeAt(0).cloneRange()
+    _isBackward = sel.focusNode === _savedRange.startContainer && sel.focusOffset === _savedRange.startOffset
   } else {
     _savedRange = null
   }
@@ -170,8 +173,9 @@ function restoreSelection(): void {
   if (!_savedRange) return
   const sel = hostWindow.getSelection()
   if (!sel) return
-  sel.removeAllRanges()
-  sel.addRange(_savedRange)
+  const { startContainer, startOffset, endContainer, endOffset } = _savedRange
+  if (_isBackward) sel.setBaseAndExtent(endContainer, endOffset, startContainer, startOffset)
+  else sel.setBaseAndExtent(startContainer, startOffset, endContainer, endOffset)
 }
 
 
