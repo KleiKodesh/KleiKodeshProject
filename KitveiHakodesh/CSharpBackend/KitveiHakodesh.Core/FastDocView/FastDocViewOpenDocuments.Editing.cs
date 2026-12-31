@@ -1502,7 +1502,9 @@ public sealed partial class FastDocViewOpenDocuments
     public FastDocViewEditHistory EditHistory(FastDocViewEditHistoryArgs args) =>
         Use(args.DocumentId, document =>
         {
-            (DocxEditStep[] undo, DocxEditStep[] redo) = Editable(document).EditSteps(MaxListedSteps);
+            DocxWindowedDocument docx = Editable(document);
+            docx.ThrowIfChangedOutsideUnedited();      // as every edit: the page opens the file again
+            (DocxEditStep[] undo, DocxEditStep[] redo) = docx.EditSteps(MaxListedSteps);
             return new FastDocViewEditHistory { Undo = Array.ConvertAll(undo, Listed), Redo = Array.ConvertAll(redo, Listed) };
 
             static FastDocViewEditStep Listed(DocxEditStep step) => new() { Kind = step.Kind.ToString(), Text = step.Text ?? "" };

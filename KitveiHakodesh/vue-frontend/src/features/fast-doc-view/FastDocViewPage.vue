@@ -96,6 +96,7 @@ import { useFastDocViewBlockHtml } from './useFastDocViewBlockHtml'
 import PagedThumbnails from '@/components/pagedView/PagedThumbnails.vue'
 import IconPdfThumbnails from '@/features/pdf-reader/icons/IconPdfThumbnails.vue'
 import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
+import { useFastDocViewFileWatch } from './useFastDocViewFileWatch'
 import { useFastDocViewPictures } from './useFastDocViewPictures'
 import { isSavedForFile } from './fastDocViewFileKey'
 import { isDefaultLook, lookAsTabState, openingLook, type FastDocViewLook } from './fastDocViewDefaultView'
@@ -155,6 +156,7 @@ const fastDocument = useFastDocViewDocument({
   api: fastDocViewApi,
   // editing mode: the copy's owner brings a lost copy back; a block with typing not sent, or a format not in the file yet, keeps its drawing
   recoverCopy: props.editing ? (documentId) => props.editing!.recoverCopy(documentId) : undefined,
+  readerBlock: () => (pagesView.value ? pagedView.value?.topBlock() : renderedRange.value.end) ?? 0,
   hostWindow: () => hostWindow,
   isBlockHeld: (index) => !!editor && (editor.isBlockHeld(index) || editor.isFormatAhead(index)),
   shownRange: () => { const { start, end } = renderedRange.value; return end > start ? [start, end] : null },
@@ -166,6 +168,13 @@ const fastDocument = useFastDocViewDocument({
     for (const block of editor?.selectionEnds() ?? []) ranges.push([block, block + 1])
     return ranges
   },
+})
+
+useFastDocViewFileWatch({
+  api: fastDocViewApi,
+  documentId: () => fastDocument.summary.value?.documentId,
+  changed: fastDocument.fileChangedOnDisk,
+  hostWindow,
 })
 
 const { pinnedRowIndexes, selectedRowIndexRange, rowsReplaced: selectionRowsReplaced } = useVirtualizedTextSelection(
@@ -362,6 +371,7 @@ async function togglePagesView() {
   initialIndex.value = block ?? initialIndex.value ?? 0
   initialOffsetPx.value = 0
   initialPagedAnchor.value = null
+  pagedAnchor = null
   pagesView.value = !pagesView.value
   textMoved = false
   await patchTabState({ ...lookAsTabState(shownLook.value), fastDocViewBlockIndex: initialIndex.value, fastDocViewBlockOffset: 0, fastDocViewPagedAnchor: undefined, fastDocViewFile: filePath ?? undefined })
@@ -372,11 +382,19 @@ watch(() => `${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`, (
   initialIndex.value = pagedView.value?.topBlock() ?? initialIndex.value
   initialPagedAnchor.value = null
 }, { flush: 'pre' })
+/** The file opened again remounts it too: at the very place it was. */
+watch(fastDocument.openedTimes, () => {
+  if (!pagesView.value || !pagedView.value || !pagedAnchor) return
+  initialIndex.value = pagedAnchor.block
+  initialPagedAnchor.value = pagedAnchor
+}, { flush: 'sync' })
+/** The place last told by the Pages view shown. */
+let pagedAnchor: { block: number; offset: number; delta: number } | null = null
 /** The pages' exact reading position is the tab's (its block is the continuous view's too: that view opens there). */
 let unsavedAnchor: { block: number; offset: number; delta: number } | null = null
 const savePagedPositionSoon = useDebounceFn(() => savePagedPosition(), 400)
 function onPagedPosition(anchor: { block: number; offset: number; delta: number }) {
-  unsavedAnchor = anchor
+  unsavedAnchor = pagedAnchor = anchor
   void savePagedPositionSoon()
 }
 /** Also as the tab leaves the page (registerPositionCapture): synchronous, inside the navigation, and nothing is left to save after it. */

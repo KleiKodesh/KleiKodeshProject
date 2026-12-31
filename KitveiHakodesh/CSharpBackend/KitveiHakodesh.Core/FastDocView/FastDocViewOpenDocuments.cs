@@ -483,6 +483,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         _versions.TryRemove(documentId, out _);
         _compiledQueries.TryRemove(documentId, out _);
         _documents.Close(documentId);
+        StopWatching(documentId);
     }
 
     /// <summary>Runs work the page can stop by <paramref name="id"/> (<see cref="CancelOpen"/>): an open, a Replace All.</summary>

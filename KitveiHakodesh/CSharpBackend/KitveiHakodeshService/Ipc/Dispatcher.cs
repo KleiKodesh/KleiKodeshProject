@@ -83,7 +83,7 @@ public sealed class Dispatcher(
         "ping" or "getHttpPort" or "registerOwner" or "releaseOwner" or "stopIfUnowned"
         or "getSeforimDbPath" or "getFtsIndexFolder" or "getUpdateStatus"
         or "ftsIndexingStatus" or "catalogTocStatus" or "localFileIndexStatus" or "hbDownloadProgress"
-        or "indexBuildReasons" or "seforimLibraryDownloadStatus" or "localFileConversionProgress";
+        or "indexBuildReasons" or "seforimLibraryDownloadStatus" or "localFileConversionProgress" or "fastDocViewWatch";
 
     /// <param name="clientGone">Completes when the asking client closes its connection (or the token cancels); null when not known.</param>
     public async Task<byte[]> DispatchAsync(byte[] request, CancellationToken ct, Func<CancellationToken, Task>? clientGone = null)
@@ -424,6 +424,11 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<FastDocViewScanArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Scan(a.DocumentId, a.Blocks, a.SectionsVersion)));
+                }
+                case "fastDocViewWatch":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewWatchArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await fastDocViewDocuments.WatchFile(a.DocumentId, a.Seen, ct).ConfigureAwait(false)));
                 }
                 case "fastDocViewProperties":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Properties(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));

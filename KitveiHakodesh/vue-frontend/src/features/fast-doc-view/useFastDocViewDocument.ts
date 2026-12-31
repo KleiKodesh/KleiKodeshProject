@@ -71,6 +71,8 @@ export interface FastDocViewDocumentOptions {
    * its own - it follows the copy the owner then holds.
    */
   recoverCopy?: (documentId: string) => Promise<void>
+  /** The last block the reader sees or needs: a file opened again is shown once it is known that far. */
+  readerBlock?: () => number
   /** Editing mode: a block the editor holds (typing drawn and not sent yet) keeps its drawing when fetched again. */
   isBlockHeld?: (index: number) => boolean
   /** The window the view is in (its timers run on that window's clock). */
@@ -291,20 +293,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       acquired = await openInService(path)
       if (generation !== openGeneration) return
       // the handle's summary, which these scans feed: a save by another holder meanwhile (a new id) is followed too
-      const reachIndex = openOptions.reachIndex ?? 0
-      while (!acquired.summary.isIndexComplete && acquired.summary.knownBlockCount <= reachIndex) {
-        scannedId = acquired.documentId
-        let state
-        try {
-          state = await api.scan(scannedId, FAST_DOC_VIEW_INDEX_BLOCKS_PER_SCAN, acquired.summary.sectionsVersion)
-        } catch (caught) {
-          // the copy was saved under a new id while this scan ran: the old id's error is stale, scan the new one
-          if (generation === openGeneration && acquired.documentId !== scannedId) continue
-          throw caught
-        }
-        if (generation !== openGeneration) return
-        if (acquired.documentId === scannedId) acquired.noteScanState(state)
-      }
+      if (!await scanTo(acquired, openOptions.reachIndex ?? 0, generation, (id) => { scannedId = id })) return
       showCopy(acquired, acquired.summary, generation)
       acquired = null
     } catch (caught) {
@@ -323,6 +312,25 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       void acquired?.release().catch(logged('useFastDocViewDocument: api.close'))
       if (generation === openGeneration) isLoading.value = false
     }
+  }
+
+  /** Scans `held` until block `reachIndex` is known. False: another open replaced this one. */
+  async function scanTo(held: SharedOpenHandle, reachIndex: number, generation: number, scans?: (documentId: string) => void): Promise<boolean> {
+    while (!held.summary.isIndexComplete && held.summary.knownBlockCount <= reachIndex) {
+      const scannedId = held.documentId
+      scans?.(scannedId)
+      let state
+      try {
+        state = await api.scan(scannedId, FAST_DOC_VIEW_INDEX_BLOCKS_PER_SCAN, held.summary.sectionsVersion)
+      } catch (caught) {
+        // the copy was saved under a new id while this scan ran: the old id's error is stale, scan the new one
+        if (generation === openGeneration && held.documentId !== scannedId) continue
+        throw caught
+      }
+      if (generation !== openGeneration) return false
+      if (held.documentId === scannedId) held.noteScanState(state)
+    }
+    return true
   }
 
   /** `held` becomes the copy shown, with `shown` (its summary, maybe scanned further); the outline loads, the index keeps building. */
@@ -751,7 +759,9 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     isIndexComplete.value = opened.isIndexComplete
     // The margins come with the open reply, so the first paint already has them (no jump).
     if (opened.sections?.length) sections.value = opened.sections
-    cache.clear()
+    // Opened again: what is drawn stays until its new text comes, so the rows keep their heights and the reader the place.
+    cache.splice(opened.blockCount, Number.MAX_SAFE_INTEGER, opened.blockCount - 1)
+    cache.markStaleWhere(() => true)
   }
 
   async function loadOutline(documentId: string, generation: number) {
@@ -879,10 +889,13 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         const stale = copy
         stale?.retire()
         const opened = await openInService(path)
-        if (generation !== openGeneration) {
-          void opened.release().catch(logged('useFastDocViewDocument: api.close'))
-          return
+        let isKnown = false
+        try {
+          isKnown = generation === openGeneration && await scanTo(opened, options.readerBlock?.() ?? 0, generation)
+        } finally {
+          if (!isKnown) void opened.release().catch(logged('useFastDocViewDocument: api.close'))
         }
+        if (!isKnown) return
         if (copy === stale) {
           stopFollowingCopy?.()
           stopFollowingCopy = null
@@ -933,6 +946,14 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (!documentId || summary.value?.documentId !== documentId) return true   // already reopened or replaced
     await reopenOrShowFailure()
     return true
+  }
+
+  /** The file of `documentId` was changed by another program (useFastDocViewFileWatch): opened again. A notebook's own save changes the
+   * file too, before its new id is told here: whoever edits the copy finishes first, and an id no longer shown is no news. */
+  async function fileChangedOnDisk(documentId: string): Promise<void> {
+    await copy?.changesTold()
+    if (reopening) await reopening.catch(() => {})
+    if (summary.value?.documentId === documentId) await reopenOrShowFailure()
   }
 
   /**
@@ -1511,6 +1532,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     /** Names this view's own drawn edits in their content changes (the editor sends it with them). */
     origin,
     reopenIfSourceChanged,
+    fileChangedOnDisk,
     /** For tests and diagnostics: how many blocks are held. */
     cachedBlockCount: () => cache.size,
   }

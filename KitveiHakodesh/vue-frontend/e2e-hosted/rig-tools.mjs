@@ -20,6 +20,7 @@ import { runJustifiedBreak } from './justified-break-scenario.mjs'
 import { runLargeReply } from './large-reply-scenario.mjs'
 import { runCellSelection } from './cell-selection-scenario.mjs'
 import { runHeaderFooter } from './header-footer-scenario.mjs'
+import { runFileWatch } from './file-watch-scenario.mjs'
 import { runNarrowColumn } from './narrow-column-scenario.mjs'
 
 /** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` for a window of its own (`connector` below, windows-of-app.mjs); on Linux also `localFileHost` (run-linux-rig.mjs). */
@@ -40,6 +41,7 @@ export const EDITOR_SCENARIOS = {
   'justified-break': runJustifiedBreak,
   'large-reply': runLargeReply,
   'narrow-column': runNarrowColumn,
+  'file-watch': runFileWatch,
   'header-footer': runHeaderFooter,
   'cell-selection': runCellSelection,
 }
