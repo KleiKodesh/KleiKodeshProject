@@ -79,6 +79,8 @@ Read on main / master, 2026-12-31: VS Code cursor.ts, clipboard.ts, cursorDelete
 | Step | VS Code / LibreOffice | Ours | Difference and reason |
 |---|---|---|---|
 | Ctrl+B, Ctrl+X, a ribbon button behind an arrow that waits | cursor.ts `_executeEditOperation`: a command reads `getSelections()`, which `_interpretCommandResult` of the one before set in its key | `commandInTurn`: behind anything that may still move the selection (`isSelectionToCome`: a move, a landing, an edit) it runs in its turn and reads the selection then; else at once | the edits are a round trip away. A format or a copy moves nothing (`isStanding`): the next one does not wait for it |
+| The same, an edit before it refused because the text changed meanwhile | none: VS Code runs a command in its key, LibreOffice at once | not made, and told (`refusals`), as a cut and letters typed there | our own choice; no app read has the case |
+| A letter, a selection made by two Shift+arrows and Ctrl+B, a click behind that letter, a letter, all before the first is answered | none: each key is over before the click | the click's place is moved through the first letter by the rule for a tracked place (`caretAfterTextChange`) | our own choice; VS Code has no such moment |
 | What a format leaves selected | `_interpretCommandResult`: the command's own selection, its direction kept | `standingOf`: the model's selection, from the same end (`isPoint`) | same |
 | Shift and arrows over cells, faster than `selectionchange` | crsrsh.cxx `SwCursorShell::UpdateCursor`: the table cursor is made when the key's action ends, and stays with P back in M's cell | `cells.keepEnds` in the key, after the step | same |
 | Ctrl+V behind a copy or cut that waits | clipboard.ts `registerExecCommandImpl`: the copy writes in its key, the paste finds it | the paste takes what that copy will write (`clipboardToCome`); it writes nothing: the clipboard as it was at the paste | same text |
@@ -86,11 +88,25 @@ Read on main / master, 2026-12-31: VS Code cursor.ts, clipboard.ts, cursorDelete
 | The file read again (the service ended, another program saved it) | modelService.ts `updateModel` -> `_computeEdits`: it comes as edits between the lines that are the same at its start and at its end, the cursor is tracked through them | `keepCaretOverReopening`, told by the owner before the file is opened (`opensAgain`): the caret's paragraph is looked for at its old number and at that number moved by as many as there are more now (`sameParagraph`: its own text and one paragraph beside it the same; or both beside it, in a file of as many). No other paragraph is read. Not found, or found twice: no caret (`noCaret`), and a key that would edit is told and types nothing. The caret Chromium puts at the document's start by itself at a key is taken away again (`isCaretPut`) | paragraphs added both above and below it: no caret, where VS Code's cursor would stay (its diff takes all between as one change). The letter pressed when the change is found is not made, and told: it was typed in the file as it was |
 | Ctrl+S behind a letter whose paragraph's text is still read | the model has the letter in its key, a save holds it (textFileEditorModel.ts `doSave`) | the save waits for the edits on their way (`editsDone`) | none |
 
+How long keys wait: the page draws a letter at the key when it knows its paragraph's text. It asks for that text as the caret lands (`knowTextsAhead`), once the row is drawn from the file as it is now, behind the edits
+already queued; a key sooner is made by the service and drawn with its answer. Measured on the Linux rig, 5,000 paragraphs, continuous view, six times each, from the key to the letter in the page (2026-12-31):
+
+| Key after | a click | Ctrl+Home / End |
+|---|---|---|
+| 3-20 ms | 17-30 ms, the first of all 145 | 2-64 ms |
+| 23-31 ms | 2-34 ms | 1-26 ms |
+| 54 ms and more | 2-4 ms | 1-2 ms |
+
+Open bug: Shift+End / Home / up / down (Home and End alone too) behind an edit that waits, then a click before the answer: the move is not made, and told; the user pressed it and would see it made in VS Code, which has no such
+wait (cursorMoveCommands.ts `_moveToLineEnd` works from the model's cursor and the lines it has laid out). Case: a letter, Shift+End, a click in another paragraph, all within some 30 ms of a jump. Such a move is read from
+the drawn lines with the page's own selection, which is the click's by then (`moveInTurn`: only what the text alone tells, `modelMove`, is made behind it). To mend: find the line's end from the drawn row without that
+selection, once the row shows the edit.
+
 Known, a piece of its own: strikethrough, super / subscript, grow / shrink and change case read the browser's own selection (useFastDocViewFormatting.ts `runLooksNow`, `growFont`, `changeCase`,
 `cycleCase`). With a note opened while they waited that selection is the note's: the format goes to the text, but the toggle's direction, the size counted from or the word at a caret can be wrong.
 
-Work: a command that waits is one queued input; a step over a picture reads the caret's one paragraph (`thingsAt`). Nothing follows the document's size.
-Tests: live `keys-in-turn` (each case slowly, held back and 0-30 ms apart, both views), `service-dies` (Linux rig alone).
+Work: a command that waits is one queued input; a step over a picture reads the caret's one paragraph (`thingsAt`), what changed in it since it was drawn worked out once (`MovedInText`). Nothing follows the document's size.
+Tests: live `keys-in-turn` (each case slowly, held back and 0-30 ms apart, both views), `file-changed`, `service-dies` (Linux rig alone).
 
 ## The answer to a click, read in the click's own frame (2026-12-28)
 
