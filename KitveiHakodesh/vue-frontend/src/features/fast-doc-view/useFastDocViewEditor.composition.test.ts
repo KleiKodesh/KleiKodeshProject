@@ -3796,6 +3796,21 @@ describe('a click behind a word the file does not have yet', () => {
     })
 })
 
+it('a caret put with no press or key after a letter typed (a braille display): the row drawn again leaves it there, and the next letter goes there', async () => {
+  const t = setUp(['ABCD', 'EFGH'])
+  t.caretAt(1, 1)
+  typeAtCaret(t, '1')
+  t.caretAt(1, 4)
+  // (as the Pages view draws a page again: the caret's own node goes)
+  getSelection()!.removeAllRanges()
+  t.rootOf(1)!.replaceChildren(document.createTextNode('E1FGH'))
+  t.editor.keepCaret()
+  expect(t.caret()).toEqual({ block: 1, offset: 4 })
+  typeAtCaret(t, '2')
+  await t.idle()
+  expect(t.file()).toEqual(['ABCD', 'E1FG2H'])
+})
+
 describe('letters selected behind a letter the service puts in, then a press elsewhere before it is answered', () => {
   const soon = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms))
   /** The caret in EF|GH, whose text the page has not read: the letter goes by the service, and what is pressed after it waits. */

@@ -2272,8 +2272,21 @@ export function useFastDocViewEditor(options: {
     userMovedCaret(start && end && [start, end])
     selectionRests()
   }
+  /**
+   * The same behind typing the page drew, nothing waiting: what is selected is not where the last key left the caret (`typedCaret`), in a row that shows that key. Else the next drawing of the
+   * row would put the caret back there (keepCaret). VS Code: a selection its text area reports that is not the one it set (textAreaEditContextInput.ts _installSelectionChangeListener).
+   */
+  function noteMoveFromTyping(): void {
+    const at = typedCaret
+    if (!at || isInputWaiting() || dragPointer || compositionStart || virtual || notRenumbered.length > 0 || lostTypingCaret()) return
+    const now = rangeNow()
+    if (!now || ![now.startContainer, now.endContainer].every(isInText)) return
+    const place = placeOf(now.startContainer, now.startOffset)
+    if (place && (!now.collapsed || place.block !== at.block || place.offset !== at.offset)) userMovedCaret()
+  }
   function readSelection(): void {
     noteUntoldMove()
+    noteMoveFromTyping()
     const isFallen = !!virtual && !virtualShown() && hasVirtualFallen(virtual)
     if (isFallen && hostWindow.document.activeElement === host.value) {
       keepVirtual(virtual!)
