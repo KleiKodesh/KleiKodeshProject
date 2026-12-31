@@ -37,7 +37,7 @@ the Pages view of a computer without the Hebrew dictionary keeps some 28 MB for 
    FastDocView.Tests/Program.cs (both lines) and in the pin.
    Then: merge, those two scenarios, branch-check, the six command-speed-* parts beside Monaco (never finished on this tip), land.
    Slower than Monaco still: Pages view lists, numbering, style gallery, formats not drawn at the key; continuous view at the document's end (18 against 14 ms).
-2. **Typing while an edit waits**: app wip/typing-while-undo 1ade7240a (on top of 1). Half done, 7 unit tests fail (start there, then the shortcut listeners, then the keys in turn). List: docs/handoff/2026-12-27/typing-while-undo-faults.md there.
+2. **Typing while an edit waits**: app wip/typing-while-undo 1ade7240a (on top of 1). Half done, 7 unit tests fail (start there, then the shortcut listeners, then the keys in turn). Done since (wip/typing-and-tables); open items: fast-doc-view/NOTES.md, "Commands and buttons behind what waits".
 3. **Tables and paste**: FDV wip/table-bugs de2ff889, app 9f86c1b66 (journal 21). NOTES.md there, last section "HANDOFF of wip/table-bugs".
    Open: the second Shift+arrow after a copy jumps in the Pages view (cause not known).
 4. **Text beside objects**: FDV wip/text-beside bb10c8c8 (version 55). Its docs/handoff-text-beside/HANDOFF.md (delete before landing) has the open list. Next: one decision which sections end on the page, Chromium 131, the reviewer, the long runs.

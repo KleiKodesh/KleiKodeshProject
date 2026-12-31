@@ -56,7 +56,7 @@ Landed 29 Dec: find in selected cells + copy for Word (FDV 31ea924e, app 3d3e2a3
    Then again: those two; docx-package-save on the tip (52459921786 did not run); the six command-speed-* parts (52459965900 cancelled).
    Slower than Monaco still: Pages view lists, numbering, style gallery, formats not drawn at the key; flow at the document's end (18 against 14 ms).
 2. Typing while an edit waits: app wip/typing-while-undo f57bd5010 (on 1's tip). Half done: 7 unit tests fail, the shortcut listeners, no live run yet.
-   List: docs/handoff/2026-12-27/typing-while-undo-faults.md on that branch. On master today, keys within some 20 ms: Ctrl+B then Delete takes the letter before the selection.
+   Done on 2026-12-31 (wip/typing-and-tables); what stays open: fast-doc-view/NOTES.md, "Commands and buttons behind what waits".
 3. Tables and paste: FDV wip/table-bugs 0565e661, app 5be2ea1b4 (journal 21). Reviewer's points: 4 done; 2 and 5 written, not fully run; 1 open: in the Pages view the second
    Shift+arrow after a copy jumped to the paragraph before; 3 stays as Word does it. Then runs, NOTES, review.
    Reviewer's cases for 1 (block "שורה 21", caret after ש; S = Shift+arrow, C copy, X cut, L a letter; 0 and 150 ms apart, with and without a held edit):
