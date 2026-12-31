@@ -167,6 +167,8 @@ export function useFastDocViewEditor(options: EditorOptions) {
 
   /** The DOM selection's range as selectionPlaces read it last. */
   let seenRange: Range | null = null
+  /** The editor put the caret there itself, by the file as it is open now (keepCaretOverReopening). */
+  const isWhereLeft = (place: Place) => !!caretState.lastCaret && !caretState.lastCaret.isLost && samePlace(caretState.lastCaret, place)
   /** The selection's two ends. `keepsDrawing`: to be used later, when their rows may be gone (it reads the ends' whole blocks: not at every selectionchange). */
   function selectionPlaces(keepsDrawing = true): [Place, Place] | null {
     const selection = hostWindow.getSelection()
@@ -177,7 +179,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     if (isCaretAway && range.collapsed && range.startContainer === host.value) return null
     isCaretAway = false
     const start = placeOf(range.startContainer, range.startOffset, keepsDrawing && !range.collapsed)
-    if (start) { const opens = opensOfRow(start.block); if (opens !== opensNow()) start.opens = opens }
+    if (start) { const opens = opensOfRow(start.block); if (opens !== opensNow() && !isWhereLeft(start)) start.opens = opens }
     if (range.collapsed) return start ? [start, { ...start }] : null      // one place, read once
     const end = placeOf(range.endContainer, range.endOffset, keepsDrawing) ?? (start ? bodyEndBefore(range.endContainer) : null)
     return start && end ? [{ ...start, ...(isSelectedBackward() && { isPoint: true }), ...(cells.isOneCell() && { isCell: true }) }, end] : null
