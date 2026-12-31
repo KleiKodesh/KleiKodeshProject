@@ -244,6 +244,11 @@ export function sealDatabase(name: string): void {
   _sealed.add(name)
 }
 
+/** For a store with a handle of its own: whether its database takes no more writes. */
+export function isDatabaseSealed(name: string): boolean {
+  return _sealed.has(name)
+}
+
 /**
  * The value as plain data for IndexedDB. Structured clone rejects Vue proxies ("could not be
  * cloned"), and callers hand in reactive state (refs' arrays, objects, Maps); toRaw unwraps each

@@ -9,7 +9,8 @@ vi.mock('@/utils/persistence', () => ({
   lsKeys: () => [], lsDelete: () => {}, dropDatabase: async (n: string) => { dropped.push(n) },
   sealDatabase: (n: string) => { sealed.push(n) }, sealLocalStorageKeys: () => {},
 }))
-vi.mock('@/stores/recentLocations', () => ({ pruneStoredLibraryLocations: async () => {} }))
+vi.mock('@/stores/recentLocations', () => ({ pruneStoredLibraryLocations: async () => {}, isLibraryDependent: () => false }))
+vi.mock('@/stores/visitHistory', () => ({ pruneLibraryVisits: async () => {} }))
 import { checkAndExecPendingDbSwitchCleanup as start, DB_SWITCH_LS_KEY as FLAG, didStartDuringSwitch, finishDbSwitch } from './dbSwitchCleanup'
 
 // The browser's lock: held = the switching page is alive.

@@ -31,6 +31,7 @@ const AppTitleBarNavDropdown = defineAsyncComponent(() => import('./AppTitleBarN
 const AddressBar = defineAsyncComponent(() => import('./AddressBar.vue'))
 import AppTitleBarTocBreadcrumb from './AppTitleBarTocBreadcrumb.vue'
 import AppTitleBarHistoryButton from './AppTitleBarHistoryButton.vue'
+import VisitHistoryButton from './VisitHistoryButton.vue'
 import WorkspaceSubmenu from './WorkspaceSubmenu.vue'
 const WidgetsDropdown = defineAsyncComponent(() => import('@/features/widgets/WidgetsDropdown.vue'))
 import { IconAppsAddIn20Regular } from '@iconify-prerendered/vue-fluent'
@@ -146,7 +147,7 @@ const searchMode = ref(false)
 
 function enterSearchMode() {
   // The address bar lives inside the header — make sure it's visible first
-  // (Ctrl+H may have hidden it).
+  // (Shift+F9 may have hidden it).
   titleBarVisible.value = true
   searchMode.value = true
   // Opening the box IS the lesson, so this is where the hint retires - whether the
@@ -280,6 +281,15 @@ function toggleAddressBar() {
 
 // Split view: the first pane's bar opens and closes the second pane; the second pane's bar
 // closes it from its right-click menu (splitPaneMenuItems).
+const visitHistory = ref<InstanceType<typeof VisitHistoryButton> | null>(null)
+/** Ctrl+H: the history hangs from its button, so a hidden bar comes back first. */
+function toggleHistory() {
+  titleBarVisible.value = true
+  searchMode.value = false
+  visitHistory.value?.toggle()
+}
+watch(titleBarVisible, (visible) => { if (!visible) visitHistory.value?.close() })
+
 const isSplit = computed(() => !!tabStore.splitPaneOf(pane.activeTabId.value))
 function toggleSplit() {
   const hostId = pane.activeTabId.value
@@ -362,9 +372,10 @@ if (!props.splitPane) useAppTitleBarShortcuts({
   pane,
   titleBarVisible,
   toggleAddressBar,
+  toggleHistory,
   toggleNavDropdown,
   toggleSplit,
-  // Inert while the button is not on screen - hidden by the nav rail taking the bar's buttons over, by Ctrl+H, or by reading
+  // Inert while the button is not on screen - hidden by the nav rail taking the bar's buttons over, by Shift+F9, or by reading
   // mode. The panel positions itself from that button, so with no anchor `place()`
   // bails and the panel mounts invisible at 0,0 - and, because it focuses itself on
   // open, silently swallows the keyboard. Better that the key does nothing.
@@ -471,6 +482,8 @@ ${updateItem.text}` : t('layout.menu')"
     </span>
 
     <div class="bar-end">
+      <!-- Beside the address bar at any width, so it is never folded into the more menu. -->
+      <VisitHistoryButton v-if="!splitPane" ref="visitHistory" />
       <button
         v-if="!splitPane && (isSplit || !barNarrow)"
         class="bar-btn"

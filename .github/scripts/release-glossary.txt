@@ -25,6 +25,7 @@ Measurements (halachic measures) = מידות ושיעורים
 Settings = הגדרות
 Workspaces = סביבות עבודה
 Tabs = לשוניות
+History (the button beside the address bar) = היסטוריה
 Split view = תצוגה מפוצלת
 Sidebar = סרגל צד
 Title bar menu = תפריט ראשי

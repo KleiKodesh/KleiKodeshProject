@@ -28,7 +28,7 @@ beforeEach(() => {
   scope = effectScope()
   scope.run(() => useAppTitleBarShortcuts({
     pane: { activeTabId: computed(() => tabs.activeTabId), activeTab: computed(() => tabs.tabs.find((t) => t.id === tabs.activeTabId)), ...calls } as never,
-    titleBarVisible: ref(true), toggleAddressBar: calls.address, toggleNavDropdown: vi.fn(), toggleWorkspaces: vi.fn(), toggleSplit: vi.fn(),
+    titleBarVisible: ref(true), toggleAddressBar: calls.address, toggleHistory: vi.fn(), toggleNavDropdown: vi.fn(), toggleWorkspaces: vi.fn(), toggleSplit: vi.fn(),
   }))
 })
 afterEach(() => scope.stop())
