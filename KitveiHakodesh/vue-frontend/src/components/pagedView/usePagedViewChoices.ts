@@ -4,7 +4,7 @@
 // dropdown's options and as a row of the toolbar's "more" menu.
 import { computed, h, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { IconAutoFitWidth20Regular, IconPageFit20Regular, IconScaleFit20Regular, IconTextColumnOne20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconAutoFitWidth20Regular, IconPageFit20Regular, IconSave20Regular, IconScaleFit20Regular, IconTextColumnOne20Regular } from '@iconify-prerendered/vue-fluent'
 import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import type { IconDropdownOption } from '@/features/pdf-reader/PdfIconDropdown.vue'
 import type { ContextMenuItem, ContextMenuLeafItem } from '@/components/ContextMenu.vue'
@@ -31,6 +31,8 @@ export interface PagedViewChoicesState {
   icons?: Partial<Record<PagedViewChoice | PagedFit, Component>>
   /** The reader's own flowing view as the first choice: its name and icon. */
   flowChoice: () => { label: string; icon: Component }
+  /** "Set as default" as the menu's last row; greyed out while the view shown is the default already. */
+  makeDefault?: { hint: () => string; isDefault: () => boolean; set: () => void }
 }
 
 const SidewaysRtlIcon = () => h(IconPdfScrollVertical, { style: { transform: 'rotate(90deg)' } })
@@ -81,7 +83,13 @@ export function usePagedViewChoices(state: PagedViewChoicesState) {
   }
   /** The view choices as menu rows (the view button's menu, and the "more" menu's submenu). */
   function viewMenuItems(hide: () => void): ContextMenuLeafItem[] {
-    return viewOptions.value.map((o): ContextMenuLeafItem => ({ type: 'checkbox', icon: o.icon, label: o.label, checked: o.value === viewValue.value, onChange: () => { pickView(o.value); hide() } }))
+    const views = viewOptions.value.map((o): ContextMenuLeafItem => ({ type: 'checkbox', icon: o.icon, label: o.label, checked: o.value === viewValue.value, onChange: () => { pickView(o.value); hide() } }))
+    const { makeDefault } = state
+    if (!makeDefault) return views
+    return [...views, { type: 'separator' }, {
+      label: t('bookView.copy.setDefault'), title: makeDefault.hint(), icon: IconSave20Regular,
+      disabled: makeDefault.isDefault(), action: () => { makeDefault.set(); hide() },
+    }]
   }
   function viewMoreMenuRow(hide: () => void): ContextMenuItem {
     return { type: 'submenu', icon: viewOption.value.icon, label: t('components.pagedView.viewMenu'), items: viewMenuItems(hide) }

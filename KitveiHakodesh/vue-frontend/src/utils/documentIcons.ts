@@ -5,6 +5,7 @@ import {
   IconDocumentGlobe20Regular,
   IconDocument20Regular,
   IconPuzzlePiece20Regular,
+  IconPuzzlePiece20Filled,
   IconHome20Regular,
   IconLibrary20Filled,
   IconBookLetter20Filled,
@@ -20,6 +21,7 @@ import {
   IconDocumentGlobe24Regular,
   IconDocument24Regular,
   IconPuzzlePiece24Regular,
+  IconPuzzlePiece24Filled,
   IconHome24Regular,
   IconLibrary24Filled,
   IconBookLetter24Filled,
@@ -123,7 +125,7 @@ const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   // Sidebar colours: Microsoft 365 / Outlook app colours, with two fixed anchors - library's
   // rust (first) and the classic folder gold (open file). Search: Outlook-blue glass with
   // gold sparkles; HebrewBooks PowerPoint orange; file search orange; user space Fluent
-  // teal; document search To Do blue; websites the add-ins' purple.
+  // teal; document search To Do blue; websites deep violet, the end of the rail's warm - teal - raspberry - violet run.
   library:  { key: 'library',  color: '#B5451B', icon20: IconLibrary20Filled,       icon24: IconLibrary24Filled },
   hbooks:   { key: 'hbooks',   color: '#D35230', icon20: IconHebrewBooks,           icon24: IconHebrewBooks },
   dict:     { key: 'dict',     color: '#7b5ea7', icon20: IconBookLetter20Filled,    icon24: IconBookLetter24Filled },
@@ -134,15 +136,15 @@ const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   folder:   { key: 'folder',   color: '#E3AC2A', icon20: IconFolder20Filled, icon24: IconFolder24Filled },
   userSpace: { key: 'userSpace', color: '#038387', icon20: IconFolderPerson20Filled, icon24: IconFolderPerson24Filled },
   userSpaceSearch: { key: 'userSpaceSearch', color: '#038387', icon20: IconDocumentSearch20Filled, icon24: IconDocumentSearch24Filled },
-  // OneNote purple: the notebooks. Mirrored in the Hebrew UI (rings on the left, as a Hebrew notebook opens).
+  // Raspberry: the notebooks. Mirrored in the Hebrew UI (rings on the left, as a Hebrew notebook opens).
   notebooks: uiLanguage === 'he'
-    ? { key: 'notebooks', color: '#7719AA', icon20: IconNotebookRtl20, icon24: IconNotebookRtl24 }
-    : { key: 'notebooks', color: '#7719AA', icon20: IconNotebook20Filled, icon24: IconNotebook24Filled },
+    ? { key: 'notebooks', color: '#C2396B', icon20: IconNotebookRtl20, icon24: IconNotebookRtl24 }
+    : { key: 'notebooks', color: '#C2396B', icon20: IconNotebook20Filled, icon24: IconNotebook24Filled },
   hbooksSearch: { key: 'hbooksSearch', color: '#D35230', icon20: IconHebrewBooksSearch, icon24: IconHebrewBooksSearch },
   search:   { key: 'search',   color: '',        icon20: IconSearchSparkleCalm, icon24: IconSearchSparkleCalm },
   fileSearch: { key: 'fileSearch', color: '#E07B24', icon20: IconFolderSearch20Filled, icon24: IconFolderSearch24Filled },
-  // The Websites & add-ins page: the add-ins' puzzle piece.
-  websites: { key: 'websites', color: '#7b5ea7', icon20: IconPuzzlePiece20Regular,  icon24: IconPuzzlePiece24Regular },
+  // The Websites & add-ins page: the add-ins' puzzle piece, filled.
+  websites: { key: 'websites', color: '#6F42C1', icon20: IconPuzzlePiece20Filled,   icon24: IconPuzzlePiece24Filled },
   // A website before its own favicon loads, or when it has none.
   globe:    { key: 'globe',    color: '#5B5FC7', icon20: IconGlobe20Filled,          icon24: IconGlobe24Filled },
   // Self-contained multi-colour icon: carries its own fills, takes no colour of its own.
@@ -195,6 +197,8 @@ export function iconKeyForRoute(route: string, isOtzariaAddin = false): Document
       return 'fileSearch'
     case '/user-space':
       return 'userSpace'
+    case '/file-explorer':
+      return 'folder'
     case '/user-space-search':
       return 'userSpaceSearch'
     case '/notebooks':

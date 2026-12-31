@@ -81,49 +81,38 @@
     <Compile Include="Columns\ColumnsViewModel.cs" />
     <Compile Include="Columns\SnapColumns.cs" />
     <!-- Helpers -->
+    <Compile Include="Helpers\NativeDll.cs" />
+    <!-- the patches of Word, one DLL for 32-bit and one for 64-bit Word, built by Native\build.cmd (MsWordPatch word-check.yml) -->
+    <Content Include="Native\WordPatches32.dll">
+      <Link>WordPatches32.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Native\WordPatches64.dll">
+      <Link>WordPatches64.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <None Include="Native\wordpatches.c" />
+    <None Include="Native\hook32.h" />
+    <None Include="Native\hook64.h" />
+    <None Include="Native\build.cmd" />
     <Compile Include="Helpers\RangePageData.cs" />
     <Compile Include="Helpers\ScreenFreeze.cs" />
     <Compile Include="Helpers\UndoRecord.cs" />
     <Compile Include="Helpers\Vsto.cs" />
     <Compile Include="HangingWindowPatch\HangingWindowFix.cs" />
-    <Content Include="HangingWindowPatch\native\hangwin.dll">
-      <Link>hangwin.dll</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
     <None Include="HangingWindowPatch\native\hangwin.c" />
-    <None Include="HangingWindowPatch\native\build.cmd" />
     <Compile Include="CenterLastLinePatch\CenterLastLineFix.cs" />
-    <Content Include="CenterLastLinePatch\native\centerlast.dll">
-      <Link>centerlast.dll</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
     <None Include="CenterLastLinePatch\native\centerlast.c" />
-    <None Include="CenterLastLinePatch\native\build.cmd" />
     <Compile Include="HebrewNumbering\HebrewNumberingFix.cs" />
     <Compile Include="HebrewNumbering\HebrewNumberingViewModel.cs" />
-    <Content Include="HebrewNumbering\native\hebnum.dll">
-      <Link>hebnum.dll</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
     <None Include="HebrewNumbering\native\hebnum.c" />
-    <None Include="HebrewNumbering\native\build.cmd" />
     <None Include="HebrewNumbering\native\unittest.py" />
     <Compile Include="FootnoteLayout\FootnoteLayoutFix.cs" />
     <Compile Include="FootnoteLayout\FootnoteLayoutViewModel.cs" />
     <Compile Include="FootnoteLayout\RunInFootnotes.cs" />
-    <Content Include="FootnoteLayout\native\ftnlay.dll">
-      <Link>ftnlay.dll</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
     <None Include="FootnoteLayout\native\ftnlay.c" />
-    <None Include="FootnoteLayout\native\build.cmd" />
     <Compile Include="VerticalJustifyPatch\VerticalJustifyFix.cs" />
-    <Content Include="VerticalJustifyPatch\native\vjfix.dll">
-      <Link>vjfix.dll</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
     <None Include="VerticalJustifyPatch\native\vjfix.c" />
-    <None Include="VerticalJustifyPatch\native\build.cmd" />
     <None Include="VerticalJustifyPatch\native\unittest.py" />
     <Compile Include="..\..\Helpers\ChunkedStyleWalk.cs"><Link>Helpers\ChunkedStyleWalk.cs</Link></Compile>
     <!-- Paragraphs -->

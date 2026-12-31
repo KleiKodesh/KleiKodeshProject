@@ -21,7 +21,7 @@ public static class UserSpaceFolderIndexFastDocViewText
 
     /// <summary>
     /// Opens an indexed file for its hits' snippets, TOC paths and previews with its FULL FastDocView index, kept as a sidecar in
-    /// <paramref name="sidecarDirectory"/> by <see cref="IndexFile"/> (reused as it is; FastDocView rebuilds a stale one).
+    /// <paramref name="sidecarDirectory"/> by <see cref="ReadFile"/> (reused as it is; FastDocView rebuilds a stale one).
     /// </summary>
     public static IWordWindowedDocument OpenWithKeptIndex(string filePath, string sidecarDirectory, CancellationToken token)
     {
@@ -45,73 +45,50 @@ public static class UserSpaceFolderIndexFastDocViewText
     }
 
     /// <summary>
-    /// Indexes one file into <paramref name="writer"/> as the document <paramref name="enginePath"/>: FastDocView opens it with
-    /// its FULL index kept as a sidecar in <paramref name="sidecarDirectory"/> (the folder index's own; a valid one is reused,
-    /// a stale one rebuilt) and hands its text DURING that one pass (<see cref="WordDocumentIndexing.IndexWithText"/>: each
-    /// part of the file read once). FAST and windowed: each batch of blocks goes straight into the engine
-    /// (<see cref="UserSpaceWriter.AddDocumentLines"/>), never the whole document's text at once; notes (their locator needs
-    /// the finished index's references) are added at the end. A failure part way removes the partial document again.
+    /// Reads one file's lines for the index and hands them to <paramref name="add"/> as they come: FastDocView opens it with its
+    /// FULL index kept as a sidecar in <paramref name="sidecarDirectory"/> (the folder index's own; a valid one is reused, a stale
+    /// one rebuilt) and hands its text DURING that one pass (<see cref="WordDocumentIndexing.IndexWithText"/>: each part of the
+    /// file read once). FAST and windowed: a list per batch of blocks, the receiver's to keep, never the whole document at once;
+    /// notes (their locator needs the finished index's references) come at the end.
     /// </summary>
-    public static void IndexFile(UserSpaceWriter writer, string filePath, string enginePath, string stamp, string sidecarDirectory, CancellationToken token)
+    public static void ReadFile(string filePath, string sidecarDirectory, Action<List<UserDocumentLine>> add, CancellationToken token)
     {
         Directory.CreateDirectory(sidecarDirectory);
         var policy = new WordIndexPolicy { CacheDirectory = sidecarDirectory, ForcedMode = WordIndexMode.Sidecar };
-        writer.BeginDocument(enginePath, stamp, storeText: false);
-        bool ended = false;
-        try
+        var notes = new List<(int Index, string Text)>();
+        // the document's same-section scopes, over every batch in feed order: the body is one section (the heading
+        // rule still starts a scope at each heading), each note its own
+        var scopes = new DocumentSectionScopes();
+        using IWordWindowedDocument document = WordDocumentIndexing.IndexWithText(filePath, policy, batch =>
         {
-            var notes = new List<(int Index, string Text)>();
             var lines = new List<UserDocumentLine>();
-            // the document's same-section scopes, over every batch in feed order: the body is one section (the heading
-            // rule still starts a scope at each heading), each note its own
-            var scopes = new DocumentSectionScopes();
-            using (IWordWindowedDocument document = WordDocumentIndexing.IndexWithText(filePath, policy, batch =>
+            foreach (WordDocumentIndexTextEntry entry in batch.Entries)
             {
-                lines.Clear();
-                foreach (WordDocumentIndexTextEntry entry in batch.Entries)
-                {
-                    if (entry.Kind == WordDocumentIndexTextKind.Note) notes.Add((entry.Index, entry.Text));
-                    else lines.Add(new UserDocumentLine(entry.Text, UserSpaceFolderIndexLocator.Block(entry.Index), scopes.Next(entry.Text, 0)));
-                }
-                if (lines.Count > 0) writer.AddDocumentLines(lines);
-            }, token))
-            {
-                // each note its own section, so no phrase runs from the body into a note or from one note into the next
-                IReadOnlyList<WordDocumentNoteReference> references = document.NoteReferences;
-                lines.Clear();
-                foreach ((int index, string text) in notes)
-                {
-                    if (index >= references.Count) continue;
-                    WordDocumentNoteReference reference = references[index];
-                    lines.Add(new UserDocumentLine(text,
-                        UserSpaceFolderIndexLocator.Note(index, reference.BlockIndex, reference.Kind == WordDocumentNoteKind.Endnote), scopes.Next(text, index + 1)));
-                    if (lines.Count >= NotesPerBatch) { writer.AddDocumentLines(lines); lines.Clear(); }
-                }
-                if (lines.Count > 0) writer.AddDocumentLines(lines);
+                if (entry.Kind == WordDocumentIndexTextKind.Note) notes.Add((entry.Index, entry.Text));
+                else lines.Add(new UserDocumentLine(entry.Text, UserSpaceFolderIndexLocator.Block(entry.Index), scopes.Next(entry.Text, 0)));
             }
-            writer.EndDocument();
-            ended = true;
-        }
-        finally
+            if (lines.Count > 0) add(lines);
+        }, token);
+        // each note its own section, so no phrase runs from the body into a note or from one note into the next
+        IReadOnlyList<WordDocumentNoteReference> references = document.NoteReferences;
+        var noteLines = new List<UserDocumentLine>();
+        foreach ((int index, string text) in notes)
         {
-            if (!ended)
-            {
-                // closed and taken out again: a document left open refuses the writer's commit, and a partial one would
-                // stand under the file's stamp (never indexed again until it changes)
-                try { writer.EndDocument(); } catch (Exception exception) when (exception is SeforimEngineException or InvalidOperationException) { }
-                // never hides the error that got here (a read error, a cancel): this one is reported on its own
-                try { writer.DeleteDocuments(new[] { enginePath }); }
-                catch (Exception exception) { HandledErrorLog.Report($"Folder index: the partial document of {filePath} could not be taken out", exception); }
-            }
+            if (index >= references.Count) continue;
+            WordDocumentNoteReference reference = references[index];
+            noteLines.Add(new UserDocumentLine(text,
+                UserSpaceFolderIndexLocator.Note(index, reference.BlockIndex, reference.Kind == WordDocumentNoteKind.Endnote), scopes.Next(text, index + 1)));
+            if (noteLines.Count >= NotesPerBatch) { add(noteLines); noteLines = new List<UserDocumentLine>(); }
         }
+        if (noteLines.Count > 0) add(noteLines);
     }
 
-    /// <summary>The text of one block, as <see cref="IndexFile"/> indexed it ("" when it has none now).</summary>
+    /// <summary>The text of one block, as <see cref="ReadFile"/> indexed it ("" when it has none now).</summary>
     public static string ReadBlock(IWordWindowedDocument document, int blockIndex)
         => WordDocumentText.ToIndexLine(WordDocumentText.ReadBlockText(document, blockIndex));
 
     /// <summary>The texts of blocks <paramref name="from"/> .. <paramref name="from"/> + <paramref name="count"/> - 1 (those the
-    /// document has), as <see cref="IndexFile"/> indexed them; a block without text gives "".</summary>
+    /// document has), as <see cref="ReadFile"/> indexed them; a block without text gives "".</summary>
     public static string[] ReadBlockRange(IWordWindowedDocument document, int from, int count)
     {
         from = Math.Max(0, from);
@@ -147,7 +124,7 @@ public static class UserSpaceFolderIndexFastDocViewText
         return (ReadBlockRange(document, from, count), document.KnownBlockCount);
     }
 
-    /// <summary>The text of one note, as <see cref="IndexFile"/> indexed it (read directly, no HTML render), and its mark; null
+    /// <summary>The text of one note, as <see cref="ReadFile"/> indexed it (read directly, no HTML render), and its mark; null
     /// when the document has no such note now. The mark comes from the note's display render (one note of a shown row).</summary>
     public static (string Text, string Label)? ReadNote(IWordWindowedDocument document, int noteIndex)
     {

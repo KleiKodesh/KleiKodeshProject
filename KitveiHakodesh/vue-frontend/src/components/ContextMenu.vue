@@ -108,6 +108,11 @@ const props = defineProps<{
    * icons at the bottom; the others stay listed with their labels.
    */
   pinButtons?: boolean
+  /**
+   * More rows come after the menu opened, about this many px. Nothing already shown moves for them: a menu under the pointer gets them
+   * below, one over it (`opensUp`) above, where the owner puts them; what has no room scrolls.
+   */
+  grows?: number
 }>()
 
 const PINNED_BUTTON_PITCH_PX = 25 // SelectionBarButton's 24px + the row's 1px gap
@@ -133,9 +138,11 @@ const visible = ref(false)
 const x = ref(0)
 const y = ref(0)
 const menuRef = ref<HTMLElement>()
+const opensUp = ref(false)
 const menuStyle = computed(() => ({
   left: `${x.value}px`,
-  top: `${y.value}px`,
+  ...(opensUp.value ? { bottom: `${hostWindow.innerHeight - anchorY}px` } : { top: `${y.value}px` }),
+  ...(props.grows ? { maxHeight: `${opensUp.value ? anchorY - VIEWPORT_MARGIN : hostWindow.innerHeight - y.value - VIEWPORT_MARGIN}px` } : {}),
   // The icons widen a menu too narrow for them (140px: the CSS minimum).
   ...(pinned.value.length === 0 ? {} : { minWidth: `${Math.max(140, pinned.value.length * PINNED_BUTTON_PITCH_PX + PINNED_ROW_PADDING_PX)}px` }),
 }))
@@ -332,6 +339,7 @@ async function showAtPosition(clientX: number, clientY: number, anchorRight?: nu
   anchorX = clientX
   anchorY = clientY
   anchorRightEdge = anchorRight
+  opensUp.value = false
   x.value = clientX
   y.value = clientY
   visible.value = true
@@ -342,10 +350,25 @@ async function showAtPosition(clientX: number, clientY: number, anchorRight?: nu
     // scrolls only when it is taller than the whole window).
     const rect = menuRef.value.getBoundingClientRect()
     const left = leftEdgeFor(rect.width)
+    if (props.grows) {
+      const below = hostWindow.innerHeight - clientY - VIEWPORT_MARGIN
+      opensUp.value = below < rect.height + props.grows && clientY - VIEWPORT_MARGIN > below
+      x.value = placeAlong(left, left, rect.width, hostWindow.innerWidth)
+      y.value = Math.max(VIEWPORT_MARGIN, Math.min(clientY, hostWindow.innerHeight - VIEWPORT_MARGIN - rect.height))
+      return
+    }
     x.value = placeAlong(left, dot ? anchorRight! : left, rect.width, hostWindow.innerWidth)
     y.value = placeAlong(clientY, dot?.bottom ?? clientY, rect.height, hostWindow.innerHeight)
   }
 }
+
+// The rows that came (grows): the ones shown stay where they are.
+watch(() => props.items.length, () => {
+  if (!props.grows || !visible.value || !menuRef.value) return
+  if (opensUp.value) menuRef.value.scrollTop = menuRef.value.scrollHeight
+  const over = menuRef.value.getBoundingClientRect().right + VIEWPORT_MARGIN - hostWindow.innerWidth
+  if (over > 0) x.value = Math.max(VIEWPORT_MARGIN, x.value - over)
+}, { flush: 'post' })
 
 // ── Opened by hover: closes when the pointer leaves ──
 // Long enough to cross from the menu to its submenu.
@@ -449,7 +472,7 @@ function onEscape(event: KeyboardEvent): void {
   else hide()
 }
 
-defineExpose({ show, showAtPosition, hide, onEscape, isOpen: () => visible.value })
+defineExpose({ show, showAtPosition, hide, onEscape, isOpen: () => visible.value, opensUp })
 </script>
 
 <template>
@@ -685,6 +708,8 @@ defineExpose({ show, showAtPosition, hide, onEscape, isOpen: () => visible.value
 .item-label {
   flex: 1;
   min-width: 0;
+  /* Room for g, p, y: the row's line height of 1 cut their tails off (overflow is hidden). The row's height is fixed. */
+  line-height: 1.5;
   overflow: hidden;
   text-overflow: ellipsis;
 }

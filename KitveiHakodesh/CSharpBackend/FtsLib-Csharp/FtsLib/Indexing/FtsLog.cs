@@ -39,6 +39,7 @@ namespace FtsLib.Indexing
                     string folder = Path.GetDirectoryName(LogPath);
                     if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
                     File.AppendAllText(LogPath, line + Environment.NewLine);
+                    KitveiHakodesh.Core.Common.LogFileCap.Apply(LogPath);
                 }
             }
             catch (Exception swallowed) { HandledErrors.Report("FtsLog.Write", swallowed); }

@@ -51,6 +51,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         internal bool RelatedBookPairsReady()
         {
             if (!IsAvailable || RelatedBookPairsDisabled) return false;
+            if (RelatedBookPairsEmbeddedNow()) return true;
             lock (_relatedPairsLock)
             {
                 (long Length, long Ticks) stamp;
@@ -87,9 +88,46 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
         }
 
-        /// <summary>Builds the tables now, on this thread (harness checks). True when written.</summary>
+        /// <summary>The <c>related_book_state</c> signature of tables the library file carries itself.</summary>
+        private const string EmbeddedRelatedBookPairsSignature = RelatedBookPairsFormat + ";embedded";
+
+        private (long Length, long Ticks) _embeddedPairsStamp;
+        private bool _embeddedPairsChecked;
+        private bool _relatedPairsEmbedded;
+
+        /// <summary>Whether the library file itself carries the related-book tables (its exporter wrote
+        /// them, state signature "rb1;embedded"): then the list reads them from the file (main schema)
+        /// and no companion copy is built. Known from the last <see cref="RelatedBookPairsReady"/>.</summary>
+        internal bool RelatedBookPairsEmbedded
+        {
+            get { lock (_relatedPairsLock) return _relatedPairsEmbedded; }
+        }
+
+        /// <summary>Checks the file for embedded tables, once per file stamp (a stat when unchanged).</summary>
+        private bool RelatedBookPairsEmbeddedNow()
+        {
+            (long Length, long Ticks) stamp;
+            try { stamp = DatabaseFileStamp(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+            lock (_relatedPairsLock)
+                if (_embeddedPairsChecked && stamp == _embeddedPairsStamp) return _relatedPairsEmbedded;
+            bool embedded;
+            try { embedded = string.Equals(ReadEmbeddedRelatedBookSignature(), EmbeddedRelatedBookPairsSignature, StringComparison.Ordinal); }
+            catch (SqliteException) { embedded = false; }
+            lock (_relatedPairsLock)
+            {
+                _embeddedPairsStamp = stamp;
+                _embeddedPairsChecked = true;
+                _relatedPairsEmbedded = embedded;
+            }
+            return embedded;
+        }
+
+        /// <summary>Builds the tables now, on this thread (harness checks). True when written, or when
+        /// the library file carries them itself (nothing is built then).</summary>
         internal bool BuildRelatedBookPairsNow()
         {
+            if (RelatedBookPairsEmbeddedNow()) return true;
             var stamp = DatabaseFileStamp();
             lock (_relatedPairsLock)
             {

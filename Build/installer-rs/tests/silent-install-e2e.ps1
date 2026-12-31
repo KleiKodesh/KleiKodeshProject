@@ -319,10 +319,18 @@ $updates = Join-Path $InstallDir 'KitveiHakodeshService\updates'
 New-Item -ItemType Directory -Force $updates | Out-Null
 $fromUpdates = Join-Path $updates 'KleiKodeshSetup-v99.0.0.exe'
 Copy-Item $NewSetup $fromUpdates -Force
+# A HebrewBooks index beside the app: a clean install keeps it; a folder there that is no index goes.
+$indexes = Join-Path $InstallDir 'KitveiHakodeshService\UserSpaceIndexes'
+New-Item -ItemType Directory -Force "$indexes\kept\engine", "$indexes\broken\engine" | Out-Null
+'{"Folder":"C:\\kk-no-such-folder","Location":"hebrewBooks"}' | Set-Content "$indexes\kept\folder-index.json" -Encoding ascii
+'data' | Set-Content "$indexes\kept\engine\data.bin", "$indexes\broken\engine\data.bin"
 Push-Location $updates   # Start-Process inherits this working directory, like the app's launch
 try { $r = Invoke-Setup $fromUpdates ($installArgs + '--clean', '--close-apps') $env:LOCALAPPDATA } finally { Pop-Location }
 Check (-not $r.TimedOut -and $r.Code -eq 0) "exits with 0 ($($r.Seconds) s, code $($r.Code))"
 Check ($r.Log -match 'Removing the previous install') 'log: the clean step ran'
+Check ((Test-Path "$indexes\kept\folder-index.json") -and (Test-Path "$indexes\kept\engine\data.bin")) 'the HebrewBooks index was kept'
+Check (-not (Test-Path "$indexes\broken")) 'a folder that is no index was removed'
+Remove-Item $indexes -Recurse -Force
 Check ($r.Log -notmatch 'could not be removed') 'log: no "previous install could not be removed"'
 Check ($r.Log -match '(?m)^.*done\s*$') 'log: done'
 Check ((Show-Processes 'after setup').Count -eq 0) 'no app or service process left from the install folder'

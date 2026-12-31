@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t } from '@/i18n'
 import { ref, computed, watch, markRaw } from 'vue'
-import { IconFolder20Filled, IconFolderSearch16Regular } from '@iconify-prerendered/vue-fluent'
+import { IconFolder20Filled } from '@iconify-prerendered/vue-fluent'
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import { extensionFolderIcon, extensionLibraryIcon } from '@/components/extensionLibraryIcons'
 import { isExtensionLibraryId } from '@/utils/extensionLibrary'
@@ -52,7 +52,7 @@ const reorder = useFolderReorder(() => props.canMove, (from, to) => emit('moveFo
 const cardsEl = ref<HTMLElement | null>(null)
 const CARD_CELL = ':scope > *'
 const FOLDER_ICON = markRaw(IconFolder20Filled)
-const INDEX_ICON = markRaw(IconFolderSearch16Regular)
+const INDEX_ICON = markRaw(documentIcon('userSpaceSearch').icon20)
 const ADD_ICON = markRaw(AddGlyph)
 const BOOK_ICON = markRaw(IconLibraryGradient)
 // the notebooks catalog: every book is a notebook

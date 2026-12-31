@@ -63,8 +63,20 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         var o = _otzaria!;
         long done = o.Done, total = o.Total;
         string stage = o.Stage;
+        string shown = o.IsReady || !o.IsWorking || !HasDb ? "" : stage switch
+        {
+            "waiting" => o.WaitsForLibrary ? FtsIndexStage.WaitingForLibrary : FtsIndexStage.WaitingForOtherProgram,
+            "indexing" => FtsIndexStage.Indexing,
+            "extras" => FtsIndexStage.Extras,
+            "updating" => FtsIndexStage.Updating,
+            "merging" => FtsIndexStage.Merging,
+            "sidecar" or "done" => FtsIndexStage.Finishing,
+            _ => o.Failed ? FtsIndexStage.Retrying : FtsIndexStage.Preparing,
+        };
         return new FtsIndexStatus
         {
+            Stage = shown,
+            EtaSeconds = shown == FtsIndexStage.Indexing ? o.EtaSeconds : null,
             BuildReason = _lastBuildReason,
             IsReady = o.IsReady,
             // a per-book update runs under a searchable index: only a build (or the wait for Otzaria's) shows

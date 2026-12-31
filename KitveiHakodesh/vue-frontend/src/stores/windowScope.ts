@@ -9,6 +9,8 @@ declare global {
      * window the reader sees is one the page opened (AppWindowLayer.vue), so '' holds no tabs.
      */
     __khsPageHost?: boolean
+    /** Injected by the desktop app for its first load only: the workspace it was started with (startInLaunchWorkspace). */
+    __khsStartWorkspace?: string
   }
 }
 

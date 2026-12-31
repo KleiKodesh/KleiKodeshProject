@@ -41,6 +41,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             var book = reader?.GetBookById(localId);
             if (reader == null || book == null) return book;
             reader.SetExternalLinkFlags(book, localId);
+            book.SourceFilePath = reader.SourceFileOf(book, localId);
 
             // The path shown is the one in the merged catalog tree, root first.
             var category = reader.ReadBookTitlesAndCategories(new List<int> { localId });
@@ -206,6 +207,62 @@ namespace KitveiHakodesh.Core.SeforimDb
             var ordered = new List<BookSummaryRow>(globalBookIds.Count);
             foreach (int id in globalBookIds.Distinct()) if (found.TryGetValue(id, out var row)) ordered.Add(row);
             return ordered;
+        }
+
+        /// <summary>The related-books list of an additional library's book: the main library's
+        /// algorithm run on that library's own file (its <c>link</c>, <c>connection_type</c> and
+        /// category tables; no stored pairs or tree order, as it joins no companion), every book id
+        /// lifted into the global id space. Empty when the library is gone.</summary>
+        private RelatedBooksList GetRelatedBooksOfAdditionalLibrary(int globalBookId)
+        {
+            var (slot, localId) = SeforimDbLibraryId.ResolveSmall(globalBookId);
+            var reader = ReaderOfLibrary(slot);
+            if (reader == null) return new RelatedBooksList();
+            return LiftRelatedBooks(reader.GetRelatedBooks(localId), slot);
+        }
+
+        /// <summary>The click target of a related book of an additional library's book, resolved in
+        /// that library's file with local ids. Null (the book's start) when the library is gone or the
+        /// target is not a book of the same library.</summary>
+        private int? ResolveRelatedTargetOfAdditionalLibrary(int fromBookId, int topLineIndex, RelatedBook target)
+        {
+            var (slot, localFrom) = SeforimDbLibraryId.ResolveSmall(fromBookId);
+            var reader = ReaderOfLibrary(slot);
+            if (reader == null || target == null) return null;
+            int? Lower(int? id)
+            {
+                if (id is not int global) return null;
+                var (s, local) = SeforimDbLibraryId.ResolveSmall(global);
+                return s == slot ? local : -1;
+            }
+            int? book = Lower(target.BookId), via = Lower(target.ViaSourceBookId), chain = Lower(target.ChainBaseBookId);
+            if (book is not int localBook || localBook < 0 || via < 0 || chain < 0) return null;
+            return reader.ResolveRelatedTarget(localFrom, topLineIndex, new RelatedBook
+            {
+                BookId = localBook,
+                Title = target.Title,
+                IsBaseText = target.IsBaseText,
+                ViaSourceBookId = via,
+                ChainBaseBookId = chain,
+            });
+        }
+
+        /// <summary>A related-books list read from library <paramref name="slot"/>'s file, its local
+        /// book ids lifted into the global id space (in place).</summary>
+        internal static RelatedBooksList LiftRelatedBooks(RelatedBooksList list, int slot)
+        {
+            int Lift(int id) => SeforimDbLibraryId.ToGlobalSmall(slot, id);
+            foreach (var section in list.Sections)
+            {
+                if (section.CommentariesOfBookId is int of) section.CommentariesOfBookId = Lift(of);
+                foreach (var book in section.Books)
+                {
+                    book.BookId = Lift(book.BookId);
+                    if (book.ViaSourceBookId is int via) book.ViaSourceBookId = Lift(via);
+                    if (book.ChainBaseBookId is int chain) book.ChainBaseBookId = Lift(chain);
+                }
+            }
+            return list;
         }
     }
 }

@@ -323,10 +323,33 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         }
     }
 
+    /// <summary>What a build that cannot start (or go on) yet waits for (<see cref="FtsIndexStage"/>).</summary>
+    private volatile string _waitingStage = FtsIndexStage.Preparing;
+    private volatile bool _sharedWithOtherLibrary;
+    private readonly ProgressEta _eta = new();
+
+    private void NoteWaiting(string stage)
+    {
+        if (_waitingStage == stage) return;
+        _waitingStage = stage;
+        NotifyProgress();
+    }
+
+    private string CurrentStage() =>
+        _movingIndex ? FtsIndexStage.Moving
+        : _isIndexing
+            ? _resetInFlight ? FtsIndexStage.Clearing
+            : _isMerging ? FtsIndexStage.Merging
+            : _total > 0 && _processed > 0 ? FtsIndexStage.Indexing
+            : FtsIndexStage.Preparing
+        : _isReady || _buildFailed || !HasDb ? ""
+        : _waitingStage;
+
     /// <summary>Under _lock: another program keeps rebuilding the shared index folder from a
     /// different library or settings; reported as failed (no build until the next start).</summary>
     private void FailSharedWithOtherLibrary()
     {
+        _sharedWithOtherLibrary = true;
         _log(FtsIndexLogLevel.Error,
             "FTS: another program keeps rebuilding this index folder from a different library or index settings"
             + " - give each program its own index folder; not rebuilding again this session", null);
@@ -338,8 +361,9 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         NotifyProgress();
     }
 
-    private void RetryWhenNotBusy()
+    private void RetryWhenNotBusy(string waitingStage)
     {
+        NoteWaiting(waitingStage);
         lock (_lock)
         {
             if (_shuttingDown) return;
@@ -577,6 +601,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 // re-checking an update in progress, and RebuildIfDbChanged wipes it if stale.
                 // (not while another program's commit of a different library is still to be checked)
                 if (_foreignCheck == null && Indexer.HasCompletedIndex()) _isReady = true;
+                NoteWaiting(FtsIndexStage.WaitingForLibrary);
                 if (!_isReady || _buildPending)
                     _notReadyRetry ??= new Timer(_ => { _notReadyRetry = null; EnsureIndexing(); },
                                                  null, NotReadyRetryDelay, Timeout.InfiniteTimeSpan);
@@ -626,7 +651,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 _log(FtsIndexLogLevel.Information, "FTS: the index is being updated by another program - will retry", ex);
                 _engine?.Invalidate();
                 _buildPending = true;
-                RetryWhenNotBusy();
+                RetryWhenNotBusy(FtsIndexStage.WaitingForOtherProgram);
                 return;
             }
             catch (Exception ex)
@@ -637,7 +662,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 _engine?.Invalidate();
                 _isReady = false;
                 _buildPending = true;
-                RetryWhenNotBusy();
+                RetryWhenNotBusy(FtsIndexStage.Retrying);
                 return;
             }
 
@@ -650,7 +675,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                     _log(FtsIndexLogLevel.Warning,
                         $"FTS: the index could not be read right now ({PassingFailureCount}) - left as it is, trying again shortly", readFailure);
                     _buildPending = true;
-                    RetryWhenNotBusy();
+                    RetryWhenNotBusy(FtsIndexStage.Retrying);
                     return;
                 }
                 _log(FtsIndexLogLevel.Error,
@@ -671,6 +696,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                     "FTS: seforim DB could not be read right now — keeping the existing index unverified", null);
                 if (plan.IsReady && !_isReady) { _isReady = true; WarmInBackground(); }
                 _buildPending = true;
+                NoteWaiting(FtsIndexStage.WaitingForLibrary);
                 _unreadableRetry ??= new Timer(_ => { lock (_lock) _unreadableRetry = null; EnsureIndexing(); },
                                                null, NotReadyRetryDelay, Timeout.InfiniteTimeSpan);
                 return;
@@ -719,6 +745,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             _isReady = false;
             _isIndexing = true;
             _buildFailed = false;   // a fresh attempt clears the terminal failure state
+            _sharedWithOtherLibrary = false;
             _buildCts = new CancellationTokenSource();
             var token = _buildCts.Token;
             // Captured under _lock so the build carries the generation it was born into;
@@ -777,6 +804,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                     if (totalLines <= 0) return;
                     _pct = Math.Min(99.9, indexed * 100.0 / totalLines);
                     _processed = (int)Math.Min(indexed, int.MaxValue);
+                    _eta.Report(indexed, totalLines);
                     if (!_isReady && engine.HasSearchableLines()) _isReady = true; // first lines → searchable
                     NotifyProgress();
                     int step = (int)(_pct / 5);
@@ -855,7 +883,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             // Pending: EnsureIndexing must not stop at "ready" (the index may be searchable, unfinished).
             // Searches go on over the index as it is; a quiet app retries on its own too (the timer
             // armed in the same lock, so no EnsureIndexing in between starts a second build).
-            RetryBuildLater(generation);
+            RetryBuildLater(generation, FtsIndexStage.WaitingForOtherProgram);
         }
         catch (KitveiHakodesh.Search.SeforimEngineException ex)
             when (ex.Kind == KitveiHakodesh.Search.EngineErrorKind.Passing && MayRetryAfterPassingFailure(generation))
@@ -866,7 +894,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             // Other (no cause): the generic catch below, no retry.
             _log(FtsIndexLogLevel.Warning,
                 $"FTS index build stopped by a failure that may pass ({PassingFailureCount}) — will go on from the last commit shortly", ex);
-            RetryBuildLater(generation);
+            RetryBuildLater(generation, FtsIndexStage.Retrying);
         }
         catch (Exception ex)
         {
@@ -894,14 +922,14 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     }
 
     /// <summary>Re-arms the build latch of a build that ended early and starts the retry timer.</summary>
-    private void RetryBuildLater(int generation)
+    private void RetryBuildLater(int generation, string waitingStage)
     {
         lock (_lock)
         {
             if (!IsCurrentBuild(generation)) return;
             _buildStarted = false;
             _buildPending = true;
-            RetryWhenNotBusy();
+            RetryWhenNotBusy(waitingStage);
         }
     }
 
@@ -1034,6 +1062,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             _isIndexing = true;
             _buildStarted = true;
             _buildFailed = false;   // a reset is a fresh attempt, not the old failure
+            _sharedWithOtherLibrary = false;
             _pct = 0; _processed = 0; _total = 0;
             _isMerging = false; _mergePassesDone = 0; _mergePassesExpected = 0;
         }
@@ -1871,24 +1900,32 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         _log(FtsIndexLogLevel.Information, "FTS index building: " + reason, null);
     }
 
-    private FtsIndexStatus Snapshot() => _otzaria != null ? OtzariaSnapshot() : new()
+    private FtsIndexStatus Snapshot()
     {
-        BuildReason = _lastBuildReason,
-        IsReady = _isReady,
-        IsIndexing = _isIndexing,
-        Percentage = Math.Round(_pct, 1),
-        ProcessedChunks = _processed,
-        TotalChunks = _total,
-        DbMissing = !HasDb,
-        Failed = _buildFailed,
-        IndexFolderUnreachable = _indexFolderUnreachable,
-        IsMovingIndex = _movingIndex,
-        IndexFolder = _indexPath,
-        IsMerging = _isMerging,
-        MergePassesDone = _mergePassesDone,
-        MergePassesExpected = _mergePassesExpected,
-        BookOrder = BookOrder,
-    };
+        if (_otzaria != null) return OtzariaSnapshot();
+        string stage = CurrentStage();
+        return new()
+        {
+            Stage = stage,
+            EtaSeconds = stage == FtsIndexStage.Indexing ? _eta.SecondsLeft : null,
+            SharedWithOtherLibrary = _buildFailed && _sharedWithOtherLibrary,
+            BuildReason = _lastBuildReason,
+            IsReady = _isReady,
+            IsIndexing = _isIndexing,
+            Percentage = Math.Round(_pct, 1),
+            ProcessedChunks = _processed,
+            TotalChunks = _total,
+            DbMissing = !HasDb,
+            Failed = _buildFailed,
+            IndexFolderUnreachable = _indexFolderUnreachable,
+            IsMovingIndex = _movingIndex,
+            IndexFolder = _indexPath,
+            IsMerging = _isMerging,
+            MergePassesDone = _mergePassesDone,
+            MergePassesExpected = _mergePassesExpected,
+            BookOrder = BookOrder,
+        };
+    }
 
     /// <summary>Writes <paramref name="chunk"/> once <paramref name="previous"/> is written.</summary>
     private static async Task EmitAfterAsync(Task previous, Func<FtsStreamChunk, Task> emit, FtsStreamChunk chunk)

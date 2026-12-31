@@ -346,6 +346,7 @@ const { overflowedInToolbarOrder, toolbarButtonVisible } = useBookViewToolbarOve
   isPresent,
   isVerticalToolbar,
   isRendered,
+  () => !!hebrewBooksEditionsRef.value?.hasLocalScan,
 )
 
 /** What a control on the toolbar wears so it can collapse into the flyout. */

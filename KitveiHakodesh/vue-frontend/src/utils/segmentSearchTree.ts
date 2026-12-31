@@ -45,10 +45,10 @@
  *     Example: query "פרק ד" bonds in the best result → "פרק א / פסוק ד" is rejected
  *     because "פרק" and "ד" land in different segments there.
  *
- *   Pass 3 — ancestry deduplication:
- *     If a node matched, suppress all its descendants. Example: "פרק ד" matching a
- *     chapter node prevents "פרק ד / פסוק א", "פרק ד / פסוק ב" etc. from also
- *     appearing — the chapter result already covers them.
+ *   Pass 3 — entries before their contents:
+ *     A node under a matched node matches too, through its path. Such nodes are kept,
+ *     after all the others: "פרק ד" lists every chapter of that name first, then
+ *     "פרק ד / פסוק א", "פרק ד / פסוק ב" etc.
  *
  * ── Usage ─────────────────────────────────────────────────────────────────────
  *
@@ -75,13 +75,17 @@ export interface SearchableNode {
 const _wordCharMemo = new Map<number, boolean>()
 const _WORD_CHAR_RE = /[\p{L}\p{N}]/u
 
+/** Geresh, gershayim and every quote used for them: dropped inside a token, so an abbreviation is one word with or without them. */
+const _QUOTE_MARKS = new Set([...`"'\u05F3\u05F4\u2018\u2019\u201C\u201D\u201E`].map((ch) => ch.charCodeAt(0)))
+
 /**
- * Tokenize one node's text into lowercase tokens.
+ * Tokenize a node's text, or a query, into lowercase tokens. Quote marks are dropped
+ * without splitting the word.
  * Keeps "." and ":" attached to a preceding letter/digit so Talmud page
  * references like "דף י." and "דף י:" survive as single tokens.
  *
  * Single-pass scanner equivalent to:
- *   text.toLowerCase()
+ *   text.toLowerCase() with the quote marks removed
  *     .replace(/([^\p{L}\p{N}])/gu, (ch, _m, offset, str) =>
  *       (ch === '.' || ch === ':') && offset > 0 && /[\p{L}\p{N}]/u.test(str[offset - 1]) ? ch : ' ')
  *     .split(/\s+/)
@@ -98,6 +102,12 @@ export function tokenizeSegmentText(text: string): string[] {
   let i = 0
   while (i < s.length) {
     const code = s.charCodeAt(i)
+
+    // prevIsWord stays: a "." after the quote belongs to the word before it.
+    if (_QUOTE_MARKS.has(code)) {
+      i++
+      continue
+    }
 
     // Surrogate pair (high surrogate followed by a low surrogate) — classify
     // the full code point, like the /u regex did. A "." after the pair saw a
@@ -196,7 +206,7 @@ export class SegmentSearchTree implements TreeSearcher {
    * A search compares a query word against the vocabulary once, then scores nodes by
    * id lookups instead of string compares.
    */
-  private sortedIds: Int32Array | null = null
+  private sortedIds: Float64Array | null = null
   private sortedPositions: Int32Array | null = null
   private parent: Int32Array | null = null
   private vocabText = ''
@@ -220,7 +230,8 @@ export class SegmentSearchTree implements TreeSearcher {
     for (let i = 0; i < nodes.length; i++) positions[i] = i
     // Ascending id; on a repeated id the later node sorts last and is the one found.
     positions.sort((a, b) => nodes[a]!.id - nodes[b]!.id || a - b)
-    const sortedIds = new Int32Array(nodes.length)
+    // Doubles, not int32: an additional library's TOC ids start at 2^40 (SeforimDbLibraryId.ToGlobalLarge).
+    const sortedIds = new Float64Array(nodes.length)
     for (let k = 0; k < nodes.length; k++) sortedIds[k] = nodes[positions[k]!]!.id
     this.sortedIds = sortedIds
     this.sortedPositions = positions
@@ -411,7 +422,7 @@ export class SegmentSearchTree implements TreeSearcher {
    * Search candidate nodes by query string.
    *
    * @param nodes  - candidate nodes to match against (typically leaf nodes only)
-   * @param query  - raw query string; split on whitespace, lowercased internally
+   * @param query  - raw query string; tokenized like the nodes' text
    * @param limit  - max results to return (default: no limit)
    * @returns matched nodes sorted by score, best first
    */
@@ -422,11 +433,11 @@ export class SegmentSearchTree implements TreeSearcher {
   /**
    * One search over several trees, ranked as if they were one tree: every candidate is
    * scored, all are sorted together, the best result decides the bonded word pairs for
-   * all, and each tree suppresses descendants of its own matches. Lets two trees be
+   * all, and what lies under a match comes after the matches. Lets two trees be
    * searched as one list without building a third tree of both.
    */
   static searchAcross(parts: SearchPart[], query: string, limit = Infinity): { node: SearchableNode; part: number }[] {
-    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    const words = tokenizeSegmentText(query)
     if (!words.length) return []
 
     // Pass 1: score all nodes.
@@ -471,14 +482,17 @@ export class SegmentSearchTree implements TreeSearcher {
       bonded.every((isBonded, i) => !isBonded || segIndices[i] === segIndices[i + 1]),
     )
 
-    // Pass 3: ancestry deduplication, per tree.
-    // If a node matched, suppress all its descendants so the parent result
-    // implicitly covers them without cluttering the list.
+    // Pass 3: what lies under a matched node comes after the matched nodes themselves,
+    // so the contents of one never push another out of sight.
     const matchedIds = parts.map(() => new Set<number>())
     for (const { part, node } of filtered) matchedIds[part]!.add(node.id)
-    const deduplicated = filtered.filter(({ part, node }) => !parts[part]!.tree.hasMatchedAncestor(node.id, matchedIds[part]!))
+    const entries: ScoredHit[] = []
+    const contents: ScoredHit[] = []
+    for (const hit of filtered) {
+      const isInsideMatch = parts[hit.part]!.tree.hasMatchedAncestor(hit.node.id, matchedIds[hit.part]!)
+      ;(isInsideMatch ? contents : entries).push(hit)
+    }
 
-    const count = limit === Infinity ? deduplicated.length : limit
-    return deduplicated.slice(0, count).map(({ node, part }) => ({ node, part }))
+    return entries.concat(contents).slice(0, limit).map(({ node, part }) => ({ node, part }))
   }
 }

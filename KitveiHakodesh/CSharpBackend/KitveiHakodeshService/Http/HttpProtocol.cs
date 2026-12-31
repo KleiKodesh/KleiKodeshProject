@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace KitveiHakodeshService.Http;
@@ -7,11 +8,11 @@ namespace KitveiHakodeshService.Http;
 /// A deliberately tiny HTTP/1.1 codec for the loopback host. We control BOTH ends (the
 /// Vite dev client and this server), so only the needed subset is implemented: read a
 /// request (method, path, headers, Content-Length body) and write either a buffered
-/// response (Content-Length) or a chunked stream. No keep-alive — every connection
-/// serves one request then closes (<c>Connection: close</c>), mirroring the
+/// response (Content-Length) or the handshake of a WebSocket. No keep-alive — every other
+/// connection serves one request then closes (<c>Connection: close</c>), mirroring the
 /// one-request-per-connection model of <see cref="Ipc.PipeServer"/>.
 ///
-/// Only System.Net.Sockets + System.Text are used, so this stays fully native-AOT safe
+/// Only the base class library is used (sockets, WebSocket framing, SHA-1 for its handshake), so this stays fully native-AOT safe
 /// (no reflection, no ASP.NET/Kestrel, and NOT System.Net.HttpListener — http.sys would
 /// need a <c>netsh http add urlacl</c> reservation or admin and is unreliable in
 /// locked-down environments). A raw loopback TCP socket needs no reservation and is
@@ -35,6 +36,10 @@ internal static class HttpProtocol
         /// <summary>The Range request header (e.g. "bytes=0-1023"), or null. Used by GET /file
         /// so pdf.js loads a PDF progressively instead of fetching the whole file.</summary>
         public string? Range { get; init; }
+        /// <summary>The Sec-WebSocket-Key header, or null when this is no WebSocket handshake.</summary>
+        public string? WebSocketKey { get; init; }
+        /// <summary>The offered subprotocols (Sec-WebSocket-Protocol), comma separated, or null.</summary>
+        public string? WebSocketProtocols { get; init; }
         /// <summary>Empty until <see cref="ReadBodyAsync"/> runs. The host reads the body only
         /// AFTER the bearer token checks out, so an unauthenticated caller cannot make us
         /// allocate up to <see cref="MaxBodyBytes"/>.</summary>
@@ -76,6 +81,8 @@ internal static class HttpProtocol
         string? origin = null;
         string? token = null;
         string? range = null;
+        string? webSocketKey = null;
+        string? webSocketProtocols = null;
         for (int i = 1; i < lines.Length; i++)
         {
             int c = lines[i].IndexOf(':');
@@ -90,6 +97,10 @@ internal static class HttpProtocol
                 token = value;
             else if (name.Equals("Range", StringComparison.OrdinalIgnoreCase))
                 range = value;
+            else if (name.Equals("Sec-WebSocket-Key", StringComparison.OrdinalIgnoreCase))
+                webSocketKey = value;
+            else if (name.Equals("Sec-WebSocket-Protocol", StringComparison.OrdinalIgnoreCase))
+                webSocketProtocols = value;
         }
         if (contentLength < 0 || contentLength > MaxBodyBytes)
             throw new InvalidDataException($"Bad Content-Length: {contentLength}");
@@ -104,6 +115,7 @@ internal static class HttpProtocol
         return new Request
         {
             Method = reqLine[0], Path = reqLine[1], Origin = origin, Token = token, Range = range,
+            WebSocketKey = webSocketKey, WebSocketProtocols = webSocketProtocols,
             ContentLength = contentLength, Prebuffered = prebuffered,
         };
     }
@@ -197,36 +209,21 @@ internal static class HttpProtocol
         await stream.FlushAsync(ct);
     }
 
-    /// <summary>Opens a chunked (Transfer-Encoding: chunked) streaming response.</summary>
-    public static async Task WriteChunkedHeaderAsync(Stream stream, string contentType, string? origin, CancellationToken ct)
+    /// <summary>The subprotocol of the page's stream socket (GET /streams), offered beside the bearer token.</summary>
+    public const string StreamsSubprotocol = "khs-streams";
+
+    /// <summary>Accepts a WebSocket handshake (RFC 6455, 4.2.2); from here on the connection carries WebSocket frames.</summary>
+    public static async Task WriteWebSocketAcceptAsync(Stream stream, string key, CancellationToken ct)
     {
+        string accept = Convert.ToBase64String(
+            SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
         string head =
-            "HTTP/1.1 200 OK\r\n" +
-            $"Content-Type: {contentType}\r\n" +
-            "Transfer-Encoding: chunked\r\n" +
-            "Cache-Control: no-cache\r\n" +
-            Cors(origin) +
-            "Connection: close\r\n\r\n";
+            "HTTP/1.1 101 Switching Protocols\r\n" +
+            "Upgrade: websocket\r\n" +
+            "Connection: Upgrade\r\n" +
+            $"Sec-WebSocket-Accept: {accept}\r\n" +
+            $"Sec-WebSocket-Protocol: {StreamsSubprotocol}\r\n\r\n";
         await stream.WriteAsync(Encoding.ASCII.GetBytes(head), ct);
-        await stream.FlushAsync(ct);
-    }
-
-    /// <summary>Writes one HTTP chunk. The browser dechunks transparently, so the caller's
-    /// payload bytes (already carrying their own 4-byte LE frame prefix) arrive intact.</summary>
-    public static async Task WriteChunkAsync(Stream stream, ReadOnlyMemory<byte> data, CancellationToken ct)
-    {
-        if (data.Length == 0) return;
-        string size = data.Length.ToString("X", CultureInfo.InvariantCulture) + "\r\n";
-        await stream.WriteAsync(Encoding.ASCII.GetBytes(size), ct);
-        await stream.WriteAsync(data, ct);
-        await stream.WriteAsync("\r\n"u8.ToArray(), ct);
-        await stream.FlushAsync(ct);
-    }
-
-    /// <summary>Closes a chunked response (the terminating zero-length chunk).</summary>
-    public static async Task WriteFinalChunkAsync(Stream stream, CancellationToken ct)
-    {
-        await stream.WriteAsync("0\r\n\r\n"u8.ToArray(), ct);
         await stream.FlushAsync(ct);
     }
 

@@ -278,7 +278,8 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
 
     /// <summary>Every searchable file under the folders (an entry may also be one file), once, as Explorer shows them: in each
     /// folder its subfolders (each walked whole) before its own files; Office lock files ("~$") and
-    /// anything under a skipped folder or equal to a skipped file left out.</summary>
+    /// anything under a skipped folder or equal to a skipped file left out. A folder named in <paramref name="folders"/> that lies inside a
+    /// skipped one is listed all the same (<see cref="SkipsFor"/>).</summary>
     /// <param name="isListedFile">Which files are listed (by path); null = every file FastDocView reads (<see cref="FastDocViewFileTypes"/>).</param>
     internal static IEnumerable<string> ListFiles(IReadOnlyList<string> folders, IReadOnlyCollection<string> skipped, CancellationToken token,
         IReadOnlyList<UserSpaceFolderTextSearchScope>? searched = null, Func<string, bool>? isListedFile = null)
@@ -288,28 +289,38 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
         var searchedFull = (searched ?? Array.Empty<UserSpaceFolderTextSearchScope>())
             .Select(s => (Folders: FullPaths(s.Folders), Skipped: FullPaths(s.Skipped))).ToList();
         bool SearchedBefore(string path) => searchedFull.Any(s =>
-            s.Folders.Any(f => IsSameOrUnder(path, f)) && !s.Skipped.Any(k => IsSameOrUnder(path, k)));
+            IsInScope(path, s.Folders, s.Skipped));
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string folder in folders)
         {
             if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathRooted(folder)) continue;
+            List<string> skips = SkipsFor(Path.GetFullPath(folder).TrimEnd('\\', '/'), skippedFull);
             // A single file (the page's @ filter picks files by name) is searched on its own.
             if (File.Exists(folder))
             {
                 string file = Path.GetFullPath(folder);
-                if (isListedFile(file) && !Path.GetFileName(file).StartsWith("~$", StringComparison.Ordinal) && !skippedFull.Any(s => IsSameOrUnder(file, s)) && !SearchedBefore(file) && seen.Add(file)) yield return file;
+                if (isListedFile(file) && !Path.GetFileName(file).StartsWith("~$", StringComparison.Ordinal) && !skips.Any(s => IsSameOrUnder(file, s)) && !SearchedBefore(file) && seen.Add(file)) yield return file;
                 continue;
             }
             if (!Directory.Exists(folder)) continue;
-            foreach (string path in FilesSubfoldersFirst(folder, skippedFull, token))
+            foreach (string path in FilesSubfoldersFirst(folder, skips, token))
             {
                 token.ThrowIfCancellationRequested();
                 if (!isListedFile(path) || Path.GetFileName(path).StartsWith("~$", StringComparison.Ordinal)) continue;
-                if (skippedFull.Any(s => IsSameOrUnder(path, s)) || SearchedBefore(path) || !seen.Add(path)) continue;
+                if (skips.Any(s => IsSameOrUnder(path, s)) || SearchedBefore(path) || !seen.Add(path)) continue;
                 yield return path;
             }
         }
     }
+
+    /// <summary>The skips that count for a searched folder: not those it lies deeper inside. Full paths. The page's rule too (folderSearchScope.ts).</summary>
+    private static List<string> SkipsFor(string folder, IReadOnlyList<string> skipped) =>
+        skipped.Where(s => folder.Equals(s, StringComparison.OrdinalIgnoreCase) || !IsSameOrUnder(folder, s)).ToList();
+
+    /// <summary>One of the folders holds the path and no skip that counts for that folder does. Full paths.</summary>
+    internal static bool IsInScope(string path, IReadOnlyList<string> folders, IReadOnlyList<string> skipped) =>
+        folders.Any(f => IsSameOrUnder(path, f)
+            && !skipped.Any(s => IsSameOrUnder(path, s) && (f.Equals(s, StringComparison.OrdinalIgnoreCase) || !IsSameOrUnder(f, s))));
 
     /// <summary>A folder's files, its subfolders' first (depth first); a skipped subfolder is never opened. A folder
     /// that cannot be listed is reported (the page prints it) and left out.</summary>

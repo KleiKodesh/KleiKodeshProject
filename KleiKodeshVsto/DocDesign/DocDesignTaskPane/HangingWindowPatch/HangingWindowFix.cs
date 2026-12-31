@@ -1,28 +1,24 @@
 using DocDesignTaskPane.Helpers;
 using System;
-using System.IO;
 using System.Runtime.InteropServices;
 
 namespace DocDesignTaskPane.HangingWindowPatch
 {
     /// <summary>
-    /// Clean "window" (עיצוב חלון): loads native\hangwin.dll, which hooks Word's per-line "first line?" decision
+    /// Clean "window" (עיצוב חלון): loads the hangwin patch (native\hangwin.c), which hooks Word's per-line "first line?" decision
     /// (WWLIB!ApplyPapToLine / ApplyPapToLineLegacy) in memory. A window paragraph is stored as a plain hanging
     /// indent (first -W, left W + 2k twips; k = window lines); the hook makes every line after the window full width.
     /// No text is added. Research: MsWordPatch\FINDINGS.md (case 4).
     /// Only shows on a Word where this add-in runs; elsewhere such paragraphs look like a plain hanging indent.
-    /// 64-bit Office only; the DLL checks the exact Word build and stays inactive on any other.
+    /// The DLL finds the functions in the Word build it knows (64-bit and 32-bit) and stays inactive on any other.
     /// </summary>
     public static class HangingWindowFix
     {
-        public const string DllName = "hangwin.dll";
         public const int ModeHack = 0, ModeClean = 1;
 
-        [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern IntPtr LoadLibrary(string path);
-
-        [DllImport(DllName, CallingConvention = CallingConvention.Winapi)]
-        static extern int HangWinConfigure(int enabled);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        delegate int HangWinConfigureFn(int enabled);
+        static HangWinConfigureFn HangWinConfigure;
 
         static bool _loaded;
 
@@ -44,10 +40,9 @@ namespace DocDesignTaskPane.HangingWindowPatch
                 bool on = Mode == ModeClean;
                 if (!_loaded)
                 {
-                    if (!on || !Environment.Is64BitProcess) { IsActive = false; return; }
-                    // CodeBase, not Location: VSTO shadow-copies add-in assemblies to a folder without the DLL
-                    string dir = Path.GetDirectoryName(new Uri(typeof(HangingWindowFix).Assembly.CodeBase).LocalPath);
-                    if (LoadLibrary(Path.Combine(dir, DllName)) == IntPtr.Zero) return;
+                    if (!on) { IsActive = false; return; }
+                    HangWinConfigure = NativeDll.Load<HangWinConfigureFn>("HangWinConfigure");
+                    if (HangWinConfigure == null) return;
                     _loaded = true;
                 }
                 IsActive = on && HangWinConfigure(on ? 1 : 0) != 0;

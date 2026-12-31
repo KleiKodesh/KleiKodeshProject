@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { IconDelete16Regular, IconFolderSearch16Regular, IconArrowMove20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconDelete16Regular, IconArrowMove20Regular } from '@iconify-prerendered/vue-fluent'
 import { dotPath } from './dotPath'
 import { useFolderReorder } from './useFolderReorder'
 import BookGlyph from '@/components/BookGlyph.vue'
 import FolderGlyph from '@/components/FolderGlyph.vue'
 import AddGlyph from '@/components/AddGlyph.vue'
+import { documentIcon } from '@/utils/documentIcons'
 import type { FsItem } from './useBookCatalog'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { fileIcon, fileTitle, fileTooltip } from './fsItemFileIcon'
@@ -40,6 +41,8 @@ const emit = defineEmits<{
   addFolder: []
 }>()
 const reorder = useFolderReorder(() => props.canMove, (from, to) => emit('moveFolder', from, to))
+/** The side bar's own icon of the personal files' text search. */
+const INDEX_ICON = documentIcon('userSpaceSearch').icon20
 
 const tilesEl = ref<HTMLElement | null>(null)
 
@@ -151,7 +154,7 @@ function selectItem(i: number, event?: MouseEvent) {
         @mousedown.prevent
         @click.stop="emit('indexFolder', item.node)"
       >
-        <IconFolderSearch16Regular />
+        <component :is="INDEX_ICON" />
       </span>
       <span
         v-if="item.kind === 'folder' && canMove?.(item.node)"

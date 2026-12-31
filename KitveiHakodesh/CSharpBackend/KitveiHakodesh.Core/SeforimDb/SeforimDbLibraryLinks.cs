@@ -150,9 +150,10 @@ namespace KitveiHakodesh.Core.SeforimDb
         }
 
         /// <summary>
-        /// The "has links" flags of a book of an extra library (its <c>book</c> table has no such
-        /// columns), from the types of its external links: SOURCE -> source, REFERENCE -> reference,
-        /// COMMENTARY and FOOTNOTES -> commentary. Read once per book (an index range read) and kept.
+        /// The "has links" flags a book of an extra library gets from the types of its external links
+        /// (SOURCE -> source, REFERENCE -> reference, COMMENTARY and FOOTNOTES -> commentary), set ON
+        /// TOP of the flags its own <c>book</c> row carries (read by GetBookById when the file has
+        /// those columns; only ever set to 1 here). Read once per book (an index range read) and kept.
         /// </summary>
         private void SetExternalLinkFlags(BookInfo book, int localBookId)
         {

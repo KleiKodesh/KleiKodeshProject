@@ -9,7 +9,7 @@ vi.mock('./serviceClient', () => ({
   serviceStream: vi.fn(),
 }))
 
-const { pickDbPath, pickFolder, pickLibraryArchivePath, pickLocalFile } = await import('./bridge')
+const { PDF_READ_ONLY, pickDbPath, pickFolder, pickLibraryArchivePath, pickLocalFile, writePdfFile, writePdfTail } = await import('./bridge')
 
 // The host bridge (JsBridge.cs) REJECTS a reply that carries an `error` field. Pickers must turn
 // that into null (logged), never an uncaught rejection.
@@ -49,5 +49,21 @@ describe('pickers when the host rejects', () => {
     serviceCall.mockResolvedValue({ path: '', error: 'file not found' })
     await expect(pickDbPath({ throwSaveErrors: true })).rejects.toThrow('file not found')
     await expect(pickDbPath()).resolves.toBeNull()
+  })
+})
+
+// The page asks about a read-only file only when the error is exactly PDF_READ_ONLY.
+describe('PDF writes when the host rejects', () => {
+  afterEach(() => {
+    delete (window as { __webviewAction?: unknown }).__webviewAction
+  })
+
+  const bytes = new Uint8Array([1])
+  it.each([
+    ['writePdfTail', () => writePdfTail('C:\\a.pdf', 0, bytes, bytes, 1)],
+    ['writePdfFile', () => writePdfFile('C:\\a.pdf', bytes)],
+  ])('%s returns the host error as it is', async (_name, write) => {
+    window.__webviewAction = vi.fn(() => Promise.reject(new Error('read-only'))) as unknown as typeof window.__webviewAction
+    await expect(write()).resolves.toBe(PDF_READ_ONLY)
   })
 })

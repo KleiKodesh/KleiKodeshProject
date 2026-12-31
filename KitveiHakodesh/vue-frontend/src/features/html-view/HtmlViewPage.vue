@@ -2,7 +2,7 @@
 import { isFromWebsiteFrame } from '@/features/websites/websiteFrameSource'
 import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, onScopeDispose, nextTick } from 'vue'
 import { useLocalFileStore } from '@/stores/localFileStore'
 import { useTabStore } from '@/stores/tabStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -18,6 +18,9 @@ import { HTML_PAGE_SANDBOX, hostedPageOrigin } from './htmlPageAddress'
 import { acquirePageAnchor, releasePageAnchor } from './htmlPageAnchors'
 import { claimHtmlFrame, htmlFrameAnchorName, htmlFrames, onHtmlFrameLoad, releaseHtmlFrame, setHtmlFrameOrigin } from './htmlFrames'
 import { htmlPageIsNative } from '@/webview-host/bridge'
+import { registerPositionCapture } from '@/webview-host/persistenceFlush'
+import { peekTabViewState, type TabState } from '@/stores/tabStatePersistence'
+import { isSavedForFile } from '@/features/fast-doc-view/fastDocViewFileKey'
 
 const localFileStore = useLocalFileStore()
 const tabStore = useTabStore()
@@ -83,6 +86,16 @@ async function showFrame(url: string | null) {
 }
 watch(src, showFrame, { immediate: true })
 let scrollSaveTimer: number | null = null
+/** The scroll not saved yet, with the file it was read in (the tab may show another one by the time it is saved). */
+let unsavedScroll: { file: string | undefined; scrollTop: number } | null = null
+/** The tab's stored view state, the base of the first save this session; null until it is read (no save goes over it before). */
+let storedState: TabState | null = null
+void tabStore.getTabViewState(tabId).then((state) => { storedState = state ?? {} })
+/** The tab's kept frame has loaded the page the tab shows now (it may still hold the page before). */
+function frameShowsPage(): boolean {
+  const frame = htmlFrames.get(tabId)
+  return !!frame?.loaded && frame.src === src.value
+}
 
 // When isOtzariaAddin is set on the tab, activate the bridge after iframe load.
 // The addin id used to scope IDB storage is derived from localFilePath (the folder
@@ -123,7 +136,8 @@ function onIframeLoad(remount = false) {
   sendThemeToIframe()
   iframeScrollbars.apply()
   // Back on a live tab (remount): the page kept its own scroll and its addin bridge is already set up.
-  if (!remount) restoreScrollPosition()
+  if (!remount) void restoreScrollPosition()
+  else takeFilePlace()
   if (isOtzariaAddin.value && !remount) bridge.onIframeLoaded()
 
   // Use the HTML page's <title> as the tab title — this is meaningful for multi-file
@@ -194,26 +208,43 @@ function onWindowMessage(event: MessageEvent) {
     if (title && !isOtzariaAddin.value) applyPageTitle(title)
     return
   }
-  if (type !== 'htmlViewScroll') return
-  const scrollTop = event.data.scrollTop as number
+  // Only this tab's own page, once loaded: a split view's other pane posts to this window too.
+  if (type !== 'htmlViewScroll' || !fromFrame || !frameShowsPage()) return
+  unsavedScroll = { file: paneNavigation.activeTab.localFilePath, scrollTop: event.data.scrollTop as number }
   if (scrollSaveTimer !== null) clearTimeout(scrollSaveTimer)
-  scrollSaveTimer = window.setTimeout(() => saveScrollPosition(scrollTop), 400)
+  scrollSaveTimer = window.setTimeout(saveScrollPosition, 400)
 }
 
-async function saveScrollPosition(scrollTop: number) {
+/** Synchronous: leaving the page saves through here too (registerPositionCapture), inside the navigation itself. */
+function saveScrollPosition() {
+  if (scrollSaveTimer !== null) clearTimeout(scrollSaveTimer)
   scrollSaveTimer = null
-  const existing = (await tabStore.getTabViewState(tabId)) ?? {}
-  tabStore.setTabViewState(tabId, { ...existing, htmlViewScrollTop: scrollTop })
+  if (!unsavedScroll) return
+  const base = peekTabViewState(tabId) ?? storedState
+  if (!base) { if (!unmounted) scrollSaveTimer = window.setTimeout(saveScrollPosition, 400); return }
+  const { file, scrollTop } = unsavedScroll
+  unsavedScroll = null
+  void tabStore.setTabViewState(tabId, { ...base, htmlViewScrollTop: scrollTop, htmlViewFile: file })
+}
+onScopeDispose(registerPositionCapture(saveScrollPosition, tabId))
+
+/** The place a return to this file (Back, a recents row) opens it at, taken once. */
+function takeFilePlace(): number | undefined {
+  const place = paneNavigation.activeTab.openFilePlace
+  if (place) tabStore.updateTabWithoutHistory(tabId, { openFilePlace: undefined })
+  return place?.htmlViewScrollTop
 }
 
 async function restoreScrollPosition() {
+  const url = src.value
+  const file = paneNavigation.activeTab.localFilePath ?? null
+  const place = takeFilePlace()
   const state = await tabStore.getTabViewState(tabId)
-  if (!state?.htmlViewScrollTop) return
+  const scrollTop = place ?? (isSavedForFile(state?.htmlViewFile, file) ? state?.htmlViewScrollTop : undefined)
+  if (!scrollTop) return
   await nextTick()
-  iframeRef.value?.contentWindow?.postMessage(
-    { type: 'htmlViewScrollTo', scrollTop: state.htmlViewScrollTop },
-    '*',
-  )
+  if (stale(url ?? '')) return
+  iframeRef.value?.contentWindow?.postMessage({ type: 'htmlViewScrollTo', scrollTop }, '*')
 }
 
 // ── Gesture relay ────────────────────────────────────────────────────────────
@@ -270,7 +301,7 @@ onMounted(() => {
   startThemeObserver()
   onHtmlFrameLoad(tabId, () => onIframeLoad())
   // Back on a tab whose page is already loaded: it does not load again, so do what a load does.
-  if (htmlFrames.get(tabId)?.loaded) onIframeLoad(true)
+  if (frameShowsPage()) onIframeLoad(true)
   else if (src.value) loading.value = true
 })
 
@@ -282,10 +313,7 @@ onBeforeUnmount(() => {
   themeObserver?.disconnect()
   onHtmlFrameLoad(tabId, null)
   releaseHtmlFrame(tabId, owner)
-  if (scrollSaveTimer !== null) {
-    clearTimeout(scrollSaveTimer)
-    scrollSaveTimer = null
-  }
+  saveScrollPosition()
 })
 
 // ── Theme sync ────────────────────────────────────────────────────────────────

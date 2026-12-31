@@ -1,5 +1,6 @@
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
 import { isSameOrUnder, norm } from './folderSearchScope'
+import { catalogBookPath, isCatalogPath } from './catalogPaths'
 
 /** What the filter's folder tree shows beside its boxes. Paths are compared as the search scope compares them (`norm`). */
 
@@ -47,7 +48,9 @@ export function treeFoldersAbove(roots: readonly CategoryNode[], path: string, p
     if (!p || !isSameOrUnder(path, p)) return null
     if (norm(p) === target) return []
     if (node.files?.some((f) => norm(f.path) === target)) return [node]
+    if (isCatalogPath(p) && node.books.some((b) => norm(catalogBookPath(p, b.id)) === target)) return [node]
     for (const child of node.children) {
+      if (roots.includes(child)) continue   // a top row of its own
       const below = walk(child)
       if (below) return [node, ...below]
     }

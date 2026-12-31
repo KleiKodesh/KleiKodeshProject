@@ -25,6 +25,11 @@
     <ProjectReference Include="..\KitveiHakodeshService\KitveiHakodeshService.csproj" />
   </ItemGroup>
 
+  <!-- .NET Framework, built by update-live-check.yml itself. -->
+  <ItemGroup>
+    <Compile Remove="addin-update-harness.cs" />
+  </ItemGroup>
+
   <!-- A real Pardes pack made tiny, for the semantic pack checks. -->
   <ItemGroup>
     <None Include="TestData\**" CopyToOutputDirectory="PreserveNewest" />

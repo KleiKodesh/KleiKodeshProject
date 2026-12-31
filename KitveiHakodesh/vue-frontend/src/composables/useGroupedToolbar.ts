@@ -1,4 +1,4 @@
-import { computed, type ComputedRef, type Ref } from 'vue'
+import { computed, toValue, type ComputedRef, type MaybeRefOrGetter, type Ref } from 'vue'
 import { useToolbarOverflow } from './useToolbarOverflow'
 
 /**
@@ -44,7 +44,7 @@ export function useGroupedToolbar<Key extends string>(
   /** Every control, in toolbar order. */
   items: readonly GroupedToolbarItem<Key>[],
   /** Collapse order: first key = first to go into "more". */
-  overflowOrder: readonly Key[],
+  overflowOrder: MaybeRefOrGetter<readonly Key[]>,
   /** Whether a control is rendered now (a control not drawn takes no room). */
   isPresent: (key: Key) => boolean,
   isVertical: ComputedRef<boolean>,
@@ -57,7 +57,7 @@ export function useGroupedToolbar<Key extends string>(
   const order = items.map((it) => it.key)
   const groupOf = (key: Key) => byKey.get(key)?.group ?? ''
 
-  const presentKeys = computed(() => overflowOrder.filter(isPresent))
+  const presentKeys = computed(() => toValue(overflowOrder).filter(isPresent))
   const { hasToolbarOverflow, overflowedKeys, toolbarButtonVisible } = useToolbarOverflow(
     toolbarEl,
     presentKeys,

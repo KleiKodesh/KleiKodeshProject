@@ -13,7 +13,7 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useTabStore } from '@/stores/tabStore'
 import { searchCachePinOwner } from '@/stores/tabStatePersistence'
-import { navigatesDestinationsInPlace } from '@/webview-host/bridge'
+import { opensPagesInPlace } from '@/webview-host/tabMode'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { lsGet, lsSet, lsDelete } from '@/utils/persistence'
@@ -89,6 +89,7 @@ const {
   hasSearched,
   executedQuery,
   searchError,
+  semanticBuild,
   unreadableRowCount,
   maxWordDistance,
   requireOrdered,
@@ -505,7 +506,7 @@ function saveDraft() {
   if (!tabNow) return
   const here = tabNow.route === '/search'
   const searchedText = (here ? tabNow.searchQuery : tabNow.lastSearchQuery) ?? ''
-  const draft = (here || navigatesDestinationsInPlace) && searchQuery.value !== searchedText ? searchQuery.value : undefined
+  const draft = (here || opensPagesInPlace()) && searchQuery.value !== searchedText ? searchQuery.value : undefined
   if (draft !== tabNow.searchDraft) tabStore.updateTab(tabId, { searchDraft: draft })
 }
 onBeforeUnmount(() => {
@@ -608,12 +609,13 @@ onBeforeUnmount(() => {
         :is-searching="isSearching"
         :has-searched="hasSearched"
         :search-error="searchError"
-        :db-not-found="indexingState.dbNotFound"
-        :index-build-failed="indexingState.buildFailed"
+        :indexing-state="indexingState"
+        :semantic-build="semanticBuild"
         :initial-scroll-index="initialScrollIndex"
         :initial-scroll-offset="initialScrollOffset"
         :zoom="zoom"
         @result-click="openResult"
+        @open-settings="paneNavigation.navigateToDestination('/settings')"
         @save-scroll="onSaveScroll"
       />
     </template>

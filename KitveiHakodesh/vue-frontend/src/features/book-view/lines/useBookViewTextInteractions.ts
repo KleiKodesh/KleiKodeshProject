@@ -55,6 +55,8 @@ export interface BookViewTextInteractionsOptions {
   activeVersionId: () => number | null
   /** A line's HTML as drawn (the renderer's): the copy's formatted text. */
   renderedLineContent: (raw: string, lineIndex: number, lineId: number) => string
+  /** The seif label shown before a line, if any; `contentAt`: the text of the lines around it (seifLabel.ts). */
+  seifLabel?: (lineIndex: number, contentAt: (index: number) => string | null | undefined) => string | undefined
   /** Changes when the text is replaced under the same lines (a version swap): drops the kept selection ends. */
   selectionKey: () => string
   cleanTextFlags: () => number
@@ -249,6 +251,7 @@ export function useBookViewTextInteractions(o: BookViewTextInteractionsOptions) 
     currentTocPath: o.currentTocPath,
     getNoteById,
     getRenderedLineContent: o.renderedLineContent,
+    seifLabel: o.seifLabel,
     cleanTextFlags: o.cleanTextFlags,
     isCommentary: o.isCommentary,
     onHighlight,
@@ -263,7 +266,7 @@ export function useBookViewTextInteractions(o: BookViewTextInteractionsOptions) 
     resolveWordLinkTarget,
     readLines: o.readLines,
   })
-  // The last listed rows, before the icon row: the line's commentators and links.
+  // The last listed rows, before the icon row: the line's commentators and links, its source and the source's other commentaries.
   const paragraphLinks = useParagraphLinksMenu({
     bookId: o.bookId,
     scrollerEl,
@@ -272,7 +275,8 @@ export function useBookViewTextInteractions(o: BookViewTextInteractionsOptions) 
     onShowAllCommentaries: o.onShowAllCommentaries,
     onOpenLink: o.onOpenLink,
   })
-  contextMenuItems.splice(contextMenuItems.findIndex((item) => 'iconRow' in item && item.iconRow), 0, paragraphLinks.commentatorsItem, paragraphLinks.linksItem)
+  contextMenuItems.splice(contextMenuItems.findIndex((item) => 'iconRow' in item && item.iconRow), 0,
+    paragraphLinks.commentatorsItem, paragraphLinks.linksItem, paragraphLinks.sourceItem, paragraphLinks.moreCommentariesItem)
   useScopedCopy(scrollerEl, () => [], isSelectAll, buildFormattedHtml, () => ensureCopyAllowed(o.protection(), selectedLineCount()))
   useContextMenuLongPress(scrollerEl, (event) => {
     contextMenuRef.value?.showAtPosition(event.clientX, event.clientY)

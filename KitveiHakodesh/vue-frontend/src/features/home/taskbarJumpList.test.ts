@@ -10,7 +10,7 @@ const host = vi.hoisted(() => ({
 }))
 vi.mock('@/webview-host/bridge', async (original) => ({
   ...(await original<typeof import('@/webview-host/bridge')>()),
-  sendTaskbarJumpList: async (_category: string, items: unknown[], workspaces: { id: string; title: string }[]) => {
+  sendTaskbarJumpList: async (items: unknown[], workspaces: { id: string; title: string }[]) => {
     host.sent.push({ items, workspaces })
     return []
   },

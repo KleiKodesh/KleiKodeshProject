@@ -525,7 +525,8 @@ internal static class NoAdminChecks
         using (var index = new LocalFileIndex(dir))
         {
             Check(index.Count() == 0, $"format 8 -> 9: the old documents are gone ({index.Count()})");
-            Check(!File.Exists(cursor) && !File.Exists(walkState), "format 8 -> 9: the old USN cursor and walk state are gone (every drive is crawled afresh)");
+            // emptied, not deleted: the names still say which letters are in the index (LocalFileIndex.RequireFullCrawl)
+            Check(new FileInfo(cursor) is { Exists: true, Length: 0 } && new FileInfo(walkState) is { Exists: true, Length: 0 }, "format 8 -> 9: the old USN cursor and walk state are emptied (every drive is crawled afresh)");
             using (var reopened = global::KitveiHakodesh.Search.DocumentsIndex.Open(engineDir))
                 Check(reopened.Info().Payload == LocalFileIndex.EnginePayload, $"format 8 -> 9: stamped {reopened.Info().Payload}");
             index.AddOrUpdate(@"C:\new\freshfmtfile.pdf");

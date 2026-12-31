@@ -220,16 +220,48 @@ public static class SeforimDbCatalogTextNormalizer
     /// </summary>
     public static List<QueryToken> TokenizeQuery(string text) => TokenizeQueryWords(SplitWords(text), null);
 
-    /// <summary><see cref="TokenizeQuery"/> on words already split. <paramref name="rawOf"/>, when
-    /// given, receives per token the index of the (first) word it came from.</summary>
-    internal static List<QueryToken> TokenizeQueryWords(string[] raws, List<int>? rawOf)
+    /// <summary><see cref="TokenizeQuery"/> for the library's catalog, where the Gemara is the Bavli:
+    /// its books are filed under that word alone. Headings that say "gemara" are still found.</summary>
+    public static List<QueryToken> TokenizeCatalogQuery(string text) => TokenizeQueryWords(SplitWords(text), null, catalog: true);
+
+    /// <summary>The word "gemara" at <paramref name="i"/>, in full or short with its geresh (after a
+    /// counter word the short one is a number), without its marks; null when it is another word.</summary>
+    private static string? GemaraWord(string[] raws, int i)
     {
+        string word = TrimEdgeNonWord(raws[i]);
+        if (word == "גמרא") return word;
+        int end = raws[i].IndexOf(word, StringComparison.Ordinal) + word.Length;
+        return word == "גמ" && end < raws[i].Length && raws[i][end] is ('\'' or '׳' or '’')
+            && (i == 0 || !IsCounterWord(StripQuoteGlyphs(TrimEdgeNonWord(raws[i - 1])))) ? word : null;
+    }
+
+    private const string Bavli = "בבלי";
+
+    /// <summary><see cref="TokenizeQuery"/> on words already split. <paramref name="rawOf"/>, when
+    /// given, receives per token the index of the (first) word it came from. <paramref name="catalog"/>:
+    /// see <see cref="TokenizeCatalogQuery"/>.</summary>
+    internal static List<QueryToken> TokenizeQueryWords(string[] raws, List<int>? rawOf, bool catalog = false)
+    {
+        bool bavliTyped = catalog && Array.Exists(raws, raw => TrimEdgeNonWord(raw) == Bavli);
         var result = new List<QueryToken>();
         // A scratch list reused for the daf/amud lookback: the amud rule keys off the
         // PREVIOUS emitted plain token being "דף".
         var flat = new List<string>();
         for (int i = 0; i < raws.Length; )
         {
+            if (catalog && GemaraWord(raws, i) is { } gemara)
+            {
+                // (with the Bavli's own word typed too, it adds nothing)
+                if (!bavliTyped)
+                {
+                    result.Add(new QueryToken([[Bavli], [gemara]], oneWord: true));
+                    rawOf?.Add(i);
+                    flat.Add(Bavli);
+                }
+                i++;
+                continue;
+            }
+
             if (!IsNumeralAfterCounter(raws, i) && TryMatchAbbrev(raws, i, out var alts, out int consumed, indexSide: false))
             {
                 // A lone UNQUOTED word that is also a key keeps its literal form as one more
@@ -505,8 +537,13 @@ public static class SeforimDbCatalogTextNormalizer
         /// when <see cref="PreferLiteral"/>, else the first (canonical) expansion.</summary>
         public string[] RankingWords => PreferLiteral ? Alternatives[^1] : Alternatives[0];
 
-        public QueryToken(string word) { Alternatives = [[word]]; PreferLiteral = false; }
-        public QueryToken(string[][] alternatives, bool preferLiteral = false) { Alternatives = alternatives; PreferLiteral = preferLiteral; }
+        /// <summary>The alternatives are one word written in different ways: a row holding any of
+        /// them holds the typed word.</summary>
+        public readonly bool OneWord;
+
+        public QueryToken(string word) { Alternatives = [[word]]; PreferLiteral = false; OneWord = false; }
+        public QueryToken(string[][] alternatives, bool preferLiteral = false, bool oneWord = false)
+        { Alternatives = alternatives; PreferLiteral = preferLiteral; OneWord = oneWord; }
     }
 
     /// <summary>
@@ -643,57 +680,6 @@ public static class SeforimDbCatalogTextNormalizer
         var (smaller, larger) = a.VowelSet.Count <= b.VowelSet.Count ? (a.VowelSet, b.VowelSet) : (b.VowelSet, a.VowelSet);
         foreach (var key in smaller)
             if (!larger.Contains(key)) return false;
-        return true;
-    }
-
-    // ── Title-variant root stripping (display-path construction only) ────────────
-    // A book whose root TOC entry just repeats the book title would render as
-    // "בראשית / בראשית / פרק א" — the root is dropped from the path like the catalog
-    // page always did. This affects the DISPLAY PATH construction, never result
-    // ordering. On the current DB the rule strips ~90% of roots (6,943 exact title
-    // duplicates + fuzzy variants); genuinely structural roots (חלק א, ספר names)
-    // are kept. No hardcoded book-id exception list — ids shift between DB versions.
-
-    private const double TitleRatio = 0.6;
-
-    private static List<string> NormTitleWords(string s)
-    {
-        // Strip quote-like chars before comparing: Hebrew geresh/gershayim, ASCII
-        // quote AND apostrophe (titles write ש"ע as ש''ע / ר' with plain apostrophes),
-        // curly quotes, maqaf, hyphen.
-        var sb = new System.Text.StringBuilder(s.Length);
-        foreach (char c in s)
-            if (c is not ('"' or '\'' or '״' or '׳' or '“' or '”' or '‘' or '’' or '־' or '-'))
-                sb.Append(c);
-        var words = new List<string>();
-        foreach (var w in sb.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-            words.Add(w);
-        return words;
-    }
-
-    /// <summary>True when a root TOC entry only repeats the book title: a title variant that
-    /// adds no word of its own. "Rosh Yosef al Chullin, chelek 1" is a variant of "Rosh Yosef
-    /// al Chullin" but carries "chelek 1", so it is NOT a repeat and must stay in the index.</summary>
-    public static bool IsTitleRepeat(string bookTitle, string rootText)
-    {
-        if (!IsTitleVariant(bookTitle, rootText)) return false;
-        var bt = NormTitleWords(bookTitle);
-        foreach (var w in NormTitleWords(rootText))
-            if (!bt.Contains(w)) return false;
-        return true;
-    }
-
-    /// <summary>Fuzzy title comparison for root stripping: shorter word set must be a
-    /// subset of the longer with ≥ 0.6 length ratio. Port of isTitleVariant().</summary>
-    public static bool IsTitleVariant(string bookTitle, string rootText)
-    {
-        var bt = NormTitleWords(bookTitle);
-        var rt = NormTitleWords(rootText);
-        if (bt.Count == 0 || rt.Count == 0) return false;
-        var (shorter, longer) = bt.Count <= rt.Count ? (bt, rt) : (rt, bt);
-        if (shorter.Count < longer.Count * TitleRatio) return false;
-        foreach (var w in shorter)
-            if (!longer.Contains(w)) return false;
         return true;
     }
 }

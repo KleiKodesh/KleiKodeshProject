@@ -20,7 +20,7 @@ import { computed, watch, nextTick, ref } from 'vue'
 import { useElementBounding, useWindowSize, onClickOutside } from '@vueuse/core'
 import { useHostBoundingUpdates } from '@/composables/useHostResizeObserver'
 import { onNativeChromePressed } from '@/webview-host/nativeChromePress'
-import { IconDismiss12Regular } from '@iconify-prerendered/vue-fluent'
+import { IconDismiss12Regular, IconFolder16Filled } from '@iconify-prerendered/vue-fluent'
 import type { RecentSearchesController } from '@/composables/useRecentSearches'
 
 const props = defineProps<{
@@ -29,6 +29,8 @@ const props = defineProps<{
   title?: string
   /** The typed text each suggestion completes (drawn normal, the rest bold); absent = the whole query. */
   typed?: string
+  /** Suggestions that name a folder (a category), drawn with a folder icon; absent = none. */
+  isFolder?: (item: string) => boolean
 }>()
 const recents = props.controller
 
@@ -133,7 +135,7 @@ const hostWindow = useHostWindow()
           @mousedown.prevent="recents.commit(item)"
           @mouseenter="recents.setActive(i)"
         >
-          <span class="af-head">{{ head(item) }}</span><span class="af-tail">{{ tail(item) }}</span>
+          <IconFolder16Filled v-if="isFolder?.(item)" class="recents-folder" aria-hidden="true" /><span class="af-head">{{ head(item) }}</span><span class="af-tail">{{ tail(item) }}</span>
         </li>
       </ul>
       <span class="recents-notch" aria-hidden="true" />
@@ -189,6 +191,13 @@ const hostWindow = useHostWindow()
 }
 .recents-item.active {
   background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+}
+.recents-folder {
+  width: 14px;
+  height: 14px;
+  margin-inline-end: 6px;
+  vertical-align: -2px;
+  color: var(--text-secondary);
 }
 .af-head {
   opacity: 0.85;

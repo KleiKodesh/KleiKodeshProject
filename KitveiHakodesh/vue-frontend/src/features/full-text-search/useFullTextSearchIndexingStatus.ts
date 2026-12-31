@@ -17,6 +17,13 @@ export interface IndexingState {
   isMerging: boolean
   mergePassesDone: number
   mergePassesExpected: number
+  /** What the index is doing now (fullTextSearch.indexStage.*); '' = nothing. */
+  stage?: string
+  /** Time left of the stage, renewed with every status; null = not known (yet). */
+  etaSeconds?: number | null
+  /** buildFailed, and why a rebuild does not help: the index folder cannot be reached, or another program keeps
+   *  rebuilding it from another library. */
+  failure?: 'folderUnreachable' | 'sharedFolder' | null
   /** The order the index stores its books in - the order results stream in. */
   bookOrder: IndexBookOrder
 }
@@ -53,6 +60,9 @@ interface IndexStatusFrame {
   isMerging: boolean
   mergePassesDone: number
   mergePassesExpected: number
+  stage?: string
+  etaSeconds?: number | null
+  sharedWithOtherLibrary?: boolean
   bookOrder?: IndexBookOrder
 }
 
@@ -141,6 +151,9 @@ export function watchFullTextSearchIndexStatus(): void {
             isMerging: s.isMerging ?? false,
             mergePassesDone: s.mergePassesDone ?? 0,
             mergePassesExpected: s.mergePassesExpected ?? 0,
+            stage: s.stage ?? '',
+            etaSeconds: s.etaSeconds ?? null,
+            failure: s.indexFolderUnreachable ? 'folderUnreachable' : s.sharedWithOtherLibrary ? 'sharedFolder' : null,
             bookOrder: s.bookOrder ?? 'catalogOrder',
           }
           current = sharedIndexingState.value

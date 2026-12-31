@@ -64,7 +64,7 @@ namespace KitveiHakodeshLib
                 _HideSplash();
                 // Put OS focus on the web content on first load so trackpad/keyboard gestures
                 // (e.g. swipe-to-switch-tab) work immediately without the user clicking the page.
-                FocusWebContent();
+                FocusLoadedContent();
                 if (Visible) _focusedOnFirstShow = true; // shown already: no second focus on a later show
                 // Guarantee horizontal trackpad swipes reach the page even when WinForms (not the
                 // web content) holds focus — Windows routes WM_MOUSEHWHEEL to the focused window.
@@ -127,6 +127,7 @@ namespace KitveiHakodeshLib
                         // for good (their origins could never be freed). Not on the first load: a file the app was
                         // started with is registered just before it (StartupOpenEvent).
                         if (_firstNavigationSettled) _localFile?.ForgetServedFolders();
+                        _pageStarting = true;
                         PageNavigationStarting?.Invoke(this, EventArgs.Empty);
                     }
                     return;

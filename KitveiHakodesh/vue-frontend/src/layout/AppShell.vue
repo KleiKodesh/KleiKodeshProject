@@ -1,7 +1,7 @@
 ﻿<script setup lang="ts">
 import AppTitleBar from './AppTitleBar.vue'
 import AppTabStrip from './AppTabStrip.vue'
-import { hasNativeChromeTabs } from '@/webview-host/bridge'
+import { hasTabStrip } from '@/webview-host/tabMode'
 import AppNavSidebar from './AppNavSidebar.vue'
 import AppNavSidePanel from './AppNavSidePanel.vue'
 import { isNavPageRoute, isNavSidePanelAvailable } from './useNavSidePanel'
@@ -79,8 +79,8 @@ function onFirstPaneEnter() {
   <div class="app-shell">
     <!-- Title bar (address bar) spans the full width on top; the nav rail sits below it,
          beside the content. One rail per pane: a pane here is a whole shell. -->
-    <!-- Desktop: the page draws the tab strip; the window keeps only its caption buttons. -->
-    <AppTabStrip v-if="hasNativeChromeTabs" />
+    <!-- The tab strip. Desktop: the window keeps only its caption buttons. Word's pane and dev: only in tabs mode. -->
+    <AppTabStrip v-if="hasTabStrip()" />
     <!-- A click in the first pane's bar also puts the page keys on the first pane. -->
     <!-- Split side by side: the second pane's bar (teleported from TabSplitPaneBody) sits in this
          row on the physical left, as wide as that pane, level with the first pane's bar. -->

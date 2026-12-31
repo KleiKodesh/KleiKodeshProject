@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{BOOL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -63,6 +63,8 @@ pub enum Page {
     Progress,
     Done,
     Manage,
+    /// Before a clean install: which folder indexes to delete too.
+    CleanIndexes,
 }
 
 /// Everything clickable.
@@ -77,6 +79,10 @@ pub enum Act {
     /// Uninstall: delete this data folder outside the install folder (index in `external`).
     External(usize),
     CleanInstall,
+    /// Clean install: delete this kind of folder index too (index in `clean_indexes`).
+    CleanIndex(usize),
+    CleanContinue,
+    CleanCancel,
     Install,
     /// Opens the install options; returns to the given page.
     Options(Page),
@@ -195,6 +201,8 @@ pub struct App {
     pub progress_title: String,
     pub step_text: String,
     pub apps_to_close: String,
+    /// The engine asks whether to end a Word that has no window.
+    pub hidden_word: bool,
     pub notes: Vec<(LineKind, String)>,
     pub has_notes: bool,
     pub whats_new_back: Page,
@@ -212,6 +220,9 @@ pub struct App {
     pub confirm_uninstall: bool,
     /// Data outside the install folder, and whether uninstall deletes it (asked on confirm).
     pub external: Vec<(install::state::ExternalData, bool)>,
+    /// The folder indexes found when a clean install starts, and whether it deletes them.
+    pub clean_indexes: Vec<(install::state::FolderIndexes, bool)>,
+    pub clean_indexes_back: Page,
     /// Gallery position per card (add-in, Kitvei Hakodesh, tutor) and when it last moved.
     pub gallery: [usize; 3],
     pub gallery_moved: std::time::Instant,
@@ -225,7 +236,7 @@ pub struct App {
     /// Dragging a scroll thumb: (view id, mouse y, offset) at the press.
     drag: Option<(usize, f32, f32)>,
     ctx: std::rc::Rc<Context>,
-    answer: Arc<Mutex<Option<mpsc::Sender<bool>>>>,
+    answer: Option<mpsc::Sender<bool>>,
     shot: Option<(PathBuf, usize, Option<PathBuf>)>,
 }
 
@@ -577,7 +588,27 @@ fn app_act(app: &mut App, a: Act) {
             }
         }
         Act::CleanInstall => app.clean_install = !app.clean_install,
-        Act::Install | Act::Change => start_engine(app, Action::Apply),
+        Act::CleanIndex(i) => {
+            if let Some(item) = app.clean_indexes.get_mut(i) {
+                item.1 = !item.1;
+            }
+        }
+        Act::Install | Act::Change => {
+            // A clean install asks first about indexes that take long to build again.
+            app.clean_indexes = if app.clean_install && app.kitvei_selected {
+                install::state::folder_indexes(&app.ctx.layout).into_iter().map(|k| (k, false)).collect()
+            } else {
+                Vec::new()
+            };
+            if app.clean_indexes.is_empty() {
+                start_engine(app, Action::Apply);
+            } else {
+                app.clean_indexes_back = app.page;
+                app.set_page(Page::CleanIndexes);
+            }
+        }
+        Act::CleanContinue => start_engine(app, Action::Apply),
+        Act::CleanCancel => app.set_page(app.clean_indexes_back),
         Act::Repair => start_engine(app, Action::Repair),
         Act::Remove => {
             // First click asks, second click removes.
@@ -634,7 +665,7 @@ fn app_act(app: &mut App, a: Act) {
         }
         Act::WhatsNewBack => app.set_page(app.whats_new_back),
         Act::CloseApps(ok) => {
-            if let Some(tx) = app.answer.lock().unwrap().take() {
+            if let Some(tx) = app.answer.take() {
                 let _ = tx.send(ok);
             }
         }
@@ -682,6 +713,7 @@ fn start_engine(app: &mut App, action: Action) {
             products: ctx.installed.iter().copied().collect(),
             options: Options::current(&ctx.layout, english),
             clean: false,
+            clean_deletes: Vec::new(),
             addin_settings: None,
             delete_kitvei_files: false,
             delete_outside: None,
@@ -698,8 +730,10 @@ fn start_engine(app: &mut App, action: Action) {
                 english,
             },
             clean: action == Action::Apply && app.clean_install,
+            clean_deletes: app.clean_indexes.iter().filter(|(_, on)| *on).map(|(k, _)| k.section).collect(),
             addin_settings: Some(app.edited_addin()),
-            delete_kitvei_files: app.delete_kitvei_files,
+            // Only the tick the user saw (its row shows while an installed Kitvei Hakodesh is unticked).
+            delete_kitvei_files: app.delete_kitvei_files && app.kitvei_installed && !app.kitvei_selected,
             delete_outside: Some(app.external.iter().filter(|(_, on)| *on).flat_map(|(d, _)| d.delete.clone()).collect()),
         }
     };
@@ -707,11 +741,13 @@ fn start_engine(app: &mut App, action: Action) {
     // Try again keeps where the first run started from.
     let from_manage = match (app.page, app.last_run) {
         (Page::Done, Some((_, from_manage))) => from_manage,
+        (Page::CleanIndexes, _) => app.clean_indexes_back == Page::Manage,
         (page, _) => page == Page::Manage,
     };
     app.last_run = Some((action, from_manage));
     app.confirm_uninstall = false;
     app.apps_to_close.clear();
+    app.hidden_word = false;
     app.progress = 0.0;
     app.bar = 0.0;
     app.step_text.clear();
@@ -719,7 +755,7 @@ fn start_engine(app: &mut App, action: Action) {
     app.set_page(Page::Progress);
     taskbar::indeterminate(app.handle());
 
-    let reporter = UiReporter { hwnd: app.handle(), english, answer: app.answer.clone() };
+    let reporter = UiReporter { hwnd: app.handle(), english };
     let (layout, payload) = (ctx.layout.clone(), ctx.payload.clone());
     std::thread::spawn(move || {
         let result = install::run(&layout, payload.as_deref(), &request, &reporter);
@@ -820,10 +856,30 @@ type Job = Box<dyn FnOnce(&mut App) + Send>;
 struct UiReporter {
     hwnd: isize,
     english: bool,
-    answer: Arc<Mutex<Option<mpsc::Sender<bool>>>>,
 }
 
 impl UiReporter {
+    /// Shows a question on the progress page (`show` sets or clears it) and waits for the answer.
+    fn ask(&self, show: impl Fn(&mut App, bool) + Clone + Send + 'static) -> bool {
+        let (tx, rx) = mpsc::channel();
+        let hide = show.clone();
+        self.post(move |app| {
+            // No button has the focus: an Enter meant for an earlier question must not answer this one.
+            app.focus = None;
+            show(app, true);
+            app.answer = Some(tx);
+            taskbar::flash_until_seen(app.handle());
+            app.invalidate();
+        });
+        let ok = rx.recv().unwrap_or(false);
+        self.post(move |app| {
+            hide(app, false);
+            app.focus = None;
+            app.invalidate();
+        });
+        ok
+    }
+
     /// Runs `f` on the window's thread.
     fn post(&self, f: impl FnOnce(&mut App) + Send + 'static) {
         let job: Box<Job> = Box::new(Box::new(f));
@@ -856,19 +912,13 @@ impl install::Reporter for UiReporter {
     }
 
     fn confirm_close(&self, apps: &[RunningApp]) -> bool {
-        let (tx, rx) = mpsc::channel();
-        *self.answer.lock().unwrap() = Some(tx);
-        let names: Vec<&str> = apps.iter().map(|a| a.name().get(self.english)).collect();
-        let joined = names.join(", ");
-        self.post(move |app| {
-            app.apps_to_close = joined;
-            app.invalidate();
-        });
-        let ok = rx.recv().unwrap_or(false);
-        self.post(|app| {
-            app.apps_to_close.clear();
-            app.invalidate();
-        });
+        let names = apps.iter().map(|a| a.name().get(self.english)).collect::<Vec<_>>().join(", ");
+        self.ask(move |app, on| app.apps_to_close = if on { names.clone() } else { String::new() })
+    }
+
+    fn confirm_end_hidden_word(&self) -> bool {
+        let ok = self.ask(|app, on| app.hidden_word = on);
+        crate::log::line(if ok { "the user agreed to end the hidden Word" } else { "the user did not agree to end the hidden Word" });
         ok
     }
 }
@@ -901,6 +951,7 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
     };
     app.clean_install = scene == "welcome-major";
     app.confirm_uninstall = scene == "manage-remove";
+    app.clean_indexes = if scene == "clean-indexes" { install::state::sample_folder_indexes() } else { Vec::new() };
     // Windows older than 10: what is installed, greyed; Change, Repair and the options off; Remove on.
     app.only_remove = scene == "manage-old-windows";
     app.delete_kitvei_files = true;
@@ -913,6 +964,7 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
     app.progress_title = progress_title(Action::Apply, false).get(english).into();
     app.step_text = Text::new("מעתיק קבצים", "Copying files").get(english).into();
     app.apps_to_close = if scene == "progress-close" { RunningApp::Word.name().get(english).into() } else { String::new() };
+    app.hidden_word = scene == "progress-hidden-word";
     let failed = scene == "done-failed";
     app.failed = failed;
     app.webview2_old = scene == "done-webview2";
@@ -930,10 +982,11 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
     app.addin_options_back = Page::Welcome;
     app.whats_new_back = Page::Welcome;
     let page = match scene {
+        "clean-indexes" => Page::CleanIndexes,
         "options" => Page::Options,
         "addin-options" => Page::AddinOptions,
         "whats-new" => Page::WhatsNew,
-        "progress" | "progress-close" => Page::Progress,
+        "progress" | "progress-close" | "progress-hidden-word" => Page::Progress,
         "done" | "done-failed" | "done-webview2" => Page::Done,
         "manage" | "manage-remove" | "manage-old-windows" => Page::Manage,
         _ => Page::Welcome,
@@ -1131,6 +1184,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                                     | Act::PickDb
                                     | Act::AddinOk
                                     | Act::AddinCancel
+                                    | Act::CleanContinue
+                                    | Act::CleanCancel
                                     | Act::WhatsNewBack
                                     | Act::CloseApps(_)
                                     | Act::Quit
@@ -1332,6 +1387,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             progress_title: String::new(),
             step_text: String::new(),
             apps_to_close: String::new(),
+            hidden_word: false,
             notes: Vec::new(),
             has_notes: crate::release_notes::any(),
             whats_new_back: Page::Welcome,
@@ -1344,6 +1400,8 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             only_remove: ctx.uninstall_only,
             confirm_uninstall: false,
             external: Vec::new(),
+            clean_indexes: Vec::new(),
+            clean_indexes_back: Page::Welcome,
             gallery: [0; 3],
             gallery_moved: std::time::Instant::now(),
             animate: shot.is_none(),
@@ -1355,7 +1413,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             frame: Frame::default(),
             drag: None,
             ctx: std::rc::Rc::new(ctx),
-            answer: Arc::default(),
+            answer: None,
             shot: shot.map(|d| (d, 0, None)),
         };
         app.show_saved_addin();

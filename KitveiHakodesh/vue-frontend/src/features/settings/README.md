@@ -18,7 +18,7 @@ The section components are independent — each imports the stores it needs dire
 
 **SettingsPageCalendarSection.vue** — Hebrew calendar and zmanim location settings.
 
-**SettingsPageUpdatesSection.vue** — installed version (row hidden when the service reports none, e.g. a dev copy), update status line, check-now button (hidden while updates are turned off or an update is already ready; the check can take minutes), install button when an update is ready, and the turn-off-automatic-updates toggle (shared VSTO registry value). All update calls, the toggle included, go through `useSelfUpdate` in `src/composables/`, the same path the nav update row (`layout/appNavUpdateItem.ts`) uses — never call the update RPCs directly here. When the service is unreachable the status line says so.
+**SettingsPageUpdatesSection.vue** — installed version (row hidden when the service reports none, e.g. a dev copy), update status line, check-now button (always there; the check can take minutes), install button when an update is ready ("install without waiting" while it checks for or downloads an even newer one), and the turn-off-automatic-updates toggle (shared VSTO registry value). All update calls, the toggle included, go through `useSelfUpdate` in `src/composables/`, the same path the nav update row (`layout/appNavUpdateItem.ts`) uses — never call the update RPCs directly here. When the service is unreachable the status line says so.
 
 **SettingsPageAdvancedSection.vue** — HebrewBooks local folder, database path, and file-search excluded folders. Every control here is backed by a Windows registry value or an on-disk file shared with the hosted app, never by localStorage — so the setting is the same one in dev and hosted. Hosted mode routes through the C# bridge; dev routes through the KitveiHakodesh service, which reads and writes the identical registry values. Branch on `isDev` (`typeof window.__webviewAction !== 'function'`), never on `isHosted` — `isHosted` is TRUE in dev and will silently disable working controls.
 
@@ -34,6 +34,8 @@ The section components are independent — each imports the stores it needs dire
 **SliderSetting.vue** — labeled slider for numeric settings.
 
 **ToggleGroup.vue** — mutually exclusive toggle buttons for enum-style settings.
+
+**ThemeTextBrightnessSlider.vue** — how bright the text of dark themes is; shown only while a dark theme is on.
 
 **ThemePicker.vue** — theme preset selector with color swatches grouped by family × light/dark.
 
@@ -53,7 +55,7 @@ The section components are independent — each imports the stores it needs dire
 
 ## Setup wizard
 
-**SetupWizard.vue** — full-screen onboarding overlay shown when `settingsStore.setupDone` is false. Steps: welcome, database (hosted only), theme, general, book display, commentary display, shortcuts. Completion sets `setupDone = true` in IDB.
+**SetupWizard.vue** — full-screen onboarding overlay shown when `settingsStore.setupDone` is false. Steps: welcome, database (the libraries found, one to choose), theme, general, book display, commentary display, shortcuts. Completion sets `setupDone = true` in IDB.
 
 SetupWizard.vue also calls `useSettings()` itself, to wire the commentary-mirror
 watcher for the duration of the flow. It must be registered there, not in the

@@ -590,6 +590,7 @@ async function spawnKhsExe(): Promise<void> {
       ...(khsFtsIndexPath ? { FTS_INDEX_PATH: khsFtsIndexPath } : {}),
       KHS_PIPE_NAME: KHS_PIPE_NAME,
       KHS_OWNER_PID: String(process.pid),
+      KHS_DEV_SERVER: '1',
     },
   })
   khsProc.stdout?.on('data', (d: Buffer) => process.stdout.write(`[khs] ${d}`))
@@ -1033,7 +1034,21 @@ function pdfjsResourcesPlugin(): Plugin {
 /**
  * Dev only: the page's console (src/devConsoleToFile.ts posts every line) is appended to logs/page-console.log beside
  * the app (KitveiHakodesh/logs, gitignored), so a test the user drives can be read from disk without DevTools.
+ * Past DEV_CONSOLE_MAX_BYTES only its newest half is kept.
  */
+const DEV_CONSOLE_MAX_BYTES = 20 * 1024 * 1024
+
+/** Cuts a log that outgrew `maxBytes` to its last half, from a whole line on; only that half is read. */
+function keepNewestHalf(file: string, maxBytes: number): void {
+  const size = fs.statSync(file).size
+  if (size <= maxBytes) return
+  const kept = Buffer.alloc(Math.floor(maxBytes / 2))
+  const fd = fs.openSync(file, 'r')
+  let read: number
+  try { read = fs.readSync(fd, kept, 0, kept.length, size - kept.length) } finally { fs.closeSync(fd) }
+  fs.writeFileSync(file, kept.subarray(kept.indexOf(10) + 1, read))
+}
+
 function devConsoleToFilePlugin(): Plugin {
   const file = path.resolve(__dirname, '..', 'logs', 'page-console.log')
   return {
@@ -1045,9 +1060,11 @@ function devConsoleToFilePlugin(): Plugin {
         let body = ''
         req.on('data', (chunk) => { body += chunk })
         req.on('end', () => {
-          fs.appendFile(file, body.endsWith('\n') ? body : body + '\n', (error) => {
-            if (error) console.error('[dev console] writing', file, 'failed', error)
-          })
+          // In one go: an append must not land while the file is being cut.
+          try {
+            fs.appendFileSync(file, body.endsWith('\n') ? body : body + '\n')
+            keepNewestHalf(file, DEV_CONSOLE_MAX_BYTES)
+          } catch (error) { console.error('[dev console] writing', file, 'failed', error) }
           res.statusCode = 204
           res.end()
         })

@@ -27,6 +27,8 @@ internal static partial class Program
     {
         // a helper that reads PDF texts for the folder indexes (PdfTextWorkers): nothing else of the service starts
         if (args is [KitveiHakodesh.Core.PdfText.PdfTextWorkers.WorkerArgument]) return KitveiHakodesh.Core.PdfText.PdfTextWorkers.RunWorker();
+        // a helper that compresses one PDF (PdfCompressHelper)
+        if (args is [KitveiHakodesh.Core.PdfCompress.PdfCompressHelper.Argument]) return KitveiHakodesh.Core.PdfCompress.PdfCompressHelper.RunHelper();
         // the installed service starts this exe as the user, to ask Windows for the DT search's port: nothing else of it starts
         if (args is [DtSearchAsUser.AllowPortArgument]) return DtSearchAsUser.RunAllowPort();
         KitveiHakodesh.Core.PdfText.PdfTextWorkers.HostRunsWorkers = true;

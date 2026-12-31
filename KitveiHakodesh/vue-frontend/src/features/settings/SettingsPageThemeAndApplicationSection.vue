@@ -8,11 +8,13 @@ import SliderSetting from './SliderSetting.vue'
 import ToggleGroup from './ToggleGroup.vue'
 import ThemePicker from './ThemePicker.vue'
 import ThemeBackgroundTintSlider from './ThemeBackgroundTintSlider.vue'
+import ThemeTextBrightnessSlider from './ThemeTextBrightnessSlider.vue'
 import UiLanguageToggle from './UiLanguageToggle.vue'
-import { hasAppZoom, hasNativeChromeTabs } from '@/webview-host/bridge'
+import { hasAppZoom } from '@/webview-host/bridge'
+import { canSwitchTabMode, hasTabStrip } from '@/webview-host/tabMode'
 
 const settings = useSettingsStore()
-const { appZoom, newTabPage, scrollbarsHidden, showRecentlyOpened, showFrequentFolders, selectionToolbarEnabled } = storeToRefs(settings)
+const { appZoom, tabsEnabled, newTabPage, scrollbarsHidden, showRecentlyOpened, showFrequentFolders, selectionToolbarEnabled } = storeToRefs(settings)
 
 const themeStore = useThemeStore()
 const { themePreset } = storeToRefs(themeStore)
@@ -46,6 +48,8 @@ function applyDarkMode(value: boolean) {
       />
     </SettingRow>
 
+    <ThemeTextBrightnessSlider id="nav-text-brightness" :data-nav-label="$t('settings.theme.textBrightness')" />
+
     <SettingRow id="nav-scrollbars-hidden" :data-nav-label="$t('settings.theme.hideScrollbars')" :label="$t('settings.theme.hideScrollbars')" :hint="$t('settings.theme.hideScrollbarsHint')">
       <ToggleGroup
         v-model="scrollbarsHidden"
@@ -78,8 +82,18 @@ function applyDarkMode(value: boolean) {
       <UiLanguageToggle />
     </SettingRow>
 
-    <!-- Only the desktop app opens new tabs (native Chrome tabs); the Word add-in and the dev browser have none. -->
-    <SettingRow v-if="hasNativeChromeTabs" id="nav-new-tab-page" :data-nav-label="$t('settings.app.newTab')" :label="$t('settings.app.newTab')" wrap>
+    <!-- The desktop app always has tabs; Word's pane and the dev browser may turn them on. -->
+    <SettingRow v-if="canSwitchTabMode" id="nav-tab-mode" :data-nav-label="$t('settings.app.tabMode')" :label="$t('settings.app.tabMode')" :hint="$t('settings.app.tabModeHint')">
+      <ToggleGroup
+        v-model="tabsEnabled"
+        :options="[
+          { label: $t('settings.app.tabModeSingle'), value: false },
+          { label: $t('settings.app.tabModeMultiple'), value: true },
+        ]"
+      />
+    </SettingRow>
+
+    <SettingRow v-if="hasTabStrip()" id="nav-new-tab-page" :data-nav-label="$t('settings.app.newTab')" :label="$t('settings.app.newTab')" wrap>
       <ToggleGroup
         v-model="newTabPage"
         :options="[

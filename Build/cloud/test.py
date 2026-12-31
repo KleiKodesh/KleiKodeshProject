@@ -31,7 +31,7 @@ WORKERS = max(2, (os.cpu_count() or 4) - 1)
 
 # the service's selftests that open the search engine, and those that run a model: only they need these libraries
 NEED_ENGINE = {'fts-shared', 'index-order', 'otzaria-index', 'fts-scope', 'notesbook', 'semantic-pack'}
-NEED_ONNX = {'semantic-pack'}
+NEED_ONNX = {'semantic-pack', 'nakdan-word'}
 SERVICE_WINDOWS_ONLY = {'file-index-journal': 'an NTFS drive and its journal'}
 
 # FastDocView's modes that need no file or folder named, the longest first. --editing holds the first ones again and more (well over 5 minutes): by name only
@@ -238,7 +238,7 @@ def changed():
     if sun: asked.append(zmanim)
     if sun or touches(k + 'calendar-rs/'): asked.append(calendar)
     if fdv: asked.append(docs)
-    if fdv or touches(k + 'CSharpBackend/', k + 'vue-frontend/src/utils/searchPhrase.cases.json', '.github/scripts/run_service_selftests.py'): asked.append(service)
+    if fdv or touches(k + 'CSharpBackend/', k + 'vue-frontend/src/utils/searchPhrase.cases.json', k + 'vue-frontend/src/features/book-view/toc/titleRoot.cases.json', '.github/scripts/run_service_selftests.py'): asked.append(service)
     print(f'{len(files)} files changed since {since[:9]}: ' + (' + '.join('ui (theirs)' if one is None else one.__name__ for one in asked) or 'nothing here tests them'), flush=True)
     for one in asked: ui_changed() if one is None else one([])
     if touches('KleiKodeshVsto/', 'Build/installer-rs/', k + 'WinSnap', k + 'CSharpBackend/KitveiHakodeshDesktopApp', k + 'CSharpBackend/KitveiHakodeshLib'):

@@ -71,9 +71,9 @@ async function pickDbPath() {
 async function commitDbPath(newPath: string) {
   const prev = dbPath.value
   try {
-    await setDbPath(newPath)
-    dbPath.value = newPath
-    await onDbPathChanged(prev, newPath)
+    const saved = await setDbPath(newPath)
+    dbPath.value = saved
+    await onDbPathChanged(prev, saved)
   } catch (err) {
     console.error('[settings] setDbPath failed:', err)
     dbPath.value = prev
@@ -473,30 +473,33 @@ async function finishRemoval(deleteData: boolean) {
               </label>
             </span>
           </div>
-          <button
-            v-if="canUpdate(library.slot)"
-            class="settings-btn libraries-update-now"
-            :disabled="isLibrariesBusy || isUpdateRunning(library.slot)"
-            @click="updateLibrary(library.slot)"
-          >
-            {{ $t('settings.libraries.updateNow') }}
-          </button>
-          <button
-            class="libraries-remove libraries-check"
-            :title="$t('settings.libraries.checkUpdate')"
-            :disabled="isLibrariesBusy || updateChecks[library.slot] === 'checking'"
-            @click="checkLibraryUpdate(library.slot)"
-          >
-            <IconArrowSync20Regular />
-          </button>
-          <button
-            class="libraries-remove"
-            :title="$t('settings.libraries.remove')"
-            :disabled="isLibrariesBusy"
-            @click="removeLibrary(library.slot)"
-          >
-            <IconDelete20Regular />
-          </button>
+          <!-- A span, not a div: settingsCards.css lays out every div that holds a .settings-btn as a button grid. -->
+          <span class="libraries-actions">
+            <button
+              v-if="canUpdate(library.slot)"
+              class="settings-btn libraries-update-now"
+              :disabled="isLibrariesBusy || isUpdateRunning(library.slot)"
+              @click="updateLibrary(library.slot)"
+            >
+              {{ $t('settings.libraries.updateNow') }}
+            </button>
+            <button
+              class="libraries-remove libraries-check"
+              :title="$t('settings.libraries.checkUpdate')"
+              :disabled="isLibrariesBusy || updateChecks[library.slot] === 'checking'"
+              @click="checkLibraryUpdate(library.slot)"
+            >
+              <IconArrowSync20Regular />
+            </button>
+            <button
+              class="libraries-remove"
+              :title="$t('settings.libraries.remove')"
+              :disabled="isLibrariesBusy"
+              @click="removeLibrary(library.slot)"
+            >
+              <IconDelete20Regular />
+            </button>
+          </span>
         </div>
 
         <button class="libraries-item libraries-add" :disabled="isLibrariesBusy" @click="addLibrary">
@@ -604,6 +607,7 @@ async function finishRemoval(deleteData: boolean) {
 }
 .libraries-update-now {
   flex: none;
+  min-width: 0;
 }
 .libraries-auto {
   display: inline-flex;
@@ -676,8 +680,10 @@ async function finishRemoval(deleteData: boolean) {
   color: #B5451B; /* the book colour (documentIcons 'book') */
 }
 /* Buttons after the text share the last track, side by side. */
-.libraries-item > button:not(.libraries-add) {
-  grid-row: 1;
+.libraries-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 .libraries-add {
   display: flex;

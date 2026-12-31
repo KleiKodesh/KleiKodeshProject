@@ -57,7 +57,8 @@ import { usePdfOutline, type PdfOutlineNode } from './usePdfOutline'
 import { usePdfOutlineEdit } from './usePdfOutlineEdit'
 import { usePdfReaderOcr } from './usePdfReaderOcr'
 import { pdfOcrSourceOf } from './pdfOcrService'
-import PdfCompressDialog from './compress/PdfCompressDialog.vue'
+import { useAppWindowKey } from '@/composables/appWindow'
+import { registerCompressViewer, startCompressRun } from './compress/pdfCompressRun'
 import { listFolderPdfs } from './compress/pdfCompressService'
 import { pickFolder } from '@/webview-host/bridge'
 import PdfReaderOcrBar from './PdfReaderOcrBar.vue'
@@ -94,6 +95,8 @@ const props = defineProps<{
   filePath?: string | null
   /** The file the in-document search reads when there is no `filePath` (a HebrewBooks edition's downloaded copy). */
   searchPath?: string | null
+  /** The file Save writes into: `filePath`, or a HebrewBooks book in the reader's own folder. None: Save asks where (Save As). */
+  savePath?: string | null
   /** Opens at the outline entry matching this breadcrumb path (a section, "A · B"), when given. */
   outlineTarget?: string | null
   /** Opens at this 1-based page (an indexed folder search's PDF hit), when given. */
@@ -142,12 +145,17 @@ const bodyEl = ref<HTMLDivElement | null>(null)
 const presentation = usePdfPresentation(bodyEl, pdf)
 pdf.viewHistory.setSuspended(() => presentation.active.value)
 const showProperties = ref(false)
-// Lossless compression (compress/): the files to compress while the dialog is open.
-const compressPaths = ref<string[] | null>(null)
+// Lossless compression (compress/): the app's run, shown at the window's corner; this view only starts it, and shows the file anew once it was replaced.
+const appWindowKey = useAppWindowKey()
+const isHeldByCompress = ref(false)
+function compress(paths: string[]) {
+  if (!startCompressRun(paths, appWindowKey)) showToast(t('pdfReader.compress.busy'))
+}
 function compressThisFile() {
   if (!props.filePath) return
-  if (saving.canSave.value) return showToast(t('pdfReader.compress.unsaved'))
-  compressPaths.value = [props.filePath]
+  if (ocrTextLayer.running.value) return showToast(t('pdfReader.compress.ocrRunning'))
+  if (saving.dirty.value || organizerDirty.value) return showToast(t('pdfReader.compress.unsaved'))
+  compress([props.filePath])
 }
 async function compressFolder() {
   try {
@@ -155,17 +163,18 @@ async function compressFolder() {
     if (!folder) return
     const files = await listFolderPdfs(folder)
     if (!files.length) return showToast(t('pdfReader.compress.noPdfs'))
-    compressPaths.value = files
+    compress(files)
   } catch (e) {
     console.error('[pdfCompress] folder:', e)
+    showToast(t('pdfReader.compress.folderFailed'), { variant: 'error' })
   }
 }
-// The dialog closed: when this tab's own file was replaced, show it from disk (fresh URL).
-function onCompressClosed(changed: boolean) {
-  const own = !!props.filePath && !!compressPaths.value?.some((p) => p.toLowerCase() === props.filePath!.toLowerCase())
-  compressPaths.value = null
-  if (changed && own) onOrganizerSaved()
-}
+onBeforeUnmount(registerCompressViewer({
+  path: () => props.filePath ?? null,
+  hasUnsavedChanges: () => saving.dirty.value || organizerDirty.value || ocrTextLayer.running.value,
+  hold: (isHeld) => { isHeldByCompress.value = isHeld },
+  reload: onOrganizerSaved,
+}))
 // OCR: drag a box over the pages to read its text (script / force choices in the shared pdfOcrStore).
 // OCR runs in the service: it reads the file itself while the view shows it unchanged, else the document's bytes.
 const ocrSourceOf = pdfOcrSourceOf(() => props.filePath ?? null, () => saving.dirty.value || organizerDirty.value)
@@ -533,7 +542,7 @@ async function stampPageNumbersInDocument() {
   }
 }
 const saving = usePdfSave(pdf, outlineEdit, notes, {
-  filePath: () => props.filePath ?? null,
+  filePath: () => props.savePath ?? null,
   fileName: () => props.fileName ?? null,
   url: () => props.url ?? null,
   onSavedAs: async (filePath, fileName) => {
@@ -614,7 +623,7 @@ if (props.tabId) {
       await draft.discardDraft()
       await openFromDisk()
     },
-    asksUser: () => !props.filePath || saving.readOnlyPrompt.isOpen.value || !!organizerWindow.value?.asksUser(),
+    asksUser: () => !props.savePath || saving.readOnlyPrompt.isOpen.value || !!organizerWindow.value?.asksUser(),
     save: oneSaveAtATime(() => saving.dirty.value || organizerDirty.value, async () => {
       await organizerReopening?.catch(() => {})      // (its file is written already, and holds the marks still told of as unsaved)
       // The organizer's page changes first (they build on the open document, marks included), then what is left.
@@ -870,7 +879,7 @@ usePdfReaderShortcuts(root, container, pdf, {
   closeSearch: () => (searchVisible.value ? (closeSearch(), true) : false),
   presentation: () => void presentation.start(),
   print: () => void printDocument(),
-  save: () => void (saving.canSave.value ? saving.save() : props.filePath ? undefined : saving.saveAs()),
+  save: () => void (saving.canSave.value ? saving.save() : props.savePath ? undefined : saving.saveAs()),
   saveAs: () => void saving.saveAs(),
   setHandTool: (on) => { if (handTool.enabled.value !== on) handTool.toggle() },
   selectedText: contextMenu.selectedText,
@@ -1049,7 +1058,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
           @select="onThumbnailSelect"
         />
     </ReaderSideBar>
-    <div ref="bodyEl" class="pdf-reader-body" tabindex="-1">
+    <div ref="bodyEl" class="pdf-reader-body" tabindex="-1" :inert="isHeldByCompress">
       <PdfEditToolbar v-if="editBarVisible" ref="editBar" :editing="editing" :regions="regionTools" />
       <PdfEditDialogs :managers="pdf.editManagers" :scroller="pdf.viewer.value?.container ?? null" />
       <PdfNotesOverlay :notes="notes" :area="root" />
@@ -1126,7 +1135,6 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       :file-path="filePath ?? null"
       @close="showProperties = false"
     />
-    <PdfCompressDialog v-if="compressPaths" :paths="compressPaths" @close="onCompressClosed" />
     <ConfirmDialog
       v-if="draft.offer.value"
       :title="t('pdfReader.draft.title')"
@@ -1144,7 +1152,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       ref="organizerWindow"
       :document="pdf.pdfDocument.value"
       :file-name="fileName ?? null"
-      :file-path="filePath ?? null"
+      :file-path="savePath ?? null"
       :stage-edits="saving.withEditsStaged"
       @close="organizerOpen = false"
       @dirty="organizerDirty = $event"

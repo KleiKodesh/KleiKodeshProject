@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using KitveiHakodeshLib.Bridge;
 
@@ -62,6 +63,40 @@ namespace KitveiHakodeshLib
             }
             catch { /* best-effort — focus is a nicety, never fatal */ }
         }
+
+        /// <summary>
+        /// Focus for a page that has just loaded or is first shown. In Word the load ends seconds after the pane was opened, when the
+        /// user may be typing in the document already: there it goes into the page only when the keyboard is in the pane.
+        /// </summary>
+        private void FocusLoadedContent()
+        {
+            if (!IsVstoHost || HasKeyboard) FocusWebContent();
+        }
+
+        /// <summary>The keyboard is in this view. Asked of the foreground thread: the page's window belongs to another process, so GetFocus does not see it.</summary>
+        private bool HasKeyboard
+        {
+            get
+            {
+                var info = new GuiThreadInfo { Size = Marshal.SizeOf(typeof(GuiThreadInfo)) };
+                return IsHandleCreated && GetGUIThreadInfo(0, ref info) && info.Focus != IntPtr.Zero
+                    && (info.Focus == Handle || IsChild(Handle, info.Focus));
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct GuiThreadInfo
+        {
+            public int Size, Flags;
+            public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+            public int Left, Top, Right, Bottom;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsChild(IntPtr parent, IntPtr window);
 
         private void OnHostFormActivated(object sender, EventArgs e) => FocusWebContent();
 
@@ -158,7 +193,7 @@ namespace KitveiHakodeshLib
             _bridge.PushEvent(new { @event = "chromePressed" });
         }
 
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        [DllImport("user32.dll")]
         private static extern IntPtr GetParent(IntPtr hWnd);
 
         /// <summary>

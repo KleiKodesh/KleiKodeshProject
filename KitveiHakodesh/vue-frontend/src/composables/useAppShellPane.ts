@@ -5,8 +5,7 @@ import {
   historyEntries as tabHistoryEntries,
   historyCursor as tabHistoryCursor,
 } from '@/stores/navHistory'
-import { hasNativeChromeTabs, navigatesDestinationsInPlace } from '@/webview-host/bridge'
-import { isWindowFullscreen } from '@/utils/isWindowFullscreen'
+import { opensPagesInPlace, showsTabStrip } from '@/webview-host/tabMode'
 import type { Tab, TabRoute } from '@/stores/tabStore'
 import { t } from '@/i18n'
 import { useAppWindowKey } from './appWindow'
@@ -115,7 +114,7 @@ export function useAppShellPane() {
 
   function openTab(partial: Omit<Tab, 'id'>) {
     // A host without a tab strip opens in place: in the second pane that is the pane itself.
-    if (splitPaneTabId && (!hasNativeChromeTabs || isWindowFullscreen(windowKey))) {
+    if (splitPaneTabId && !showsTabStrip(windowKey)) {
       updateActiveTab({ ...partial, navNonce: tabStore.nextNavNonce() })
       return activeTab.value
     }
@@ -139,18 +138,18 @@ export function useAppShellPane() {
   /**
    * Open a book at a line — the word-link / cross-reference path.
    *
-   * The VSTO task pane shows one tab and has nowhere to put a second, so links
+   * In single tab mode Word's pane has nowhere to put a second tab, so links
    * there take over the current tab (with a nonce, since AppPageView keys on
    * tabId:bookId and a same-book jump would otherwise not remount). The dev
    * browser mirrors that, so the task-pane path is what we exercise day to day.
-   * Only the standalone demo host, which has a real tab strip, opens its own tab.
+   * With a tab strip the link opens its own tab.
    *
    * The outgoing book's TOC state does not need clearing here: the patch changes
    * identity, and applyTabPatch drops position state on an identity change (see
    * POSITION_FIELDS in tabStore).
    */
   function openBookTarget(patch: Omit<Tab, 'id'>) {
-    if (navigatesDestinationsInPlace)
+    if (opensPagesInPlace())
       updateActiveTab({ ...patch, navNonce: tabStore.nextNavNonce() })
     else openTab(patch)
   }
@@ -165,7 +164,7 @@ export function useAppShellPane() {
   function navigateToDestination(route: TabRoute, openInNewTab = false) {
     tabStore.focusWindow(windowKey)
     // tabStore navigates the window's active tab; the second pane navigates itself (a new tab still opens on the strip).
-    if (splitPaneTabId && !(openInNewTab && hasNativeChromeTabs && !navigatesDestinationsInPlace))
+    if (splitPaneTabId && !(openInNewTab && !opensPagesInPlace()))
       updateActiveTab({ route, title: tabStore.destinationTitle(route) })
     else tabStore.navigateToDestination(route, openInNewTab)
   }

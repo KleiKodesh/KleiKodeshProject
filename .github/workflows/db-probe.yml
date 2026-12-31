@@ -4,6 +4,8 @@ name: seforim.db probe
 
 on:
   workflow_dispatch:
+    inputs:
+      script: { description: "Probe in .github/scripts", type: choice, default: seforim-db-probe.py, options: [seforim-db-probe.py, word-link-marks-probe.py, word-link-marks-companion-probe.py, seifim-probe.py] }
   push:
     branches: [speed-audit-403]
     paths: ['.github/scripts/seforim-db-probe.py', '.github/workflows/db-probe.yml']
@@ -25,4 +27,5 @@ jobs:
           for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o seforim.db
           echo "Otzaria release: $tag"; ls -l seforim.db
       - name: Probe
-        run: python3 .github/scripts/seforim-db-probe.py seforim.db "sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null"
+        env: { SCRIPT: "${{ inputs.script || 'seforim-db-probe.py' }}" }
+        run: python3 ".github/scripts/$SCRIPT" seforim.db "sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null"

@@ -18,11 +18,23 @@ vi.mock('@/utils/persistence', () => ({
 vi.mock('@/webview-host/sharedData', () => ({ withSharedLock: (_name: string, body: () => Promise<void>) => body() }))
 vi.mock('@/stores/workspaceStore', () => ({ useWorkspaceStore: () => ({ storageId: 'ws' }) }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ searchContextMarginWords: 8 }) }))
-vi.mock('@/utils/errorLog', () => ({ logError: (what: string, e: unknown) => { throw new Error(`${what}: ${String(e)}`) }, logged: () => () => {} }))
+const errors = vi.hoisted(() => ({ expected: false }))
+vi.mock('@/utils/errorLog', () => ({ logError: (what: string, e: unknown) => { if (errors.expected) return; throw new Error(`${what}: ${String(e)}`) }, logged: () => () => {} }))
 
 /** What the service holds: the files an indexed search finds (one hit each), and the indexes' stamp. */
 const service = { files: ['C:\\books\\a.txt', 'C:\\books\\b.txt'], stamp: 'one', phase: 'ready' }
 const bridge = vi.hoisted(() => ({ search: vi.fn(), snippets: vi.fn(), scan: vi.fn(), start: vi.fn(), update: vi.fn() }))
+/** The library's index: what it is now (null = not ready), and the search of a catalog folder. */
+const library = vi.hoisted(() => ({ stamp: 'lib1' as string | null, search: vi.fn() }))
+vi.mock('@/webview-host/seforimApi', () => ({ ftsIndexStamp: async () => library.stamp, ftsResultRows: vi.fn(), ftsMarkLines: vi.fn() }))
+/** Resolves the wait for the library's index. */
+const ready = vi.hoisted(() => ({ now: () => {} }))
+vi.mock('@/features/full-text-search/useFullTextSearchIndexingStatus', () => ({
+  isIndexSearchable: () => true, whenFullTextSearchIndex: (_r: unknown, wanted: () => boolean) => new Promise((resolve) => { ready.now = () => resolve(wanted()) }),
+}))
+vi.mock('@/stores/bookSummaries', () => ({ seedBookSummaries: vi.fn() }))
+vi.mock('@/i18n', () => ({ t: (key: string) => key }))
+vi.mock('@/webview-host/serviceClient', () => ({ serviceStream: library.search }))
 vi.mock('@/webview-host/bridge', () => ({
   folderChangeMarker: async () => ({ cursors: [], utcMs: 1 }),
   folderChangeScan: bridge.scan,
@@ -48,6 +60,13 @@ async function settled() { for (let i = 0; i < 5; i++) await new Promise((resolv
 beforeEach(() => {
   db.clear()
   vi.clearAllMocks()
+  library.stamp = 'lib1'
+  library.search.mockImplementation(async function* () {
+    if (!library.stamp) { yield { ready: false, done: true }; return }
+    yield { ready: true, done: false, indexStamp: library.stamp, matcher: new Uint8Array([1]), results: [{ lineId: 9, bookId: 4, indexPosition: 1, wordDistance: 0, sortTerms: [] }] }
+    yield { ready: true, done: false, bookFlags: [4, 0], bookChains: [{ bookId: 4, categoryIds: [2] }] }
+    yield { ready: true, done: true }
+  })
   Object.assign(service, { files: ['C:\\books\\a.txt', 'C:\\books\\b.txt'], stamp: 'one', phase: 'ready' })
   bridge.search.mockImplementation(async function* () {
     const count = service.files.length
@@ -206,6 +225,117 @@ describe('a hit whose file changed since the search', () => {
     await again
     expect(search).not.toHaveBeenCalled()
     expect(tab.query.value).toBe('other')
+    scope.stop()
+  })
+})
+
+describe('a search of catalog and computer folders', () => {
+  const FOLDERS = ['catalog:\\2', 'C:\\books']
+  async function searched() {
+    const tab = openTab()
+    await tab.start('word', FOLDERS, [])
+    await settled()
+    scope.stop()
+    vi.clearAllMocks()
+  }
+
+  // catches: the computer folders' hits before the catalog folder that stands above them
+  it('gives the hits in the order of the folders', async () => {
+    for (const [folders, first] of [[FOLDERS, 'catalog:\\2\\b4'], [[...FOLDERS].reverse(), 'C:\\books\\a.txt']] as const) {
+      const tab = openTab()
+      await tab.start('word', [...folders], [])
+      expect(tab.results.value.rowCount).toBe(3)
+      expect(tab.results.value.pathOf(0)).toBe(first)
+      expect(tab.running.value).toBe(false)
+      scope.stop()
+    }
+  })
+
+  // catches: a library search run again at every return to the tab
+  it('comes back without a search while both indexes hold the same, and is searched again when the library changed', async () => {
+    await searched()
+    let tab = openTab()
+    await tab.restore()
+    await settled()
+    expect(tab.results.value.rowCount).toBe(3)
+    expect(tab.results.value.bookHitOf(0)?.lineId).toBe(9)
+    expect(library.search).not.toHaveBeenCalled()
+    expect(bridge.search).not.toHaveBeenCalled()
+    scope.stop()
+
+    library.stamp = 'lib2'
+    tab = openTab()
+    await tab.restore()
+    await settled()
+    expect(library.search).toHaveBeenCalledTimes(1)
+    expect(tab.results.value.rowCount).toBe(3)
+    scope.stop()
+  })
+
+  // catches: the catalog folders' kept hits lost while the library's index is rebuilt
+  it('keeps the hits while the library index is not ready', async () => {
+    await searched()
+    library.stamp = null
+    const tab = openTab()
+    await tab.restore()
+    await settled()
+    expect(tab.results.value.rowCount).toBe(3)
+    library.stamp = 'lib2'
+    ready.now()
+    await settled()
+    expect(library.search).toHaveBeenCalledTimes(1)
+    expect(tab.results.value.rowCount).toBe(3)
+    scope.stop()
+  })
+
+  it('without the library index: the computer folders\' hits, and a notice; the catalog folders\' once it is ready', async () => {
+    library.stamp = null
+    const tab = openTab()
+    await tab.start('word', FOLDERS, [])
+    expect(tab.results.value.rowCount).toBe(2)
+    expect(tab.notices.value).toEqual(['userSpace.folderSearchLibraryNotReady'])
+    expect(tab.interrupted.value).toBe(true)
+    library.stamp = 'lib1'
+    ready.now()
+    await settled()
+    expect(tab.results.value.pathOf(0)).toBe('catalog:\\2\\b4')
+    expect(tab.results.value.rowCount).toBe(3)
+    expect(tab.notices.value).toEqual([])
+    expect(tab.interrupted.value).toBe(false)
+    scope.stop()
+  })
+
+  // catches: old and new index's hits side by side, or a search left half done, when the library's index is replaced under it
+  it('starts over when the library index is replaced meanwhile', async () => {
+    library.search.mockImplementationOnce(async function* () { yield { ready: true, done: false, restarted: true } })
+    const tab = openTab()
+    await tab.start('word', [...FOLDERS].reverse(), [])
+    expect(tab.results.value.rowCount).toBe(3)
+    expect(tab.interrupted.value).toBe(false)
+    scope.stop()
+  })
+
+  // catches: one index search per folder (the service keeps four); hits asked for by a wrong place after they were divided
+  it('asks the folder indexes once and divides the hits by folder', async () => {
+    service.files = ['C:\\books\\x\\a.txt', 'C:\\books\\y\\b.txt', 'C:\\books\\x\\c.txt']
+    const tab = openTab()
+    await tab.start('word', ['C:\\books\\y', 'catalog:\\2', 'C:\\books\\x'], [])
+    expect(bridge.search).toHaveBeenCalledTimes(1)
+    expect([0, 1, 2, 3].map((row) => tab.results.value.pathOf(row))).toEqual([service.files[1], 'catalog:\\2\\b4', service.files[0], service.files[2]])
+    await tab.results.value.loadSnippets(3, 4)
+    expect(bridge.snippets.mock.calls[0]![0]).toMatchObject({ hitIndexes: [2], lineIdLows: [2] })
+    scope.stop()
+  })
+
+  // catches: a failed library search hiding the folders after it
+  it('goes on with the other folders when one fails', async () => {
+    library.search.mockImplementationOnce(async function* () { throw new Error('broken') })
+    const tab = openTab()
+    errors.expected = true
+    await tab.start('word', FOLDERS, [])
+    errors.expected = false
+    expect(tab.results.value.rowCount).toBe(2)
+    expect(tab.error.value).toBe('broken')
     scope.stop()
   })
 })

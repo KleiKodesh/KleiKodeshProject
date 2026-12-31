@@ -12,7 +12,7 @@ internal sealed class CatalogLiteralRows(Func<int, string> catalogPathOf, Func<i
 {
     public bool IsLiteral(CatalogTocHit hit, string query)
     {
-        var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
+        var tokens = SeforimDbCatalogTextNormalizer.TokenizeCatalogQuery(query);
         var words = SeforimDbCatalogTextNormalizer.Tokenize(catalogPathOf(hit.BookId) + " " + hit.FullTocPath + " " + authorsOf(hit.BookId)).ToHashSet();
         if (tokens.All(token => token.Alternatives.Any(alt => alt.All(words.Contains)))) return true;
         string title = hit.TocPath.Length == 0 ? hit.FullTocPath : hit.FullTocPath[..^(hit.TocPath.Length + 3)];

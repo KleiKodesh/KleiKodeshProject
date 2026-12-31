@@ -28,6 +28,16 @@ namespace KitveiHakodesh.Core.SeforimDb
     {
         // ── Book + lines ──────────────────────────────────────────────────────────
 
+        /// <summary>The file of a book with no text in the library, or null (see GetBookSourceFile).</summary>
+        private string? ReadBookSourceFile(int bookId)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetBookSourceFile;
+            cmd.Parameters.AddWithValue("@bookId", bookId);
+            return cmd.ExecuteScalar() as string;
+        }
+
         /// <summary>One book's own rows: its metadata row, its category chain, and the raw protection
         /// level and banner text (SeforimDbBookInfo.cs turns those into the answer). The level /
         /// banner are read only when the caller says those tables exist (SeforimDbSchema).</summary>
@@ -587,23 +597,106 @@ namespace KitveiHakodesh.Core.SeforimDb
         }
 
         /// <summary>Word-level link anchors for a batch of source lines (needs link_anchor;
-        /// GetWordLinkAnchorsForLines checks). Supported = true.</summary>
-        internal WordLinkAnchorsResult ReadWordLinkAnchors(List<int> lineIds)
+        /// GetWordLinkAnchorsForLines checks). Supported = true. When the companion's line map is of this
+        /// library (signature and stamp), only the lines it marks are looked up; <paramref name="mapUsed"/>
+        /// says whether it was (thinking in SeforimDbWordLinkLineMap.cs).</summary>
+        private WordLinkAnchorsResult ReadWordLinkAnchors(List<int> lineIds, string mapSignature, string libraryStamp, out bool mapUsed)
         {
             var result = new WordLinkAnchorsResult { Supported = true };
             using var conn = Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetWordLinkAnchorsForLines(lineIds.Count, SchemaOf(conn).LinkHasTargetLineIndex);
-            BindList(cmd, "p", lineIds);
-            AddWordLinkAnchorRows(cmd, result);
+            var map = ReadWordLinkLineMap(conn, lineIds, mapSignature, libraryStamp);
+            mapUsed = map != null;
+            var sourceLines = map is null ? lineIds : LinesWithWordLinks(lineIds, 0, map);
+            var targetLines = map is null ? lineIds : LinesWithWordLinks(lineIds, 1, map);
+            if (sourceLines.Count > 0)
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetWordLinkAnchorsForLines(sourceLines.Count, SchemaOf(conn).LinkHasTargetLineIndex);
+                BindList(cmd, "p", sourceLines);
+                AddWordLinkAnchorRows(cmd, result);
+            }
 
             // The same lines seen from the TARGET end of a link (side-1 anchors): the letters a
             // commentary prints that point back at its base text.
-            using var incoming = conn.CreateCommand();
-            incoming.CommandText = SeforimDbSqlStrings.GetIncomingWordLinkAnchorsForLines(SchemaOf(conn), lineIds.Count);
-            BindList(incoming, "p", lineIds);
-            AddWordLinkAnchorRows(incoming, result);
+            if (targetLines.Count > 0)
+            {
+                using var incoming = conn.CreateCommand();
+                incoming.CommandText = SeforimDbSqlStrings.GetIncomingWordLinkAnchorsForLines(SchemaOf(conn), targetLines.Count);
+                BindList(incoming, "p", targetLines);
+                AddWordLinkAnchorRows(incoming, result);
+            }
             return result;
+        }
+
+        /// <summary>The map's chunks that hold the lines (a chunk without marks is absent), or null when the
+        /// companion has no map built from this library file as it is now, or cannot be read.</summary>
+        private static Dictionary<(int Chunk, int Side), byte[]>? ReadWordLinkLineMap(SqliteConnection conn, List<int> lineIds, string signature, string libraryStamp)
+        {
+            try
+            {
+                if (!CompanionHasTable(conn, SeforimDbSqlStrings.WordLinkLineMapTableName)
+                    || !CompanionHasTable(conn, SeforimDbSqlStrings.WordLinkLineMapStateTableName)) return null;
+                var wanted = lineIds.Select(id => id / WordLinkLineMapChunk).Distinct().ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.StoredWordLinkLineMap(wanted.Count);
+                cmd.Parameters.AddWithValue("@signature", signature);
+                cmd.Parameters.AddWithValue("@stamp", libraryStamp);
+                BindList(cmd, "p", wanted);
+                using var r = cmd.ExecuteReader();
+                Dictionary<(int, int), byte[]>? chunks = null;
+                while (r.Read())
+                {
+                    chunks ??= new();
+                    if (!r.IsDBNull(0)) chunks[(r.GetInt32(0), r.GetInt32(1))] = r.GetFieldValue<byte[]>(2);
+                }
+                return chunks;
+            }
+            catch (SqliteException) { return null; }   // being rebuilt, or damaged: looked up by link
+        }
+
+        /// <summary>Link side and line of every word-link mark, streamed.</summary>
+        private IEnumerable<(int Side, int LineId)> ReadWordLinkAnchorLines()
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.AllWordLinkAnchorLines;
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) yield return (r.GetInt32(0), r.GetInt32(1));
+        }
+
+        /// <summary>Replaces the companion's word-link line map. One writer transaction; the library is not touched.</summary>
+        private static void WriteWordLinkLineMap(Dictionary<(int Chunk, int Side), byte[]> chunks, string signature, string libraryStamp, string companionPath)
+        {
+            using var write = SqliteConnectionFactory.OpenCompanionWrite(companionPath);
+            using var tx = write.BeginTransaction();
+            using (var create = write.CreateCommand())
+            {
+                create.Transaction = tx;
+                create.CommandText = SeforimDbSqlStrings.ReplaceWordLinkLineMapTables;
+                create.ExecuteNonQuery();
+            }
+            using (var insert = write.CreateCommand())
+            {
+                insert.Transaction = tx;
+                insert.CommandText = SeforimDbSqlStrings.InsertWordLinkLineMap;
+                var chunk = insert.Parameters.Add("$chunk", SqliteType.Integer);
+                var side = insert.Parameters.Add("$side", SqliteType.Integer);
+                var lines = insert.Parameters.Add("$lines", SqliteType.Blob);
+                foreach (var (key, bits) in chunks.OrderBy(c => c.Key))   // in key order: a smaller file, and no early lock on its readers
+                {
+                    chunk.Value = key.Chunk; side.Value = key.Side; lines.Value = bits;
+                    insert.ExecuteNonQuery();
+                }
+            }
+            using (var state = write.CreateCommand())
+            {
+                state.Transaction = tx;
+                state.CommandText = SeforimDbSqlStrings.InsertWordLinkLineMapState;
+                state.Parameters.AddWithValue("$signature", signature);
+                state.Parameters.AddWithValue("$stamp", libraryStamp);
+                state.ExecuteNonQuery();
+            }
+            tx.Commit();
         }
 
         private static void AddWordLinkAnchorRows(SqliteCommand cmd, WordLinkAnchorsResult result)
@@ -873,11 +966,8 @@ namespace KitveiHakodesh.Core.SeforimDb
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
-                    result.Paths.Add(new TocEntryPathRow
-                    {
-                        TocEntryId = r.GetInt64(0),
-                        Path = r.IsDBNull(1) ? "" : r.GetString(1),
-                    });
+                    string? path = SeforimDbTitleRoot.PathBesideTitle(r.GetString(3), r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(4));
+                    if (path != null) result.Paths.Add(new TocEntryPathRow { TocEntryId = r.GetInt64(0), Path = path });
                 }
             }
             return result;
@@ -906,12 +996,8 @@ namespace KitveiHakodesh.Core.SeforimDb
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
-                    list.Add(new EnclosingTocPathRow
-                    {
-                        GroupKey = r.GetInt32(0),
-                        BookId = r.IsDBNull(1) ? 0 : r.GetInt32(1),
-                        TocPath = r.IsDBNull(2) ? "" : r.GetString(2),
-                    });
+                    string? path = SeforimDbTitleRoot.PathBesideTitle(r.GetString(4), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(2) ? null : r.GetString(2), r.GetString(5));
+                    if (path != null) list.Add(new EnclosingTocPathRow { GroupKey = r.GetInt32(0), BookId = r.GetInt32(1), TocPath = path });
                 }
             }
             return list;
@@ -1495,6 +1581,24 @@ namespace KitveiHakodesh.Core.SeforimDb
             cmd.CommandText = SeforimDbSqlStrings.StoredRelatedBookState;
             using var r = cmd.ExecuteReader();
             return r.Read() ? (r.GetString(0), r.GetString(1)) : (null, null);
+        }
+
+        /// <summary>The state signature of related-book tables written INTO the library file (main schema),
+        /// or null when the file does not carry all four tables.</summary>
+        internal string? ReadEmbeddedRelatedBookSignature()
+        {
+            using var conn = Open();
+            foreach (var table in new[] { SeforimDbSqlStrings.RelatedBookPairTableName, SeforimDbSqlStrings.RelatedBookCoverageTableName,
+                         SeforimDbSqlStrings.RelatedBookCatalogTableName, SeforimDbSqlStrings.RelatedBookStateTableName })
+            {
+                using var has = conn.CreateCommand();
+                has.CommandText = SeforimDbSqlStrings.MainHasTable;
+                has.Parameters.AddWithValue("@t", table);
+                if (has.ExecuteScalar() == null) return null;
+            }
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.EmbeddedRelatedBookSignature;
+            return cmd.ExecuteScalar() as string;
         }
 
         /// <summary>The build's inputs, read from the link table in three statements (the slow part).</summary>
@@ -2221,6 +2325,23 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
+        /// <summary>Distinct titles of the categories starting with the text, the highest in the tree first,
+        /// at most limit, minus the excluded root categories and what is under them.</summary>
+        internal List<string> ReadCatalogCategoryTitles(string prefix, int limit, IReadOnlyCollection<int> excludedRootCategoryIds)
+        {
+            var list = new List<string>();
+            var excluded = excludedRootCategoryIds.ToList();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.FindCatalogCategoryTitles(excluded.Count);
+            cmd.Parameters.AddWithValue("@query", prefix);
+            cmd.Parameters.AddWithValue("@limit", limit);
+            BindList(cmd, "h", excluded);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add(r.GetString(0));
+            return list;
+        }
+
         /// <summary>Raw ids of the books whose title or an author contains <paramref name="query"/>, best
         /// first, minus books under the excluded root categories.</summary>
         internal List<int> ReadBibliographyBookIds(string query, IReadOnlyCollection<int> excludedRootCategoryIds)
@@ -2810,13 +2931,13 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>What depends on a book, one row per (book, type) in first-stored order
         /// (SeforimDbSqlStrings.StaticForwardBooks), then the catalogue commentaries as COMMENTARY
         /// rows (none when the library has no COMMENTARY type).</summary>
-        private static List<(int, int)> ReadStaticForward(SqliteConnection conn, int bookId, List<int> typeIds, bool stored = false)
+        private static List<(int, int)> ReadStaticForward(SqliteConnection conn, int bookId, List<int> typeIds, bool stored = false, string storedSchema = "companion")
         {
             var rows = new List<(int, int)>();
             if (typeIds.Count == 0) return rows;
             using (var cmd = conn.CreateCommand())
             {
-                cmd.CommandText = stored ? SeforimDbSqlStrings.StoredStaticForwardBooks(typeIds.Count) : SeforimDbSqlStrings.StaticForwardBooks(typeIds.Count);
+                cmd.CommandText = stored ? SeforimDbSqlStrings.StoredStaticForwardBooks(typeIds.Count, storedSchema) : SeforimDbSqlStrings.StaticForwardBooks(typeIds.Count);
                 cmd.Parameters.AddWithValue("@bookId", bookId);
                 BindList(cmd, "c", typeIds);
                 using var r = cmd.ExecuteReader();
@@ -2827,7 +2948,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             typeCmd.CommandText = SeforimDbSqlStrings.CommentaryConnectionTypeId;
             if (typeCmd.ExecuteScalar() is not long commentaryTypeId) return rows;
             using var catalogCmd = conn.CreateCommand();
-            catalogCmd.CommandText = stored ? SeforimDbSqlStrings.StoredLinkedCatalogCommentaryBooks : SeforimDbSqlStrings.GetLinkedCatalogCommentaryBooks;
+            catalogCmd.CommandText = stored ? SeforimDbSqlStrings.StoredLinkedCatalogCommentaryBooks(storedSchema) : SeforimDbSqlStrings.GetLinkedCatalogCommentaryBooks;
             catalogCmd.Parameters.AddWithValue("@bookId", bookId);
             using var cr = catalogCmd.ExecuteReader();
             while (cr.Read()) rows.Add((cr.GetInt32(0), (int)commentaryTypeId));
@@ -2959,11 +3080,17 @@ namespace KitveiHakodesh.Core.SeforimDb
                 get => _useStoredRelatedPairs;
                 set
                 {
-                    if (value && _owner != null && !CompanionAttached(_conn)) _owner.AttachCompanionIfPresent(_conn, CompanionDatabasePath());
+                    // Tables embedded in the library file itself: always there, nothing to attach.
+                    if (StoredRelatedPairsSchema == "main") { _useStoredRelatedPairs = value; return; }
+                    if (value && _owner != null && !CompanionAttached(_conn)) _owner.AttachCompanionIfPresent(_conn, _owner.CompanionDatabasePath());
                     _useStoredRelatedPairs = value && CompanionAttached(_conn);
                 }
             }
             private bool _useStoredRelatedPairs;
+
+            /// <summary>Where the stored related-book tables are: "companion" (built by this app) or
+            /// "main" (written into the library file by its exporter). Set before UseStoredRelatedPairs.</summary>
+            internal string StoredRelatedPairsSchema { get; set; } = "companion";
 
             public void Dispose()
             {
@@ -3011,14 +3138,14 @@ namespace KitveiHakodesh.Core.SeforimDb
             internal BookFactsData ReadBookFactsData(IReadOnlyCollection<int> bookIds, bool withTreeOrders) => _owner!.ReadBookFactsData(_conn, bookIds, withTreeOrders);
 
             internal List<(int TargetBookId, int TypeId)> ReadStaticForward(int bookId, List<int> typeIds) =>
-                SeforimDbQueries.ReadStaticForward(_conn, bookId, typeIds, UseStoredRelatedPairs);
+                SeforimDbQueries.ReadStaticForward(_conn, bookId, typeIds, UseStoredRelatedPairs, StoredRelatedPairsSchema);
 
             /// <summary>SeforimDbSqlStrings.ParallelWorkBooks: (book, RELATED link count), most first.</summary>
             internal List<(int BookId, int LinkCount)> ReadParallelWorkBooks(int bookId)
             {
                 var rows = new List<(int, int)>();
                 using var cmd = _conn.CreateCommand();
-                cmd.CommandText = UseStoredRelatedPairs ? SeforimDbSqlStrings.StoredParallelWorkBooks : SeforimDbSqlStrings.ParallelWorkBooks;
+                cmd.CommandText = UseStoredRelatedPairs ? SeforimDbSqlStrings.StoredParallelWorkBooks(StoredRelatedPairsSchema) : SeforimDbSqlStrings.ParallelWorkBooks;
                 cmd.Parameters.AddWithValue("@bookId", bookId);
                 using var r = cmd.ExecuteReader();
                 while (r.Read()) rows.Add((r.GetInt32(0), r.GetInt32(1)));
@@ -3082,10 +3209,26 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return cmd.ExecuteScalar() as string;
             }
 
+            /// <summary>Lines walked near the reader's place before the nearest linked line is looked up
+            /// from the target's links instead (a target linked from only part of a long book: the walk
+            /// would pass most of the book, 9 s on a 285k-line tractate).</summary>
+            private const int NearestLinkedLineWalkWindow = 2000;
+
             internal int? ReadNearestLinkedLineId(int fromBookId, int targetBookId, int lineIndex, bool ahead)
             {
+                // The walk near the reader first (the usual answer, a few index probes), then the
+                // target's own links - the same nearest line either way.
+                using (var near = _conn.CreateCommand())
+                {
+                    near.CommandText = SeforimDbSqlStrings.RelatedNearestLinkedLine(ahead, windowed: true);
+                    near.Parameters.AddWithValue("@fromBookId", fromBookId);
+                    near.Parameters.AddWithValue("@targetBookId", targetBookId);
+                    near.Parameters.AddWithValue("@lineIndex", lineIndex);
+                    near.Parameters.AddWithValue("@window", NearestLinkedLineWalkWindow);
+                    if (near.ExecuteScalar() is long found) return (int)found;
+                }
                 using var cmd = _conn.CreateCommand();
-                cmd.CommandText = SeforimDbSqlStrings.RelatedNearestLinkedLine(ahead);
+                cmd.CommandText = SeforimDbSqlStrings.RelatedNearestLinkedLineByLinks(ahead);
                 cmd.Parameters.AddWithValue("@fromBookId", fromBookId);
                 cmd.Parameters.AddWithValue("@targetBookId", targetBookId);
                 cmd.Parameters.AddWithValue("@lineIndex", lineIndex);
@@ -3193,6 +3336,9 @@ namespace KitveiHakodesh.Core.SeforimDb
             internal List<TocEntrySectionRow> ReadTocEntryById(bool alt, int bookId, int structureId, int id) =>
                 ReadTocRows(SeforimDbSqlStrings.TocSectionEntryById(alt), bookId, structureId, EntryRow, "@id", id);
 
+            internal List<TocEntrySectionRow> ReadTocEntriesByIds(bool alt, int bookId, int structureId, IReadOnlyCollection<int> ids) =>
+                ReadTocRows(SeforimDbSqlStrings.TocSectionEntriesByIds(alt, string.Join(",", ids)), bookId, structureId, EntryRow);
+
             internal List<TocSeifRow> ReadTocSeifById(int bookId, int structureId, int seifId) =>
                 ReadTocRows(SeforimDbSqlStrings.TocSectionSeifById, bookId, structureId, SeifRow, "@id", seifId);
 
@@ -3297,7 +3443,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 var rows = new List<(int, int, long)>();
                 using var cmd = _conn.CreateCommand();
                 cmd.CommandText = UseStoredRelatedPairs
-                    ? SeforimDbSqlStrings.StoredDeclaredBaseLinkBooks(string.Join(",", bookIds), string.Join(",", typeIds))
+                    ? SeforimDbSqlStrings.StoredDeclaredBaseLinkBooks(string.Join(",", bookIds), string.Join(",", typeIds), StoredRelatedPairsSchema)
                     : SeforimDbSqlStrings.DeclaredBaseLinkBooks(Schema, string.Join(",", bookIds), string.Join(",", typeIds));
                 using var r = cmd.ExecuteReader();
                 while (r.Read()) rows.Add((r.GetInt32(0), r.GetInt32(1), r.GetInt64(2)));
@@ -3310,7 +3456,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 var rows = new List<(int, long)>();
                 using var cmd = _conn.CreateCommand();
                 cmd.CommandText = UseStoredRelatedPairs
-                    ? SeforimDbSqlStrings.StoredDependantLinkCountsInto(typeIds.Count)
+                    ? SeforimDbSqlStrings.StoredDependantLinkCountsInto(typeIds.Count, StoredRelatedPairsSchema)
                     : SeforimDbSqlStrings.DependantLinkCountsInto(typeIds.Count);
                 cmd.Parameters.AddWithValue("@bookId", bookId);
                 for (int i = 0; i < typeIds.Count; i++) cmd.Parameters.AddWithValue("@c" + i, typeIds[i]);
@@ -3338,7 +3484,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 using var cmd = _conn.CreateCommand();
                 // The stored coverage is over the dependant types, the only set this is called with.
                 cmd.CommandText = UseStoredRelatedPairs
-                    ? SeforimDbSqlStrings.StoredBaseCoverageCounts(string.Join(",", targetBookIds), string.Join(",", sourceBookIds))
+                    ? SeforimDbSqlStrings.StoredBaseCoverageCounts(string.Join(",", targetBookIds), string.Join(",", sourceBookIds), StoredRelatedPairsSchema)
                     : SeforimDbSqlStrings.BaseCoverageCounts(Schema,
                         string.Join(",", targetBookIds), string.Join(",", sourceBookIds), string.Join(",", typeIds));
                 using var r = cmd.ExecuteReader();
@@ -3836,6 +3982,17 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return map;
             }
 
+            /// <summary>The TOC roots written differently than their book's title: (bookId, title, root).</summary>
+            internal List<(int BookId, string Title, string Root)> ReadCatalogIndexTocRootsUnlikeTitle()
+            {
+                var rows = new List<(int, string, string)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexTocRootsUnlikeTitle;
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) rows.Add((r.GetInt32(0), r.GetString(1), r.GetString(2)));
+                return rows;
+            }
+
             /// <summary>One book's TOC rows (id, parentId, text, lineIndex - -1 when NULL).</summary>
             internal List<(int Id, int? ParentId, string Text, int LineIndex)> ReadCatalogIndexTocRowsForBook(int bookId)
             {
@@ -4027,7 +4184,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             internal void ForgetTables()
             {
                 _tablesPresent = null;
-                if (!CompanionAttached(_conn)) _owner.AttachCompanionIfPresent(_conn, CompanionDatabasePath());
+                if (!CompanionAttached(_conn)) _owner.AttachCompanionIfPresent(_conn, _owner.CompanionDatabasePath());
             }
 
             /// <summary>The library lists base texts in book_base_text (probed, never by app name).</summary>

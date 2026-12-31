@@ -56,12 +56,19 @@ namespace KitveiHakodeshLib.Service
         public async Task<byte[]> CallAsync(byte[] requestEnvelope, CancellationToken cancellationToken)
         {
             using (NamedPipeClientStream pipe = await ConnectAsync(cancellationToken).ConfigureAwait(false))
+            // .NET Framework ignores the token once a pipe read waits: closing the pipe ends it, and
+            // tells the service that the caller is gone.
+            using (cancellationToken.Register(pipe.Dispose))
             {
                 byte[] response;
                 try
                 {
                     await KitveiHakodeshServiceFrameProtocol.WriteFrameAsync(pipe, requestEnvelope, cancellationToken).ConfigureAwait(false);
                     response = await KitveiHakodeshServiceFrameProtocol.ReadFrameAsync(pipe, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(cancellationToken);
                 }
                 catch (IOException ex)
                 {
@@ -71,6 +78,7 @@ namespace KitveiHakodeshLib.Service
                     throw new KitveiHakodeshServiceUnavailableException(
                         "The KitveiHakodesh service dropped the connection.", ex);
                 }
+                cancellationToken.ThrowIfCancellationRequested();
                 if (response == null)
                     ServiceLaunchLog.LogCapped("service closed the connection without answering");
                 if (response == null)

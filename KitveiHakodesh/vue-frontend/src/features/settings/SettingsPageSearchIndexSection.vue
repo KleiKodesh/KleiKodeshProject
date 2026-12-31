@@ -3,6 +3,10 @@ import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SettingRow from './SettingRow.vue'
 import SettingsPagePathField from './SettingsPagePathField.vue'
+import SettingsFolderIndexLocationRow from './SettingsFolderIndexLocationRow.vue'
+import SettingsIndexResetRow from './SettingsIndexResetRow.vue'
+import SettingsFolderIndexResetRows from './SettingsFolderIndexResetRows.vue'
+import { useSettings } from './useSettingsPage'
 import { showToast } from '@/composables/useToast'
 import {
   pickFolder,
@@ -13,6 +17,7 @@ import {
 } from '@/webview-host/bridge'
 
 const { t } = useI18n()
+const { resetSearchIndex } = useSettings()
 
 const info = ref<FtsIndexFolderInfo | null>(null)
 const busy = ref(false)
@@ -77,6 +82,22 @@ onMounted(refresh)
         {{ info.moveError }}
       </p>
     </SettingRow>
+
+    <SettingsIndexResetRow
+      :label="$t('composables.index.rebuildFullTextSearch')"
+      :desc="$t('settings.reset.searchIndexDesc')"
+      :confirm-desc="$t('settings.reset.searchIndexConfirm')"
+      :success-message="$t('settings.reset.searchIndexDone')"
+      :action="resetSearchIndex"
+    />
+
+    <div class="settings-group-title">{{ $t('settings.group.hebrewBooksIndex') }}</div>
+    <SettingsFolderIndexLocationRow location="hebrewBooks" :label="$t('settings.advanced.hebrewBooksIndexFolder')" />
+    <SettingsFolderIndexResetRows location="hebrewBooks" />
+
+    <div class="settings-group-title">{{ $t('settings.group.userSpaceIndex') }}</div>
+    <SettingsFolderIndexLocationRow location="userSpace" :label="$t('settings.advanced.userSpaceIndexFolder')" />
+    <SettingsFolderIndexResetRows location="userSpace" />
   </div>
 </template>
 

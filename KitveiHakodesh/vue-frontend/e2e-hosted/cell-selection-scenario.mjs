@@ -581,10 +581,11 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       const what = { style: 'renamed', time }
       count++
       await select(WAYS.forwards)
-      const made = told('renameStyle')
       await tile.click({ button: 'right' })
       await where.locator('.context-menu .context-menu-item').nth(1).click()
       await where.locator('[data-test="style-name"]').fill('Yours')
+      // (its 10 s begin at the key: a click of the menu that does not come tells itself, by its own time limit)
+      const made = told('renameStyle')
       await where.keyboard.press('Enter')
       await made
       await comes({ ...what, when: 'selected' }, marked, 'abcd efgh mnop qrst')

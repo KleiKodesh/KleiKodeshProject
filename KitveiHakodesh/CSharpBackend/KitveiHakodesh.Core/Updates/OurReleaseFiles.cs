@@ -76,9 +76,12 @@ namespace KitveiHakodesh.Core.Updates
             bool normalNotFound = false;
             try
             {
-                string tag = fixedTag ?? await LatestTagAsync(http, ct).ConfigureAwait(false);
-                if (!TagPattern.IsMatch(tag)) throw new InvalidDataException("unexpected release tag '" + tag + "'");
-                var files = await ReadSumsAsync(http, tag, ct).ConfigureAwait(false);
+                (string tag, Dictionary<string, OurReleaseFile>? files) = await WithinAsync(FindLimit, ct, async limited =>
+                {
+                    string named = fixedTag ?? await LatestTagAsync(http, limited).ConfigureAwait(false);
+                    if (!TagPattern.IsMatch(named)) throw new InvalidDataException("unexpected release tag '" + named + "'");
+                    return (named, await ReadSumsAsync(http, named, limited).ConfigureAwait(false));
+                }).ConfigureAwait(false);
                 if (files != null)
                 {
                     log?.Invoke("release " + tag + ": " + SumsName + " read (" + files.Count + " files)");
@@ -94,7 +97,7 @@ namespace KitveiHakodesh.Core.Updates
             log?.Invoke(normalFailure + "; falling back to the GitHub API");
             try
             {
-                return await ReadFromApiAsync(http, fixedTag, ct).ConfigureAwait(false);
+                return await WithinAsync(FindLimit, ct, limited => ReadFromApiAsync(http, fixedTag, limited)).ConfigureAwait(false);
             }
             catch (ReleaseNotFoundException) when (normalNotFound)
             {
@@ -106,6 +109,36 @@ namespace KitveiHakodesh.Core.Updates
             {
                 throw new HttpRequestException("update source unavailable: " + normalFailure + "; GitHub API: " + ex.Message, ex);
             }
+        }
+
+        /// <summary>How long each way of finding out about a release (the normal path, the API) may take: small requests.</summary>
+        private static readonly TimeSpan FindLimit = TimeSpan.FromSeconds(20);
+
+        /// <summary>How long the optional size question may take.</summary>
+        private static readonly TimeSpan SizeLimit = TimeSpan.FromSeconds(10);
+
+        /// <summary>How long a download may go without a single byte arriving.</summary>
+        private static readonly TimeSpan StallLimit = TimeSpan.FromMinutes(2);
+
+        /// <summary>Runs one step; a connection that hangs ends it as a TimeoutException.</summary>
+        private static async Task<T> WithinAsync<T>(TimeSpan time, CancellationToken ct, Func<CancellationToken, Task<T>> step)
+        {
+            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                limit.CancelAfter(time);
+                try { return await step(limit.Token).ConfigureAwait(false); }
+                catch (Exception) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    throw new TimeoutException("no answer within " + time.TotalSeconds + " s");
+                }
+            }
+        }
+
+        /// <summary>Ends a waiting read: .NET Framework's network stream ignores the token once a read waits.
+        /// Runs on a timer thread, where an exception would end the process (Word).</summary>
+        private static void Abort(HttpResponseMessage response)
+        {
+            try { response.Dispose(); } catch (Exception) { /* the connection is being dropped anyway */ }
         }
 
         /// <summary>The latest release's tag, from where github.com/.../releases/latest redirects to.</summary>
@@ -140,6 +173,7 @@ namespace KitveiHakodesh.Core.Updates
                 if (response.StatusCode == HttpStatusCode.NotFound) return null;
                 response.EnsureSuccessStatusCode();
                 byte[] bytes;
+                using (ct.Register(() => Abort(response)))
                 using (var body = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                 using (var buffer = new MemoryStream())
                 {
@@ -235,7 +269,8 @@ namespace KitveiHakodesh.Core.Updates
             try
             {
                 using (var request = new HttpRequestMessage(HttpMethod.Head, file.Url))
-                using (var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+                using (var response = await WithinAsync(SizeLimit, ct,
+                    limited => http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limited)).ConfigureAwait(false))
                 {
                     long? length = response.Content.Headers.ContentLength;
                     if (response.IsSuccessStatusCode && length.HasValue && length.Value > 0) file.Size = length.Value;
@@ -250,12 +285,14 @@ namespace KitveiHakodesh.Core.Updates
         /// Downloads <paramref name="file"/> to <paramref name="path"/> and checks its size and
         /// sha256; throws (and leaves the bad file for the caller's cleanup) when either is off.
         /// <paramref name="progress"/> gets (received, total) per buffer; total is -1 when unknown.
+        /// Throws a TimeoutException when no byte arrives for <see cref="StallLimit"/>.
         /// </summary>
         public static async Task DownloadCheckedAsync(HttpClient http, OurReleaseFile file, string path,
             Action<long, long>? progress, CancellationToken ct)
         {
             long received = 0, total;
-            using (var response = await http.GetAsync(file.Url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+            using (var response = await WithinAsync(StallLimit, ct,
+                limited => http.GetAsync(file.Url, HttpCompletionOption.ResponseHeadersRead, limited)).ConfigureAwait(false))
             {
                 response.EnsureSuccessStatusCode();
                 long? length = response.Content.Headers.ContentLength;
@@ -263,13 +300,22 @@ namespace KitveiHakodesh.Core.Updates
                     throw new InvalidDataException(file.Name + ": server sends " + length.Value + " bytes, release says " + file.Size);
                 total = file.Size > 0 ? file.Size : length ?? -1;
                 progress?.Invoke(0, total);
+                using (var stall = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                using (stall.Token.Register(() => Abort(response)))
                 using (var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                 using (var destination = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
                     byte[] buffer = new byte[81920];
                     int read;
-                    while ((read = await source.ReadAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false)) > 0)
+                    while (true)
                     {
+                        stall.CancelAfter(StallLimit);
+                        try { read = await source.ReadAsync(buffer, 0, buffer.Length, stall.Token).ConfigureAwait(false); }
+                        catch (Exception) when (stall.IsCancellationRequested && !ct.IsCancellationRequested)
+                        {
+                            throw new TimeoutException(file.Name + ": the download stalled");
+                        }
+                        if (read <= 0) break;
                         await destination.WriteAsync(buffer, 0, read, ct).ConfigureAwait(false);
                         received += read;
                         if (total > 0 && received > total) throw new InvalidDataException(file.Name + ": more than " + total + " bytes arrived");

@@ -1,6 +1,6 @@
 import { onScopeDispose, shallowRef, watch } from 'vue'
 import {
-  folderIndexAdd, folderIndexRemove, folderIndexStatus, folderIndexStatusStream, type FolderIndexLocationKind, type FolderIndexState,
+  folderIndexAdd, folderIndexRemove, folderIndexReset, folderIndexSetPaused, folderIndexStatus, folderIndexStatusStream, type FolderIndexLocationKind, type FolderIndexState,
 } from '@/webview-host/bridge'
 import { logError } from '@/utils/errorLog'
 import { isSameOrUnder } from './folderSearchScope'
@@ -118,11 +118,30 @@ export function useFolderIndexes() {
     return result
   }
 
+  /** Pauses or resumes a folder's index (kept across restarts); the status follows. Throws when it could not be done. */
+  async function setPaused(folder: string, paused: boolean) {
+    try {
+      if (!(await folderIndexSetPaused(folder, paused))) throw new Error(`no index holds ${folder}`)
+    } finally {
+      await refreshAndFollow()
+    }
+  }
+
+  /** Deletes a place's indexes and builds them again in the background; the status follows. Throws what went wrong. */
+  async function reset(location: FolderIndexLocationKind) {
+    try {
+      const error = await folderIndexReset(location)
+      if (error) throw new Error(error)
+    } finally {
+      await refreshAndFollow()
+    }
+  }
+
   /** Waits until the status was read (a failed read is tried again by the next call). */
   const ensureLoaded = () => (statusLoaded ??= refreshStatus())
 
   /** Reads the status again (and follows a busy index): for work the page did not start, e.g. a downloaded book being indexed. False when it could not be read. */
   const refresh = () => refreshAndFollow()
 
-  return { indexes, loaded, ensureLoaded, add, remove, refresh, isBuilding }
+  return { indexes, loaded, ensureLoaded, add, remove, setPaused, reset, refresh, isBuilding }
 }

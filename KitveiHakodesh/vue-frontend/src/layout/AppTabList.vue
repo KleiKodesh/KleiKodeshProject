@@ -6,26 +6,31 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useEventListener } from '@vueuse/core'
-import { IconDismiss12Regular } from '@iconify-prerendered/vue-fluent'
+import { IconDismiss12Regular, IconTabDesktop20Regular } from '@iconify-prerendered/vue-fluent'
 import AppTabIcon from './AppTabIcon.vue'
 import { closeTabList, tabListState } from './tabListSwitcher'
 import { activateStripTab, closeStripTab } from '@/composables/stripTabActions'
 import { catalogBookTitle } from '@/stores/catalogBookTitle'
 import type { Tab } from '@/stores/tabStore'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { canSwitchTabMode } from '@/webview-host/tabMode'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 
 const props = defineProps<{ windowKey: string; tabs: Tab[]; activeId: string | null }>()
 
 const { t } = useI18n()
 const hostWindow = useHostWindow()
+const settings = useSettingsStore()
+const shortcuts = useShortcutsStore()
 const state = computed(() => tabListState(props.windowKey))
 const rootEl = ref<HTMLElement | null>(null)
 
-/** Highlighted row (index into tabs); the keyboard moves it, hover follows the pointer. */
+/** Highlighted row (index into tabs; one past them: the single-tab-mode row); the keyboard moves it, hover follows the pointer. */
 const focusIndex = ref(-1)
 
 function step(by: number) {
-  const n = props.tabs.length
+  const n = props.tabs.length + (canSwitchTabMode ? 1 : 0)
   if (n === 0) return
   const from = focusIndex.value < 0 ? props.tabs.findIndex((tab) => tab.id === props.activeId) : focusIndex.value
   focusIndex.value = (((from < 0 ? 0 : from) + by) % n + n) % n
@@ -49,6 +54,12 @@ function pick(tab: Tab | undefined) {
   if (tab && tab.id !== props.activeId) activateStripTab(tab.id)
 }
 
+/** Back to single tab mode: this tab stays on screen, the others wait until tabs are turned on again. */
+function useSingleTab() {
+  closeTabList(props.windowKey)
+  settings.tabsEnabled = false
+}
+
 function onKeydown(e: KeyboardEvent) {
   // Ctrl+Tab is the title bar's shortcut (capture phase): next / previous tab.
   if (e.ctrlKey && e.code === 'Tab') return
@@ -59,7 +70,8 @@ function onKeydown(e: KeyboardEvent) {
   } else if (e.code === 'ArrowUp' || e.code === 'Tab') {
     step(-1)
   } else if (e.code === 'Enter') {
-    pick(props.tabs[focusIndex.value])
+    if (canSwitchTabMode && focusIndex.value === props.tabs.length) useSingleTab()
+    else pick(props.tabs[focusIndex.value])
   } else return
   e.preventDefault()
   e.stopPropagation()
@@ -109,6 +121,19 @@ function onClose(tab: Tab) {
         <IconDismiss12Regular />
       </button>
     </div>
+    <div
+      v-if="canSwitchTabMode"
+      class="app-tab-list-row app-tab-list-mode"
+      :class="{ focused: focusIndex === tabs.length }"
+      role="option"
+      :aria-selected="false"
+      @pointerenter="focusIndex = tabs.length"
+      @click="useSingleTab"
+    >
+      <IconTabDesktop20Regular />
+      <span class="app-tab-list-title">{{ t('layout.tabStrip.singleTabMode') }}</span>
+      <span class="app-tab-list-key">{{ shortcuts.textFor('tabs.mode') }}</span>
+    </div>
   </div>
 </template>
 
@@ -119,8 +144,9 @@ function onClose(tab: Tab) {
   top: calc(100% + 2px);
   inset-inline-start: 0;
   z-index: 3000;
-  min-width: 260px;
-  max-width: 420px;
+  min-width: min(260px, calc(100vw - 16px));
+  /* Word's pane may be narrower than the list. */
+  max-width: min(420px, calc(100vw - 16px));
   max-height: min(70vh, 520px);
   overflow-y: auto;
   padding: 4px;
@@ -151,6 +177,23 @@ function onClose(tab: Tab) {
 }
 .app-tab-list-row.focused {
   background: var(--hover-bg);
+}
+/* Always in view, however long the list is. */
+.app-tab-list-mode {
+  position: sticky;
+  bottom: -4px;
+  margin-top: 4px;
+  padding-inline-end: 10px;
+  border-top: 1px solid var(--border-color);
+  border-radius: 0 0 6px 6px;
+  background: var(--bg-primary, #fff);
+}
+.app-tab-list-mode.focused {
+  background: linear-gradient(var(--hover-bg), var(--hover-bg)), var(--bg-primary, #fff);
+}
+.app-tab-list-key {
+  font-size: 11.5px;
+  color: var(--text-secondary);
 }
 .app-tab-list-pill {
   position: absolute;

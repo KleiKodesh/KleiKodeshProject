@@ -18,7 +18,7 @@ export function classifyPdfLoadError(err: unknown, passwordCancelled: boolean): 
   return { kind: 'unknown', message }
 }
 
-/** The first bytes of the file: status, type and - when it is not a PDF - what the server said. */
+/** The start of the file: status, type and whether it is a PDF. Never its text: the console goes into the log a user publishes. */
 async function probeFile(url: string): Promise<void> {
   try {
     const res = await fetch(url, { headers: { Range: 'bytes=0-1023' }, cache: 'no-store' })
@@ -27,7 +27,7 @@ async function probeFile(url: string): Promise<void> {
     const head = String.fromCharCode(...bytes.slice(0, 5))
     const info = { status: res.status, statusText: res.statusText, contentType: type, bytes: bytes.length, startsWithPdf: head === '%PDF-' }
     if (head === '%PDF-') console.error('[pdf-load] file probe: server returns a PDF', url, info)
-    else console.error('[pdf-load] file probe: NOT a PDF', url, info, '\n' + new TextDecoder().decode(bytes))
+    else console.error('[pdf-load] file probe: NOT a PDF', url, info)
   } catch (err) {
     console.error('[pdf-load] file probe: request failed', url, err)
   }

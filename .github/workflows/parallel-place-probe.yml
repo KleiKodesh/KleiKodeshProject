@@ -99,4 +99,4 @@ jobs:
           mkdir -p /c/approot
           KHS_APP_ROOT='C:\approot' rig/ParallelPlaceCheck.exe 'C:/dlwork/seforim.db' 2>&1 | tee check.txt
           if LC_ALL=C grep -qP '[^\x00-\x7F]' check.txt; then echo "NON-ASCII OUTPUT"; exit 1; fi
-          echo; echo "SUMMARY"; grep -E '^(TYPES|BASE|FAMILY|COLD|TIMING)' check.txt
+          echo; echo "SUMMARY"; grep -E '^(TYPES|BASE|FAMILY|COLD|TIMING|MENU)' check.txt

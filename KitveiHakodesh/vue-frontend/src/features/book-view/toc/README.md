@@ -14,6 +14,8 @@ Table of Contents display and navigation for the book view. Handles TOC tree ren
 
 ## Utilities
 
+**titleRoot.ts** - what the TOC's root adds to the book's title (nothing: the root is left out); the service's paths use the same rule (`SeforimDbTitleRoot.cs`), and `titleRoot.cases.json` tests both.
+
 **tocSearchUtils.ts** - generic segment-aware search tree for hierarchical node lists. `SegmentSearchTree` matches query words as an ordered subsequence across ancestor path segments. Re-exports `SegmentSearchTree` as `SearchableTree` for backward compatibility.
 
 ## Imports

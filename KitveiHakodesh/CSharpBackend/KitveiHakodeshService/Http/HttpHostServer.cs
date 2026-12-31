@@ -1,6 +1,6 @@
-using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using KitveiHakodesh.Core.LocalFiles;
@@ -26,9 +26,8 @@ namespace KitveiHakodeshService.Http;
 /// port would be blocked. See <see cref="HttpProtocol"/> for why we hand-roll HTTP.
 ///
 ///   POST /rpc         → one request → one buffered MessagePack response.
-///   POST /rpc-stream  → many pushed frames (FTS results, index progress), each a
-///                       [4-byte LE length][envelope] frame inside chunked encoding —
-///                       identical framing to the pipe so the client's frame splitter is shared.
+///   GET /streams      → WebSocket: every streaming op of the page (FTS results, index progress)
+///                       over this one connection (see <see cref="StreamSocket"/>).
 ///   OPTIONS *         → CORS preflight (the dev app is a cross-origin localhost page).
 /// </summary>
 public sealed class HttpHostServer(
@@ -67,10 +66,10 @@ public sealed class HttpHostServer(
     /// This is the security boundary of the loopback host: loopback TCP is reachable by any
     /// local process (and, via CORS-passing requests, by web pages), but only a caller that
     /// received the token over the ACL'd named pipe can use the data endpoints.</summary>
-    private bool TokenValid(HttpProtocol.Request req)
+    private bool TokenValid(string? token)
     {
-        if (string.IsNullOrEmpty(req.Token)) return false;
-        byte[] presented = Encoding.UTF8.GetBytes(req.Token);
+        if (string.IsNullOrEmpty(token)) return false;
+        byte[] presented = Encoding.UTF8.GetBytes(token);
         return CryptographicOperations.FixedTimeEquals(presented, _tokenBytes);
     }
 
@@ -142,7 +141,7 @@ public sealed class HttpHostServer(
             try
             {
                 // The whole request-READ phase runs under a deadline (the response phase does not:
-                // /rpc-stream legitimately stays open for a long search). A peer that sends partial
+                // /streams legitimately stays open for the page's life). A peer that sends partial
                 // headers, or dribbles a body, is cut loose instead of parking a handler forever.
                 using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 readCts.CancelAfter(RequestReadTimeoutMs);
@@ -202,6 +201,22 @@ public sealed class HttpHostServer(
                     return;
                 }
 
+                // GET /streams - the page's one WebSocket for all its streaming ops. A browser cannot add a
+                // header to a WebSocket, so the bearer token comes as the second offered subprotocol.
+                if (req.Method == "GET" && req.Path == "/streams" && req.WebSocketKey is not null)
+                {
+                    string[] offered = (req.WebSocketProtocols ?? "").Split(',', StringSplitOptions.TrimEntries);
+                    if (offered.Length != 2 || offered[0] != HttpProtocol.StreamsSubprotocol || !TokenValid(offered[1]))
+                    {
+                        await HttpProtocol.WriteStatusAsync(stream, 401, "Unauthorized", req.Origin, ct);
+                        return;
+                    }
+                    await HttpProtocol.WriteWebSocketAcceptAsync(stream, req.WebSocketKey, ct);
+                    using var webSocket = WebSocket.CreateFromStream(stream, isServer: true, HttpProtocol.StreamsSubprotocol, TimeSpan.Zero);
+                    await new StreamSocket(webSocket, dispatcher, logger).RunAsync(ct);
+                    return;
+                }
+
                 if (req.Method != "POST")
                 {
                     await HttpProtocol.WriteStatusAsync(stream, 404, "Not Found", req.Origin, ct);
@@ -212,7 +227,7 @@ public sealed class HttpHostServer(
                 // even READ off the wire, so an unauthenticated caller can neither run an op, nor
                 // learn which ops exist, nor make us allocate its declared Content-Length.
                 // 401 leaks nothing (the envelope stays opaque).
-                if (!TokenValid(req))
+                if (!TokenValid(req.Token))
                 {
                     await HttpProtocol.WriteStatusAsync(stream, 401, "Unauthorized", req.Origin, ct);
                     return;
@@ -220,12 +235,6 @@ public sealed class HttpHostServer(
 
                 // Authorized: now it is safe to take the body.
                 await HttpProtocol.ReadBodyAsync(req, stream, readCts.Token);
-
-                if (req.Path == "/rpc-stream")
-                {
-                    await HandleStreamAsync(stream, req, ct);
-                    return;
-                }
 
                 if (req.Path == "/rpc")
                 {
@@ -243,68 +252,6 @@ public sealed class HttpHostServer(
                 // normal, so log at debug rather than error.
                 logger.LogDebug(ex, "HTTP client handler ended");
             }
-        }
-    }
-
-    /// <summary>Streaming op: the dispatcher pushes many envelope frames; each is wrapped in the
-    /// same 4-byte-LE frame the pipe uses, then written as one chunk. The chunked header is sent
-    /// lazily on the first frame. The op ends when the client goes: a write throws, and a stream
-    /// that has nothing to write (it waits for a change) is cancelled by <see cref="WatchForCloseAsync"/>.
-    /// Without that each page load left its waiting streams' connections open, until
-    /// MaxConcurrentConnections was full and every request was refused.</summary>
-    private async Task HandleStreamAsync(NetworkStream stream, HttpProtocol.Request req, CancellationToken stopping)
-    {
-        using var ended = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-        CancellationToken ct = ended.Token;
-        Task watch = WatchForCloseAsync(stream, ended);
-        try { await WriteStreamAsync(stream, req, ct); }
-        finally
-        {
-            ended.Cancel();
-            await watch;
-        }
-    }
-
-    /// <summary>Cancels <paramref name="ended"/> when the client closes the connection. One connection
-    /// carries one request, so after its body the client sends nothing: a read ends only by the close.</summary>
-    private static async Task WatchForCloseAsync(NetworkStream stream, CancellationTokenSource ended)
-    {
-        byte[] ignored = new byte[64];
-        try { while (await stream.ReadAsync(ignored, ended.Token) > 0) { } }
-        catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException) { /* over, or reset by the client */ }
-        ended.Cancel();
-    }
-
-    private async Task WriteStreamAsync(NetworkStream stream, HttpProtocol.Request req, CancellationToken ct)
-    {
-        bool headerSent = false;
-
-        async Task WriteFrame(byte[] envelope)
-        {
-            if (!headerSent)
-            {
-                await HttpProtocol.WriteChunkedHeaderAsync(stream, "application/octet-stream", req.Origin, ct);
-                headerSent = true;
-            }
-            byte[] framed = new byte[4 + envelope.Length];
-            BinaryPrimitives.WriteInt32LittleEndian(framed, envelope.Length);
-            envelope.CopyTo(framed, 4);
-            await HttpProtocol.WriteChunkAsync(stream, framed, ct);
-        }
-
-        bool streamed = await dispatcher.TryDispatchStreamAsync(req.Body, WriteFrame, ct);
-        if (streamed)
-        {
-            if (!headerSent)
-                await HttpProtocol.WriteChunkedHeaderAsync(stream, "application/octet-stream", req.Origin, ct);
-            await HttpProtocol.WriteFinalChunkAsync(stream, ct);
-        }
-        else
-        {
-            // Not a streaming op — answer it as a normal single response (defensive; the client
-            // only posts stream ops here).
-            byte[] resp = await dispatcher.DispatchAsync(req.Body, ct);
-            await HttpProtocol.WriteBufferedAsync(stream, 200, "OK", "application/octet-stream", resp, req.Origin, ct);
         }
     }
 

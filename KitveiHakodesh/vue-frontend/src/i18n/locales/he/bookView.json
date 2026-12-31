@@ -38,8 +38,8 @@
     "noneForLine": "אין מפרשים לשורה זו",
     "noneForBook": "אין מפרשים לספר זה",
     "single": "מפרש אחד כספר שלם",
-    "singleOn": "הצג מפרש אחד כספר שלם",
-    "singleOff": "הצג את כל המפרשים על השורה",
+    "singleOn": "מוצג כעת: כל המפרשים\nלחץ למעבר לספר יחיד",
+    "singleOff": "מוצג כעת: ספר יחיד\nלחץ למעבר לכל המפרשים",
     "openThisBook": "פתח ספר זה",
     "openBookHint": "לחיצה כפולה או Ctrl+לחיצה (או לחיצה ממושכת במסך מגע) לפתיחת הספר",
     "openBookHintNewTab": "לחיצה כפולה או Ctrl+לחיצה (או לחיצה ממושכת במסך מגע) לפתיחת הספר בלשונית חדשה",
@@ -113,6 +113,7 @@
     "recommended": "מומלץ",
     "addFileShort": "מהמחשב",
     "addHebrewBooksShort": "מהיברו-בוקס",
+    "openScan": "פתח: {title}",
     "openIn": "פתח:",
     "openInHint": "היכן ייפתח ספר סרוק. Ctrl+לחיצה פותחת בכרטיסייה חדשה.",
     "openMode": {
@@ -394,7 +395,6 @@
   "otzariaNotesMoved": "{count} הערות הועברו לאוצריא",
   "otzariaNotesMoveFailed": "העברת ההערות לאוצריא נכשלה; ההערות נשארו כאן",
   "reports": {
-    "title": "הדיווחים שלך",
     "total": "סך הכל דיווחים ששלחת: {count}",
     "pendingTab": "שמורים ({count})",
     "sentTab": "נשלחו ({count})",
@@ -419,6 +419,10 @@
     "commentators": "מפרשים על פסקה זו",
     "links": "קישורים",
     "showAll": "הצג הכל בחלונית",
-    "loading": "טוען…"
+    "loading": "טוען…",
+    "openSource": "פתח מקור הספר",
+    "openSourceOf": "פתח מקור: {title}",
+    "moreCommentaries": "פתח מפרשים נוספים",
+    "noMore": "אין מפרשים נוספים"
   }
 }

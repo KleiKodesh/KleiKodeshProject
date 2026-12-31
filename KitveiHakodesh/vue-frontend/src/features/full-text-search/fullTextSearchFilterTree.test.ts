@@ -41,6 +41,16 @@ describe('fullTextSearchFilterTree', () => {
     expect(partial.get(1)).toEqual({ checked: false, indet: true })
   })
 
+  it('a folder that is a top row too is not listed again inside the folder around it', () => {
+    const inner = cat(2, [], [])
+    const rows = createFilterTreeRows()([cat(1, [inner, cat(3, [], [])], []), inner])
+    expect(rows.map((r) => r.key)).toEqual(['c1', 'c3', 'c2'])
+    // and its box is its own: unchecked, it does not make the folder around it partial
+    const states = categoryCheckStates([cat(1, [inner, cat(3, [], [])], []), inner], new Set(), undefined, new Set([2]))
+    expect(states.get(1)).toEqual({ checked: true, indet: false })
+    expect(states.get(2)).toEqual({ checked: false, indet: false })
+  })
+
   it('lists every row in tree order, and keeps the row objects', () => {
     const roots = tree()
     const build = createFilterTreeRows()

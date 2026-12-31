@@ -10,7 +10,8 @@ namespace KitveiHakodesh.Core.Settings
     ///
     ///   1. the registry value the user picked — if that file still exists
     ///   2. the known install locations, Otzaria, then Zayit, then the library this app
-    ///      downloads itself — first one that exists
+    ///      downloads itself, then an Otzaria library elsewhere (moved, or an all-users
+    ///      install) — first one that exists
     ///   3. nothing found; say so
     ///
     /// Both checks in steps 1 and 2 are the point. The old code returned the registry value
@@ -140,8 +141,17 @@ namespace KitveiHakodesh.Core.Settings
             };
             list.AddRange(PardesDbLocation.Candidates());
             list.Add(SeforimLibraryDownload.SeforimLibraryDownloadLocations.DatabasePath);
+            // Last on purpose: someone already reading one of the libraries above without having
+            // chosen it must not be moved to another one by an update of this app. A new install
+            // prefers these through the installer, and the setup wizard lists them all.
+            list.AddRange(OtzariaElsewhere());
             return list.ToArray();
         }
+
+        /// <summary>An installed Otzaria's library outside its default place (<see cref="OtzariaDbLocation"/>).</summary>
+        public static System.Collections.Generic.List<string> OtzariaElsewhere() =>
+            OtzariaDbLocation.InstalledElsewhere(UserProfile.RoamingAppData,
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData));
 
         private static bool FileExists(string path)
         {

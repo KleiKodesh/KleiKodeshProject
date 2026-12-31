@@ -17,6 +17,8 @@ import SearchResultRow from './SearchResultRow.vue'
 import SearchResultsScroller from './SearchResultsScroller.vue'
 import FullTextSearchSnippet, { shownSnippetHtml } from './FullTextSearchSnippet.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
+import { indexActivityText, type SemanticBuildProgress } from './indexActivityText'
+import type { IndexingState } from './useFullTextSearchIndexingStatus'
 import { INDEX_REBUILD_BUTTON_LABELS } from '@/composables/useSearchIndexStatus'
 import { buildSelectedResultsHtml, resultReference } from './fullTextSearchResultsCopy'
 import { ensureSnippets, snippetHtmlOf } from './fullTextSearchSnippets'
@@ -44,9 +46,9 @@ const props = defineProps<{
   isSearching: boolean
   hasSearched: boolean
   searchError?: SearchFailReason | null
-  dbNotFound?: boolean
-  /** The index build failed — searches cannot succeed until it is rebuilt. */
-  indexBuildFailed?: boolean
+  /** Where the index stands: shown while a search waits for it, or when only the user can go on. */
+  indexingState: IndexingState
+  semanticBuild: SemanticBuildProgress | null
   /** The saved row the scroller is created at; undefined = none (row 0). */
   initialScrollIndex?: number
   initialScrollOffset?: number
@@ -56,13 +58,20 @@ const props = defineProps<{
 const emit = defineEmits<{
   resultClick: [FullTextSearchResult, boolean?]
   saveScroll: [{ scrollIndex: number; scrollOffset: number }]
+  openSettings: []
 }>()
 
-const DB_NOT_FOUND_MESSAGE = t('fullTextSearch.error.dbNotFound')
-const INDEX_BUILD_FAILED_MESSAGE =
-  t('fullTextSearch.error.indexBuildFailed', { button: INDEX_REBUILD_BUTTON_LABELS.fullTextSearch })
-const SEARCH_ERROR_MESSAGES: Record<SearchFailReason, string> = {
-  indexNotReady: t('fullTextSearch.error.indexNotReady'),
+/** Searches cannot succeed until the user does something: what (done in Settings); null = nothing is asked. */
+const userActionMessage = computed(() => {
+  const state = props.indexingState
+  if (state.dbNotFound) return t('fullTextSearch.error.dbNotFound')
+  if (!state.buildFailed) return null
+  if (state.failure === 'folderUnreachable') return t('composables.index.folderUnreachable')
+  if (state.failure === 'sharedFolder') return t('fullTextSearch.error.indexFolderShared')
+  return t('fullTextSearch.error.indexBuildFailed', { button: INDEX_REBUILD_BUTTON_LABELS.fullTextSearch })
+})
+const indexActivity = computed(() => indexActivityText(props.indexingState, props.semanticBuild))
+const SEARCH_ERROR_MESSAGES: Record<Exclude<SearchFailReason, 'indexNotReady'>, string> = {
   indexMerging:  t('fullTextSearch.error.indexMerging'),
   searchFailed:  t('fullTextSearch.error.searchFailed'),
   semanticNotReady: t('fullTextSearch.error.semanticNotReady'),
@@ -452,13 +461,19 @@ defineExpose({
 
 <template>
   <div dir="rtl" class="results-wrap">
-    <div v-if="dbNotFound || indexBuildFailed || !hasSearched || (!loadedCount && !isSearching)" class="empty-state">
+    <div v-if="userActionMessage || !hasSearched || (!loadedCount && !isSearching)" class="empty-state">
       <IconSearchSparkle24Regular class="empty-icon" />
-      <MessageBanner v-if="dbNotFound" class="empty-error" :message="DB_NOT_FOUND_MESSAGE" :dismissible="false" />
+      <MessageBanner v-if="userActionMessage" class="empty-error" :message="userActionMessage" :dismissible="false">
+        <template #actions>
+          <button type="button" class="empty-error-action" @click="emit('openSettings')">{{ $t('fullTextSearch.error.openSettings') }}</button>
+        </template>
+      </MessageBanner>
       <MessageBanner
-        v-else-if="indexBuildFailed"
+        v-else-if="searchError === 'indexNotReady'"
         class="empty-error"
-        :message="INDEX_BUILD_FAILED_MESSAGE"
+        severity="info"
+        :message="indexActivity.message"
+        :details="indexActivity.details"
         :dismissible="false"
       />
       <MessageBanner
@@ -589,6 +604,19 @@ defineExpose({
 .empty-error {
   width: min(100% - 32px, 480px);
 }
+.empty-error-action {
+  flex-shrink: 0;
+  padding: 2px 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.empty-error-action:hover { background: var(--hover-bg, var(--bg-secondary)); }
+.empty-error-action:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }
 /* Header icon buttons (recenter + preview toggle), pushed together to the
    inline-end (far left in RTL) of the header row. Only the toggle's icon
    switches between its two states — no background change. */

@@ -1,0 +1,83 @@
+name: PDFium swap check
+# The pdfium.dll in KitveiHakodesh.Core/Pdfium against bblanchon's build of the same version (the plain one): the text, boxes and
+# drawing of every PDF, damaged and protected files, and the app's indexing: time, processor time, memory, the same index.
+# PDFs are made or fetched in the run, never kept.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pdfium-swap-check-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  BENCH: KitveiHakodesh/CSharpBackend/Benchmarks/PdfiumSpeed
+  PLAIN: '160.0.8193'   # the version of bblanchon.PDFium.Win32 to compare with: the same PDFium as ours
+defaults: { run: { shell: bash } }
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: The bench with our DLL, a copy with the plain one, the driver
+        run: |
+          dotnet build KitveiHakodesh/CSharpBackend/Benchmarks/PdfIndexBench -c Release -nologo -v q -o out/new
+          cmp out/new/pdfium.dll KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Pdfium/pdfium.dll
+          test ! -e out/new/runtimes/win-x64/native/pdfium.dll
+          curl -sSfL -o plain.zip https://api.nuget.org/v3-flatcontainer/bblanchon.pdfium.win32/$PLAIN/bblanchon.pdfium.win32.$PLAIN.nupkg
+          7z x -y -oplain plain.zip >/dev/null
+          cp -r out/new out/old; cp plain/runtimes/win-x64/native/pdfium.dll out/old/pdfium.dll
+          gcc -O2 $BENCH/driver.c -o out/driver.exe -lpsapi
+          python -X utf8 $BENCH/dll_info.py out/old/pdfium.dll out/new/pdfium.dll KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core .github/scripts | tee -a $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with: { name: out, path: out, retention-days: 1, compression-level: 1 }
+  index:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix: { pdfs: [books, digital, generated] }
+    name: Indexing, ${{ matrix.pdfs }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: KitveiHakodesh/CSharpBackend/Benchmarks }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - uses: actions/download-artifact@v4
+        with: { name: out, path: out }
+      - name: PDFs
+        run: |
+          pip install -q pypdf fpdf2 cryptography
+          case ${{ matrix.pdfs }} in
+            books) python -X utf8 $BENCH/get_books.py pdf/books ;;
+            digital) python -X utf8 $BENCH/get_digital.py pdf/digital ;;
+            generated) python -X utf8 $BENCH/../PdfIndexBench/make_pdfs.py pdf/generated 48 C:/Windows/Fonts/arial.ttf C:/Windows/Fonts/times.ttf C:/Windows/Fonts/verdana.ttf ;;
+          esac
+      - name: Measure
+        run: |
+          set -o pipefail
+          python -X utf8 $BENCH/measure_index.py out/old out/new pdf/${{ matrix.pdfs }} work 5 ${{ matrix.pdfs == 'generated' && 'full' || '' }} | tee -a $GITHUB_STEP_SUMMARY
+  same:
+    needs: build
+    name: Same text, boxes, drawing
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: KitveiHakodesh/CSharpBackend/Benchmarks }
+      - uses: actions/download-artifact@v4
+        with: { name: out, path: out }
+      - name: PDFs
+        run: |
+          pip install -q pypdf fpdf2 cryptography
+          python -X utf8 $BENCH/get_books.py pdf/books & python -X utf8 $BENCH/get_digital.py pdf/digital &
+          python -X utf8 $BENCH/../PdfIndexBench/make_pdfs.py pdf/generated 12 C:/Windows/Fonts/arial.ttf C:/Windows/Fonts/times.ttf C:/Windows/Fonts/verdana.ttf
+          wait
+      - name: Compare
+        run: |
+          set -o pipefail
+          python -X utf8 $BENCH/sameness.py out/driver.exe out/old/pdfium.dll out/new/pdfium.dll work pdf/generated pdf/digital pdf/books | tee -a $GITHUB_STEP_SUMMARY

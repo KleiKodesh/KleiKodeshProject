@@ -5,7 +5,7 @@ import {
   IconChevronRight20Regular,
   IconChevronLeft20Regular,
 } from '@iconify-prerendered/vue-fluent'
-import { hasNativeChromeTabs } from '@/webview-host/bridge'
+import { hasTabStrip } from '@/webview-host/tabMode'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -34,7 +34,7 @@ const displayPath = computed(() => {
 // The gesture opens the commented book either way; only where tabs exist does it get
 // its own tab, so the hint must not promise one in the single-tab hosts.
 const tooltipText = computed(() => {
-  const hint = hasNativeChromeTabs
+  const hint = hasTabStrip()
     ? t('bookView.commentary.openBookHintNewTab')
     : t('bookView.commentary.openBookHint')
   return `${displayPath.value}\n${hint}`

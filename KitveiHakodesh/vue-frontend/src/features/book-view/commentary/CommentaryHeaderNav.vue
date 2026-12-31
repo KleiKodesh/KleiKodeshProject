@@ -12,15 +12,17 @@ import {
   IconMoreHorizontal20Regular,
   IconTimeline20Regular,
   IconTimeline20Filled,
-  IconBookOpen20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import type { CommentarySyncMode } from '../useBookViewScrollSync'
 import type { CommentaryGroup } from './useCommentary'
 import PaneWindowGlyph from '@/components/PaneWindowGlyph.vue'
+import IconListItems from '@/components/IconListItems.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useI18n } from 'vue-i18n'
+import { useEventListener } from '@vueuse/core'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 
 const { t } = useI18n()
 
@@ -171,6 +173,25 @@ const hasPrevious = computed(() => props.activeIndex > 0)
 const hasNext = computed(
   () => props.activeIndex !== -1 && props.activeIndex < props.groups.length - 1,
 )
+
+// ── The same two from the keyboard, while the focus is in this panel ─────────
+const shortcuts = useShortcutsStore()
+useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
+  // Taken already: Alt+Down in the commentator picker opens its list.
+  if (event.defaultPrevented) return
+  if (!navEl.value?.closest('[data-commentary-slot]')?.contains(event.target as Node | null)) return
+  const action = shortcuts.which(event, ['book.nextCommentary', 'book.previousCommentary'] as const)
+  if (!action) return
+  event.preventDefault()
+  if (action === 'book.nextCommentary') {
+    if (hasNext.value) navigateToGroup(props.activeIndex + 1)
+  } else if (hasPrevious.value) navigateToGroup(props.activeIndex - 1)
+})
+/** A button's tooltip: its name, and its keys when it has any. */
+function titleWithKeys(label: string, id: string): string {
+  const keys = shortcuts.textFor(id)
+  return keys ? `${label} (${keys})` : label
+}
 </script>
 
 <template>
@@ -190,7 +211,7 @@ const hasNext = computed(
     <button
       class="btn c-pointer hover-bg"
       :disabled="!hasPrevious"
-      :title="$t('bookView.commentary.prevCommentary')"
+      :title="titleWithKeys($t('bookView.commentary.prevCommentary'), 'book.previousCommentary')"
       @click="navigateToGroup(activeIndex - 1)"
     >
       <IconChevronUp20Regular />
@@ -198,7 +219,7 @@ const hasNext = computed(
     <button
       class="btn c-pointer hover-bg"
       :disabled="!hasNext"
-      :title="$t('bookView.commentary.nextCommentary')"
+      :title="titleWithKeys($t('bookView.commentary.nextCommentary'), 'book.nextCommentary')"
       @click="navigateToGroup(activeIndex + 1)"
     >
       <IconChevronDown20Regular />
@@ -216,7 +237,7 @@ const hasNext = computed(
       :aria-pressed="!!single"
       @click.stop="emit('toggle-single')"
     >
-      <IconBookOpen20Regular />
+      <IconListItems :single="single" />
     </button>
     <button
       v-if="!collapsedKeys.has('sync')"

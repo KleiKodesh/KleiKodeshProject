@@ -23,3 +23,5 @@ read on an older library are in `SeforimDbSchemaGatedReads.cs`.
 - The tree-order tables live in the COMPANION database (ONE sidecar file, `seforim-db-companion.db` (named for what it is: it can hold any data derived from the library), in the app's
   folder, rebuilt for whichever library is open, attached as schema `companion`), not in seforim.db: DDL in the library file moves its schema version,
   which the search-index stamps read, and would rebuild both indexes. Any future derived data goes there too.
+- `word_link_line_map` (companion, 1.4 MB: which lines have a word-link mark, `SeforimDbWordLinkLineMap.cs`) stands in for a line id the library's
+  `link_anchor` lacks (#403; asked for in https://github.com/Otzaria/SeforimLibrary/issues/342). When Otzaria's library has one, read by it and delete the map.
