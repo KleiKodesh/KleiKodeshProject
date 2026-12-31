@@ -351,7 +351,10 @@ function clearSearch() {
     width: 48px;
     transition: width 200ms cubic-bezier(0.25, 0.8, 0.25, 1), box-shadow 200ms;
   }
-  .side-nav-wrap :deep(.side-nav-title),
+  /* no title over the icons: hidden text there would leave an empty space at the rail's top */
+  .side-nav-wrap :deep(.side-nav-title) {
+    display: none;
+  }
   .side-nav-wrap :deep(.side-nav-label) {
     white-space: nowrap;
     overflow: hidden;
@@ -365,9 +368,7 @@ function clearSearch() {
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
     transition-delay: 150ms;
   }
-  .side-nav-wrap:not(.rail-closed):hover :deep(.side-nav-title),
   .side-nav-wrap:not(.rail-closed):hover :deep(.side-nav-label),
-  .side-nav-wrap:not(.rail-closed):focus-within :deep(.side-nav-title),
   .side-nav-wrap:not(.rail-closed):focus-within :deep(.side-nav-label) {
     opacity: 1;
     transition-delay: 150ms;
@@ -409,6 +410,10 @@ function clearSearch() {
 .nav-side-panel .pane-toolbar,
 .nav-side-panel .side-nav-wrap :deep(.settings-side-nav) {
   background: var(--bg-primary);
+}
+/* The first icon (30px) sits level with the search bar's pill (28px, 8px from the top). */
+.nav-side-panel .side-nav-wrap :deep(.settings-side-nav) {
+  padding-top: 7px;
 }
 /* There the search bar fills the width beside the nav rail (which reaches the top), with the
    padding and height of the other pages' bars (TopSearchBar, AppNavSidePanel). */
