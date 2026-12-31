@@ -63,6 +63,8 @@ export interface CaretState {
   virtual: VirtualSelection | null
   /** The user made the selection (a click, a key of the browser's), in the rows as they are drawn; false: the program put it, by the file's text. */
   isUsersSelection: boolean
+  /** The selection was made by a triple click (a paragraph; dragged on: several), not changed by a key since. */
+  isParagraphClicked: boolean
   /** The user or the editor has put a caret since the text lost its one (isCaretGone). Chromium puts one too, at the start of the document, at any key (also one it is not to act on), told before the key or after it: that one is not the user's. */
   isCaretPut: boolean
   /** The caret went away while the focus was elsewhere: the drawn one still stands in another paragraph (caretAway). */
@@ -90,6 +92,6 @@ export interface CaretState {
   userActs: number
 }
 export const newCaretState = (): CaretState => ({
-  lastCaret: null, typedCaret: null, lastTyping: null, modelCaret: null, modelCaretMoves: 0, modelTypedTo: null, virtual: null, isUsersSelection: false,
+  lastCaret: null, typedCaret: null, lastTyping: null, modelCaret: null, modelCaretMoves: 0, modelTypedTo: null, virtual: null, isUsersSelection: false, isParagraphClicked: false,
   isCaretPut: false, isAwayAtFocus: false, awaitingCaret: 0, landing: null, composedRoot: null, caretFormat: null, isHeldOff: false, userActs: 0,
 })
