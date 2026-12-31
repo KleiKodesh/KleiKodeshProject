@@ -512,7 +512,7 @@ export function useFastDocViewEditor(options: {
     if (!anchor) return
     // (back to where Select All begins: nothing is selected, the caret there; cursorMoveCommands.ts selectAll)
     if (!toEnd && anchor === 'documentStart') {
-      caretToDocumentEdge(false, caretMoves).catch((error) => console.error('[FastDocView] moving the caret to the document edge failed', error))
+      caretToEdge('documentStart', caretMoves)
       return
     }
     selectVirtual(toEnd ? anchor : 'documentStart', toEnd ? 'documentEnd' : anchor, (shown, root) => {
@@ -805,12 +805,13 @@ export function useFastDocViewEditor(options: {
     if (html === undefined) return false
     return htmlText(html) === drawn
   }
-  /** What a drawing of `html` shows. */
-  function htmlText(html: string): string {
+  function elementOfHtml(html: string): Element {
     const fetched = hostWindow.document.createElement('template')      // inert: no picture in it loads
     fetched.innerHTML = `<div>${html}</div>`
-    return domText(fetched.content.firstElementChild!)
+    return fetched.content.firstElementChild!
   }
+  /** What a drawing of `html` shows. */
+  const htmlText = (html: string): string => domText(elementOfHtml(html))
 
   /** The counts of a range's ends as an edit or a copy tells them (FastDocViewEditPlaces). */
   function sidesOfRange(start: Place, end: Place): FastDocViewEditPlaces {
@@ -4002,7 +4003,7 @@ export function useFastDocViewEditor(options: {
   /**
    * A move over a page's edge or into a table: `land` puts the caret, or gives null while its line is not drawn. Then
    * 'waiting': `reveal` brings it (called before each frame), the caret lands once it is; keys wait for it and go after it,
-   * the user's own move meanwhile wins (as caretToDocumentEdge).
+   * the user's own move meanwhile wins (as caretToEdge).
    */
   let landing: Promise<void> | null = null
   function landWhenDrawn(land: () => Place | null, reveal: (frame: number) => void, extend: boolean): 'moved' | 'waiting' {
@@ -5144,26 +5145,36 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * A move from a selection whose ends may not be drawn (VS Code cursorMoveOperations.ts): Left / Right end at its start or its end (moveLeft, moveRight), by the direction of the text on screen;
-   * Up goes from its start and Down from its end (moveUp, moveDown), the others from the caret. Not the browser's move: it goes by what is drawn, on a page also by the paragraphs hidden there.
+   * A move from a selection whose ends may not be drawn (VS Code cursorMoveOperations.ts): Left / Right end at its start or its end (moveLeft, moveRight), by the direction of the paragraph its
+   * caret is in (cursorMoveCommands.ts _moveLeft, _moveRight: getTextDirection of the cursor's line); Up goes from its start and Down from its end (moveUp, moveDown), the others from the caret. Not the
+   * browser's move: it goes by what is drawn, on a page also by the paragraphs hidden there.
    */
   function moveFromVirtual({ start, end, isBackward }: VirtualSelection, move: NonNullable<ReturnType<typeof caretMoveOf>>): void {
-    const root = host.value?.querySelector<HTMLElement>(ROOT_SELECTOR), { direction, granularity } = move
-    const isStep = granularity === 'character', moves = caretMoves
-    const isToEnd = isStep ? (direction === 'right') !== (!!root && isRtlAt(root, root.querySelector(PARAGRAPH_SELECTOR) ?? root)) : granularity === 'line' ? direction === 'forward' : !isBackward
-    const edge = isToEnd ? end : start
-    if (typeof edge === 'string') caretToDocumentEdge(edge === 'documentEnd', moves).catch((error) => console.error('[FastDocView] moving the caret to the document edge failed', error))
-    else {
-      virtual = null
-      modelCaret = placeOnly(edge)
-      modelCaretMoves = moves
-      caretSoon(edge)
-    }
+    const { direction, granularity } = move, isStep = granularity === 'character', moves = caretMoves
+    const ends = [start, end].map((edge) => typeof edge === 'string' ? edge : { ...edge }) as [Edge, Edge], caret = ends[isBackward ? 0 : 1]!
+    const isToEnd = async () => isStep ? (direction === 'right') !== await isRtlIn(caret) : granularity === 'line' ? direction === 'forward' : !isBackward
+    caretToEdge(async () => ends[await isToEnd() ? 1 : 0], moves, ends)
     if (!isStep) queue({ type: 'action', data: null, action: () => moveInTurn(move, moves) })
   }
+  /** The direction of the paragraph `edge` is in, read from the file where it is not drawn. */
+  async function isRtlIn(edge: Edge): Promise<boolean> {
+    const place = typeof edge === 'string' ? await placeOfEdge(edge) : edge
+    if (elementShowing(place)) return placeIsRtl(place)
+    const { html, kind } = fastDocument.blockAt(place.block) ?? (await fastDocument.readBlocks(place.block, 1))[0] ?? {}
+    if (html === undefined) return placeIsRtl(place)
+    const root = elementOfHtml(html), paragraphs = root.querySelectorAll(PARAGRAPH_SELECTOR)
+    const node = kind === 'table' ? domPosition(root, place.offset)?.node ?? [...paragraphs].at(-1) : paragraphs[0]
+    const told = node && elementOfNode(node)?.closest('[dir]')
+    return told ? told.getAttribute('dir') === 'rtl' : placeIsRtl(place)
+  }
 
-  /** Ctrl+Home / Ctrl+End: the caret to the document's start or end (landed there: the rows are windowed). */
-  async function caretToDocumentEdge(toEnd: boolean, moves: number): Promise<void> {
+  /** The caret to an end of the document or of a virtual selection (Ctrl+Home / Ctrl+End, a move from Select All; landed there: the rows are windowed). `ends`: the places it may be, moved with the edits meanwhile. */
+  function caretToEdge(edgeNow: Edge | (() => Promise<Edge>), moves: number, ends: readonly Edge[] = []): void {
+    const kept = ends.filter((edge) => typeof edge !== 'string').map((place): WaitingRange => ({ places: [place, place], isLoose: true }))
+    for (const one of kept) waiting.add(one)
+    landAtEdge(edgeNow, moves).catch((error) => console.error('[FastDocView] moving the caret to the edge failed', error)).finally(() => { for (const one of kept) waiting.delete(one) })
+  }
+  async function landAtEdge(edgeNow: Edge | (() => Promise<Edge>), moves: number): Promise<void> {
     awaitingCaret++      // keys typed from the key on wait for the caret at the edge
     selectionRests()
     // `moves`: counted at the key: a move since is the user's caret, not overridden
@@ -5173,16 +5184,14 @@ export function useFastDocViewEditor(options: {
       // the keys queued before this one first (VS Code: Ctrl+End reads the model, which already holds every key typed):
       // the document's end is read after them, else a key still queued lands after the caret (an Enter split it off)
       await inputs.catch(() => {})
-      let place: Place
-      if (!toEnd) place = { block: 0, offset: 0 }
-      else {
-        try {
-          place = await documentEnd()
-        } catch (error) {
-          if (!(error instanceof FastDocViewStaleFetchError)) throw error
-          place = await documentEnd()      // an edit landed meanwhile: once more
-        }
+      const readEdge = async (): Promise<[Edge, Place]> => {
+        const edge = typeof edgeNow === 'function' ? await edgeNow() : edgeNow
+        return [edge, edge === 'documentStart' ? { block: 0, offset: 0 } : edge === 'documentEnd' ? await documentEnd() : { ...placeOnly(edge), isLost: edge.isLost }]
       }
+      const [edge, place] = await readEdge().catch((error: unknown) => {
+        if (!(error instanceof FastDocViewStaleFetchError)) throw error
+        return readEdge()      // an edit landed meanwhile: once more
+      })
       if (caretMoves !== moves) {      // the user put the caret elsewhere since: the keys typed before that go here
         leaveAt(moves, [place, place])
         return
@@ -5190,7 +5199,7 @@ export function useFastDocViewEditor(options: {
       // the model's caret moves there (VS Code: Ctrl+End sets the cursor in the model): keys typed from here go after it
       modelCaret = place
       modelCaretMoves = moves
-      options.scrollToIndex(place.block, toEnd ? 'end' : 'start')
+      if (typeof edge === 'string') options.scrollToIndex(place.block, edge === 'documentEnd' ? 'end' : 'start')
       await placeCaretWhenDrawn(place)
     } finally {
       awaitingCaret--
@@ -5644,7 +5653,7 @@ export function useFastDocViewEditor(options: {
         } })
         else extendToDocumentEdge(toEnd, movesBefore)
       }
-      else inTurn(() => { caretToDocumentEdge(toEnd, moves).catch((error) => console.error('[FastDocView] moving the caret to the document edge failed', error)) })
+      else inTurn(() => caretToEdge(toEnd ? 'documentEnd' : 'documentStart', moves))
     } else if (control && !event.altKey && !virtual && (event.code === 'ArrowLeft' || event.code === 'ArrowRight')
                && wordMoveHere(event.code === 'ArrowRight' ? 'right' : 'left', event.shiftKey)) {
       event.preventDefault()

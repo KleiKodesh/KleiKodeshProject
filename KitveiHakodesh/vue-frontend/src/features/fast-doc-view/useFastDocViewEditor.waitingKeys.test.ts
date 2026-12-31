@@ -990,6 +990,20 @@ describe('the row does not show an edit yet', () => {
     expect(t.file()).toEqual(file)
   })
 
+  it.each([['ArrowLeft', 'rtl', 'ltr', ['Yz', 'z', 'abef']], ['ArrowRight', 'rtl', 'ltr', ['z', 'z', 'abefY']], ['ArrowLeft', 'ltr', 'rtl', ['z', 'z', 'abefY']]] as const)('%s after Select All, the first paragraph %s and the last %s: by the last one, where the caret is', async (key, first, last, file) => {
+    const t = await deleted()
+    t.state.mountsRows = true
+    t.refresh()
+    await idle(t)
+    t.host.style.direction = first
+    t.rootOf(2)!.style.direction = last
+    t.editor.selectAll()
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }))
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    await idle(t)
+    expect(t.file()).toEqual(file)
+  })
+
   it('it never shows it: the next key is refused, and told why', async () => {
     const t = await deleted()
     getSelection()!.setBaseAndExtent(t.rootOf(2)!.firstChild!, 0, t.rootOf(2)!.firstChild!, 5)
