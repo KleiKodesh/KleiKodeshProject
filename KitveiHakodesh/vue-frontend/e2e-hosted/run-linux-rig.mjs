@@ -4,7 +4,7 @@
  * service's real code (CSharpBackend/KitveiHakodeshService.LinuxDevHost), in headless Chromium. The scenario files are run-hosted-rig.mjs's.
  *
  *   node e2e-hosted/run-linux-rig.mjs <scenario> [--only <regular expression>] [--built] [--keep]
- *     scenario: notebook, notebook-text, -format, -notes, -breaks, file-editing, view-switch, undo-redraw, field-typing, caret-places, field-counters, pdf-unsaved, find-expression, justified-break, narrow-column, header-footer, cell-selection, page-edge;
+ *     scenario: notebook, notebook-text, -format, -notes, -breaks, file-editing, view-switch, undo-redraw, field-typing, caret-places, field-counters, pdf-unsaved, find-expression, justified-break, narrow-column, header-footer, cell-selection, keys-in-turn, service-dies (here alone), page-edge;
  *               held-enter, replace-speed, command-speed-<flow|pages>-<start|middle|end>: that they do what they should; their times are not judged
  *               (REPLACE_CASES: replace-speed's, by name, or all)
  *     --only:   only the checks whose name matches (a notebook is opened first in any case; another scenario's check may stand on the ones before it)
@@ -341,6 +341,8 @@ async function main() {
   const runScenario = () => startApp(root, (page, consoleErrors, connectAgain) => (TIMED[scenario] ?? EDITOR_SCENARIOS[scenario])({ page, check, waitFor, root, log, consoleErrors, connectAgain, closeByX: (title) => closeByX(page, title), part: notebookPart, localFileHost,
     // the service as one that does not answer: it stands still, its connections open
     holdService: (isHeld) => { for (const one of started) if (one.name === 'service' && isRunning(one)) one.child.kill(isHeld ? 'SIGSTOP' : 'SIGCONT') },
+    /** The service ended as a crash ends it, and `before` later another one in its place, as the app starts one. */
+    serviceDies: async (before = async () => {}) => { await stopProcess('service'); await before(); await startService(root) },
     serviceErrors: () => started.filter((one) => one.name === 'service').map((one) => one.errors).join('') }))
   if (scenario === 'pdf-unsaved') await runAgainAfterHang(runScenario, () => stopProcess('browser'))
   else await runScenario()

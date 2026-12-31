@@ -37,7 +37,7 @@ import type { FastDocViewPasteBuilt } from './fastDocViewEditing'
 import type { FastDocViewFormatting } from './useFastDocViewFormatting'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 
-type Editor = Pick<ReturnType<typeof useFastDocViewEditor>, 'pasteContent' | 'undo' | 'captureFormatTarget' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'cutSelection' | 'copySelection'>
+type Editor = Pick<ReturnType<typeof useFastDocViewEditor>, 'pasteContent' | 'undo' | 'captureFormatTarget' | 'commandInTurn' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'cutSelection' | 'copySelection'>
 type Place = { block: number; offset: number }
 
 export const CLIPBOARD_SHORTCUT_IDS = ['doc.pasteOptions', 'doc.copyFormat', 'doc.pasteFormat'] as const
@@ -248,11 +248,12 @@ export function useFastDocViewClipboard(options: {
   }
 
   function copyFormat(): void {
-    copiedFormat.value = readFormat()
+    editor.commandInTurn(() => { copiedFormat.value = readFormat() })
   }
 
   /** The copied formatting onto the selection (LibreOffice SwFormatClipboard::Paste); a once-brush ends (Erase). */
-  function pasteFormat(): void {
+  const pasteFormat = () => editor.commandInTurn(pasteFormatNow)
+  function pasteFormatNow(): void {
     const format = copiedFormat.value
     if (!format) { showToast(t('fastDocView.clipboard.noFormatCopied')); return }
     const target = editor.captureFormatTarget()

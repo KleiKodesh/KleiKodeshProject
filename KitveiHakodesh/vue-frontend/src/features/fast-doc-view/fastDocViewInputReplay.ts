@@ -6,6 +6,8 @@
 export class FastDocViewInputReplay<T> {
   private readonly queue: T[] = []
   private running = false
+  /** The input taken out of the queue last, while the replay runs. */
+  private taken: T | null = null
   /** True while an input is being typed by the replay (its own events are not queued again). */
   typingNow = false
 
@@ -27,9 +29,9 @@ export class FastDocViewInputReplay<T> {
     return this.queue.length > 0
   }
 
-  /** An input not taken yet that `is` tells of. */
-  hasWaiting(is: (input: T) => boolean): boolean {
-    return this.queue.some(is)
+  /** One of them, the one being typed or waited for too, is so. */
+  some(is: (input: T) => boolean): boolean {
+    return this.queue.some(is) || (this.running && this.taken !== null && is(this.taken))
   }
 
   push(...inputs: T[]): void {
@@ -52,7 +54,7 @@ export class FastDocViewInputReplay<T> {
       while (this.queue.length > 0) {
         while (this.isBusy()) await this.nextFrame()
         if (this.queue.length === 0) break      // taken meanwhile (takeAll)
-        const input = this.queue.shift()!
+        const input = this.taken = this.queue.shift()!
         this.typingNow = true
         try {
           this.type(input)
@@ -65,6 +67,7 @@ export class FastDocViewInputReplay<T> {
       }
     } finally {
       this.running = false
+      this.taken = null
     }
   }
 }

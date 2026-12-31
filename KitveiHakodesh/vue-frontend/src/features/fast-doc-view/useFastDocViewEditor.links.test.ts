@@ -12,8 +12,8 @@ vi.mock('@/features/notebooks/notebookDomText', async (original) => {
 })
 
 import { COPIED, installTestClipboard } from './testClipboard'
-import { COPY_ID_TYPE, isCopyUnderWay } from './fastDocViewClipboardWriting'
-import type { FastDocViewBeforeEdit } from './fastDocViewEditing'
+import { COPY_ID_TYPE, copyUnderWay, isCopyUnderWay } from './fastDocViewClipboardWriting'
+import { FastDocViewTextChanged, RefusedEdit, type FastDocViewBeforeEdit } from './fastDocViewEditing'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 
 // jsdom has no layout and no Range.getClientRects (the editor asks where the caret is drawn): nothing drawn
@@ -669,5 +669,132 @@ describe('Enter with a look chosen at the caret', () => {
     await t.settled()
     expect(t.edits.length).toBe(1)
     expect(t.edits[0]).not.toHaveProperty('bold')
+  })
+})
+
+/** What a paste pressed now takes of a copy of ours, the clipboard holding what the last event put there; null: the clipboard as it is. */
+const comingNow = (put: Record<string, string> = {}) => copyUnderWay({ text: put['text/plain'] ?? '', id: put[COPY_ID_TYPE] ?? '' })
+/** Ctrl+C, and what it put on the clipboard itself. */
+const copyKey = (t: ReturnType<typeof setUp>) => {
+  const put: Record<string, string> = {}
+  t.host.dispatchEvent(Object.assign(new Event('copy', { bubbles: true, cancelable: true }), { clipboardData: { setData: (kind: string, text: string) => { put[kind] = text } } }))
+  return put
+}
+
+it('a copy that waits behind a caret still landing: a paste pressed behind it is told what it copies, one after it has the clipboard', async () => {
+  const t = setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
+  t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
+  t.editor.caretTo({ block: 0, offset: 1 })
+  const put = copyKey(t), coming = comingNow(put)
+  expect([put, coming !== null, t.written]).toEqual([{}, true, []])      // (the clipboard stays as it was: maybe nothing is selected in its turn)
+  await t.settled()      // (nothing is selected where the caret lands: what a paste has then is the clipboard as it was)
+  expect([await coming, comingNow(), t.written]).toEqual([null, null, []])
+  t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
+  const next = comingNow(copyKey(t))
+  await t.settled()
+  expect([await next, comingNow(), t.written]).toEqual([COPIED, null, ['copied']])
+})
+
+it('two copies one behind the other, the second of nothing: the first is on the clipboard, and what a paste behind both takes', async () => {
+  const t = setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
+  t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
+  copyKey(t)
+  t.editor.caretTo({ block: 0, offset: 1 })
+  copyKey(t)
+  const coming = comingNow()
+  await t.settled()
+  expect([await coming, t.written]).toEqual([COPIED, ['copied']])
+})
+
+it('a copy over paragraphs, a click, a copy at the bare caret, a paste: the first copy is on the clipboard, and is what is pasted', async () => {
+  const t = setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
+  t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
+  const put = copyKey(t)
+  t.select(t.at(1, 'two', 2), t.at(1, 'two', 2))
+  expect(copyKey(t)).toEqual({})
+  const coming = comingNow(put)
+  expect(coming).not.toBeNull()
+  await t.settled()
+  expect([await coming, t.written]).toEqual([COPIED, ['copied']])
+})
+
+it('the file read again, as after the service ended: the caret stays in its paragraph, where its text is now', async () => {
+  const t = setUp(['<p>one</p>', '<p>two more</p>'], ['one', 'new two more'])
+  t.select(t.at(1, 'two', 5), t.at(1, 'two', 5))
+  document.dispatchEvent(new Event('selectionchange'))
+  t.whole()
+  t.row(1).innerHTML = '<div data-fast-doc-view-text-root><p>new two more</p></div>'
+  await t.settled()
+  const { anchorNode, anchorOffset } = getSelection()!
+  expect([(anchorNode as Text).data, anchorOffset]).toEqual(['new two more', 9])
+})
+
+describe('a command on what is selected (commandInTurn)', () => {
+  const type = (t: ReturnType<typeof setUp>, data: string) => t.host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data, bubbles: true, cancelable: true }))
+  /** The next edit is on its way till it is answered: made, or refused. */
+  const held = (t: ReturnType<typeof setUp>) => {
+    const make = t.session.edit.getMockImplementation()!
+    let answer!: (refusal: Error | null) => void
+    const answered = new Promise<Error | null>((resolve) => { answer = resolve })
+    t.session.edit.mockImplementationOnce(async (...asked) => {
+      const refusal = await answered
+      if (refusal) throw refusal
+      return make(...asked)
+    })
+    return answer
+  }
+  const opened = () => {
+    const t = setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
+    t.select(t.at(0, 'one', 1), t.at(0, 'one', 1))
+    document.dispatchEvent(new Event('selectionchange'))
+    return t
+  }
+
+  it('nothing waits: made in the key', () => {
+    const t = opened(), command = vi.fn()
+    t.editor.commandInTurn(command)
+    expect(command).toHaveBeenCalledTimes(1)
+  })
+
+  it('behind an edit that moves the caret, in order with the keys typed before and after it', async () => {
+    const t = opened(), answer = held(t), made: string[] = []
+    void t.editor.pasteContent(['X'])
+    t.editor.commandInTurn(() => made.push(`first behind ${t.edits.map(({ text }) => text)}`))
+    type(t, 'y')
+    t.editor.commandInTurn(() => made.push(`second behind ${t.edits.map(({ text }) => text)}`))
+    await t.settled()
+    expect(made).toEqual([])
+    answer(null)
+    await vi.waitFor(() => expect(made).toEqual(['first behind X', 'second behind X,y']), 3000)
+  })
+
+  it('behind a format, which leaves what is selected: made in the key', async () => {
+    const t = opened(), command = vi.fn()
+    t.select(t.at(0, 'one', 0), t.at(0, 'one', 3))
+    const answer = held(t)
+    t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    t.editor.commandInTurn(command)
+    expect(command).toHaveBeenCalledTimes(1)
+    answer(null)
+    await t.settled()
+  })
+
+  it('behind an edit that is refused, the text as it was: made', async () => {
+    const t = opened(), command = vi.fn(), answer = held(t)
+    void t.editor.pasteContent(['X'])
+    t.editor.commandInTurn(command)
+    answer(new RefusedEdit())
+    await vi.waitFor(() => expect(command).toHaveBeenCalledTimes(1), 3000)
+    expect([t.edits, showToast.mock.calls.length]).toEqual([[], 1])
+  })
+
+  it('behind an edit whose text another view changed: what is selected then is not what was meant, so not made, and told', async () => {
+    const t = opened(), command = vi.fn(), answer = held(t)
+    void t.editor.pasteContent(['X'])
+    t.editor.commandInTurn(command)
+    answer(new FastDocViewTextChanged())
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(2), 3000)      // (the edit's own message, and the command's)
+    await t.settled()
+    expect([command.mock.calls.length, t.edits]).toEqual([0, []])
   })
 })

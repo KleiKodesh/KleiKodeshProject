@@ -21,6 +21,7 @@ function opened() {
   const caret = (paragraph: number) => getSelection()!.collapse(host.children[paragraph]!.firstChild!, 1)
   caret(0)
   const editor = {
+    commandInTurn: (command: () => void) => command(),
     captureFormatTarget: () => ({ places: [{ block: at(), offset: 1 }, { block: at(), offset: 1 }] }), pendingFormatHere: () => null, caretFormatVersion: ref(0), caretBlock: ref(0),
     firstTextInSelection: () => host.children[at()], selectionLooks: () => ({ bold: bold[at()], italic: false, underline: false }),
     applyRunFormat: (_: unknown, format: { bold: boolean }) => { sent.push(format.bold); bold[at()] = format.bold }, applyParagraphStyle: () => {}, clearFormatting: () => {},

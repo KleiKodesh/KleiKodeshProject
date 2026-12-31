@@ -11,7 +11,7 @@ import type { useFastDocViewEditor } from './useFastDocViewEditor'
 import type { FastDocViewParagraph } from './useFastDocViewParagraph'
 import { useWhenInputRests } from './useWhenInputRests'
 
-export type FastDocViewStylesEditor = Pick<ReturnType<typeof useFastDocViewEditor>, 'captureFormatTarget' | 'applyParagraphStyle' | 'createParagraphStyle' | 'updateParagraphStyle' | 'changeOwnStyle' | 'caretFormatHere' | 'selectionOrCaret' | 'selectionTo'>
+export type FastDocViewStylesEditor = Pick<ReturnType<typeof useFastDocViewEditor>, 'captureFormatTarget' | 'commandInTurn' | 'applyParagraphStyle' | 'createParagraphStyle' | 'updateParagraphStyle' | 'changeOwnStyle' | 'caretFormatHere' | 'selectionOrCaret' | 'selectionTo'>
 /** The selection a new style is made from, the format pending at its caret, and the selection to put back when its dialog is cancelled. */
 export interface FastDocViewStyleTarget {
   target: ReturnType<FastDocViewStylesEditor['captureFormatTarget']>
@@ -95,10 +95,12 @@ export function useFastDocViewStyles(options: {
   })
 
   function apply(style: FastDocViewQuickStyle) {
-    editor.applyParagraphStyle(editor.captureFormatTarget(), style.apply)
-    // a style the edit added gets its id (the read is queued after the edit)
-    if (style.id == null) void refresh()
-    paragraph.refresh()
+    editor.commandInTurn(() => {
+      editor.applyParagraphStyle(editor.captureFormatTarget(), style.apply)
+      // a style the edit added gets its id (the read is queued after the edit)
+      if (style.id == null) void refresh()
+      paragraph.refresh()
+    })
   }
 
   function create(name: string, from: FastDocViewStyleTarget | null) {

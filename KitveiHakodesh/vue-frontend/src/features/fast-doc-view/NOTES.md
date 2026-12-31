@@ -72,6 +72,25 @@ Once drawn it is told also when that drawing is gone (another view, a row or pag
 selection), so an end anywhere else is the user's. VS Code asks this of its text area, not of the drawn text: textAreaEditContextInput.ts _installSelectionChangeListener takes a selection
 reported there as the cursor's, unless it comes within 100 ms of its own change, while composing, or when the area's text is not what it wrote (Chrome only).
 
+## Commands and buttons behind what waits (2026-12-31)
+
+Read on main / master, 2026-12-31: VS Code cursor.ts, clipboard.ts, cursorDeleteOperations.ts `cut`, modelService.ts, the functions named; LibreOffice crsrsh.cxx `UpdateCursor` and txtattr.cxx `ExecCharAttr` in full.
+
+| Step | VS Code / LibreOffice | Ours | Difference and reason |
+|---|---|---|---|
+| Ctrl+B, Ctrl+X, a ribbon button behind an arrow that waits | cursor.ts `_executeEditOperation`: a command reads `getSelections()`, which `_interpretCommandResult` of the one before set in its key | `commandInTurn`: behind anything that may still move the selection (`isSelectionToCome`: a move, a landing, an edit) it runs in its turn and reads the selection then; else at once | the edits are a round trip away. A format or a copy moves nothing (`isStanding`): the next one does not wait for it |
+| What a format leaves selected | `_interpretCommandResult`: the command's own selection, its direction kept | `standingOf`: the model's selection, from the same end (`isPoint`) | same |
+| Shift and arrows over cells, faster than `selectionchange` | crsrsh.cxx `SwCursorShell::UpdateCursor`: the table cursor is made when the key's action ends, and stays with P back in M's cell | `cells.keepEnds` in the key, after the step | same |
+| Ctrl+V behind a copy or cut that waits | clipboard.ts `registerExecCommandImpl`: the copy writes in its key, the paste finds it | the paste takes what that copy will write (`clipboardToCome`); it writes nothing: the clipboard as it was at the paste | same text |
+| A selection changed with no press or key while inputs wait | the text area's own selection event | `noteUntoldMove`: counted as the user's move, when it is another place than the editor or the browser left it at (`selectionRests`), or something is selected where nothing was (a file just opened) | a script's or a touch handle's in the moment a row is drawn again is not seen |
+| The file read again (the service ended, another program saved it) | modelService.ts `updateModel` -> `_computeEdits`: it comes as edits, the cursor is tracked through them | `keepCaretOverWhole`: the caret is found again by its paragraph's text, before and now | by the paragraph's number: paragraphs added above it by another program are not told |
+
+Known, a piece of its own: strikethrough, super / subscript, grow / shrink and change case read the browser's own selection (useFastDocViewFormatting.ts `runLooksNow`, `growFont`, `changeCase`,
+`cycleCase`). With a note opened while they waited that selection is the note's: the format goes to the text, but the toggle's direction, the size counted from or the word at a caret can be wrong.
+
+Work: a command that waits is one queued input; a step over a picture reads the caret's one paragraph (`thingsAt`). Nothing follows the document's size.
+Tests: live `keys-in-turn` (each case slowly, held back and 0-30 ms apart, both views), `service-dies` (Linux rig alone).
+
 ## The answer to a click, read in the click's own frame (2026-12-28)
 
 After a click Chromium holds the page's tasks back, a service's answer too, until the frame the click asked for is drawn (main_thread_scheduler_impl.cc `MainThreadSchedulerImpl::Policy::IsQueueEnabled`: `UseCase::kDiscreteInputResponse` under `kDeferRendererTasksAfterInput`, read in 159.0.8154.112 and main, 2026-12-28): what the

@@ -21,7 +21,7 @@ import { useWhenInputRests } from './useWhenInputRests'
 import './fastDocViewMarks.css'
 
 export type FastDocViewParagraphEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
-  'captureFormatTarget' | 'placeToLookAt' | 'caretBlock' | 'applyParagraphFormat' | 'applyRunFormat' | 'sortParagraphs' | 'setNoteProperties' | 'selectionOrCaret' | 'selectionTo'>
+  'captureFormatTarget' | 'commandInTurn' | 'placeToLookAt' | 'caretBlock' | 'applyParagraphFormat' | 'applyRunFormat' | 'sortParagraphs' | 'setNoteProperties' | 'selectionOrCaret' | 'selectionTo'>
 
 export type VisualAlignment = 'left' | 'center' | 'right' | 'justify'
 export type BorderChoice = 'bottom' | 'top' | 'left' | 'right' | 'none' | 'all' | 'outside' | 'inside'
@@ -135,9 +135,11 @@ export function useFastDocViewParagraph(options: {
    * SwTextShell::ExecEnterNum asks SelectionHasBullet / SelectionHasNumber in the command, not the button's state.
    */
   function apply(format: FastDocViewParagraphFormat, drawnAs?: (isRightToLeft: boolean) => FastDocViewParagraphFormat) {
-    const target = editor.captureFormatTarget()
-    editor.applyParagraphFormat(target, format, drawnAs)
-    commandSent(target)
+    editor.commandInTurn(() => {
+      const target = editor.captureFormatTarget()
+      editor.applyParagraphFormat(target, format, drawnAs)
+      commandSent(target)
+    })
   }
 
   /** The visual alignment shown (lit button) from the logical w:jc. */
@@ -186,7 +188,7 @@ export function useFastDocViewParagraph(options: {
   function indent(steps: number) { apply({ indentSteps: steps }) }
 
   function sort(descending: boolean) {
-    editor.sortParagraphs(editor.captureFormatTarget(), descending)
+    editor.commandInTurn(() => editor.sortParagraphs(editor.captureFormatTarget(), descending))
   }
 
   function lineSpacing(multiple: number) { apply({ line: Math.round(240 * multiple), lineRule: 'auto' }) }

@@ -12,9 +12,10 @@ export const COPY_ID_TYPE = 'application/x-kitvei-hakodesh-copy'
 
 /**
  * What a copy of ours still being made will have (`content`; null: nothing); null once the clipboard has it. `id`: its name on the clipboard and `inEvent` the text put there beside it, till the clipboard has the
- * rest; null: it had no event. `before`: what one of ours before it, written while this one is made, put there.
+ * rest; null: it had no event. `isToCome`: it waits behind keys that may still
+ * change what is selected, maybe to nothing: the clipboard is left as it is till its turn (clipboard_commands.cc DispatchClipboardEvent: an event answered with no data writes nothing), so nothing there can tell of it. `before`: what one of ours before it, written while this one is made, put there.
  */
-let underWay: { content: Promise<CopiedContent | null>; id: string | null; inEvent: string | null; before: string | null } | null = null
+let underWay: { content: Promise<CopiedContent | null>; id: string | null; isToCome: boolean; inEvent: string | null; before: string | null } | null = null
 /** Another program's line ends. */
 const plain = (text: string) => text.replace(/\r\n/g, '\n')
 /**
@@ -24,15 +25,15 @@ const plain = (text: string) => text.replace(/\r\n/g, '\n')
  */
 export function copyUnderWay(held: { text: string; html?: string | null; id: string | null }): Promise<CopiedContent | null> | null {
   if (!underWay) return null
-  const { content, id, inEvent, before } = underWay, text = plain(held.text)
+  const { content, id, isToCome, inEvent, before } = underWay, text = plain(held.text)
   const isNamed = held.id !== null ? held.id === id : inEvent !== null && !held.html && text === plain(inEvent)
-  return isNamed || (before !== null && text === plain(before)) ? content : null
+  return isToCome || isNamed || (before !== null && text === plain(before)) ? content : null
 }
 /** Whether a write begun has not ended. */
 export const isCopyUnderWay = () => underWay !== null
 
 /** `hostWindow`: the window the text is drawn in, whose clipboard item and blobs these are (every window alike). `data`: the copy event's; `drawn`: the text as it is drawn, there until the service has answered. */
-export function startClipboardWriting(hostWindow: Window, data: DataTransfer | null = null, drawn = ''): ClipboardWriting {
+export function startClipboardWriting(hostWindow: Window, data: DataTransfer | null = null, drawn = '', isToCome = false): ClipboardWriting {
   const realm = hostWindow as unknown as typeof globalThis
   const id = data && `${Date.now()}-${Math.random()}`
   if (data) {
@@ -47,7 +48,7 @@ export function startClipboardWriting(hostWindow: Window, data: DataTransfer | n
   // (who waits for `written` is told; a dropped one has nobody)
   for (const one of [textBlob, htmlBlob, written]) one.catch(() => {})
   // (one with nothing to copy leaves what the one before it copies)
-  const before = underWay, own = { content: content.catch(() => before?.content ?? null), id, inEvent: data && drawn, before: before?.before ?? null }
+  const before = underWay, own = { content: content.catch(() => before?.content ?? null), id, isToCome, inEvent: data && drawn, before: before?.before ?? null }
   underWay = own
   void Promise.allSettled([own.content, written]).then(async ([, isWritten]) => {
     if (underWay === own) underWay = null

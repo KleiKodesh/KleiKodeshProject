@@ -278,7 +278,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
    * A press while the caret of an undo is on its way: the mouse's place wins, an arrow goes on from the undo's caret (VS Code: the undo is made at the press, so the next key or click comes
    * after it), and the next letter goes there. The answer held back (`holdService`, Linux only), and presses at any moment of a real undo.
    */
-  async function runPressesOverUndo(where, waits = [0, 12, 30]) {
+  async function runPressesOverUndo(where, waits = [0, 5, 10, 15, 30]) {
     const wrong = [], T = `{${SQUARE}}`, first = await show(where, SQUARE), text = `before ${T} after`
     const read = (count = 3) => where.evaluate((args) => window.__cells.body(...args), [first, count])
     const comes = async (wanted, count) => { let got; for (let tries = 0; tries < 120; tries++) { got = await read(count); if (got.text === wanted.text && (!wanted.at || got.at === wanted.at)) return null; await page.waitForTimeout(25) } return got }
@@ -455,8 +455,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
         wrong.push({ edit: name, when, wanted, got })
         return false
       }
-      // A KNOWN FAULT, waited out here: what is pressed or selected between an undo's redraw and its landing is lost, in table cells for real presses too, the undo's
-      // selection lands over it (VS Code's undo is done in the model at the key). This wait goes once that is mended.
+      // the undo before it is over: a caret put by script is no press of the user's, and the undo's last step would select over it (real presses in that time: runPressesOverUndo)
       await waitFor('the edits before it', async () => (await state())?.editorIdle !== false, 20_000, 10)
       await where.evaluate((args) => window.__cells.caret(...args), [first + 1, textAt, Number(letter)])
       await page.waitForTimeout(40)
@@ -689,33 +688,33 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await comes({ ...what, when: 'a row on' }, marked, way === 'forwards' ? 'abcd efgh mnop qrst yzab cdef' : 'mnop qrst')
       await back(plain)
     }
-    // a style of the user's own renamed, from its menu: the cells selected still, for the format after it and the keys that go on with them
+    // a style of the user's own renamed, then deleted, from its menu: the cells selected still and from the same end, for the format after it and the keys that go on with them
     // (from the whole gallery: in a window 1,000 wide, as the desktop app's, the ribbon's row has no room for its tile)
     const more = where.locator('[data-test="ribbon-style-more"]:visible').first(), tile = where.locator('[data-test="ribbon-style-gallery-menu"] [data-style="Mine"]')
     const told = (edit) => page.waitForEvent('console', { predicate: (message) => message.text().includes(`views redrawn ${edit}:`), timeout: 10_000 })
-    for (let time = 0; time < 3; time++) {
-      const what = { style: 'renamed', time }
+    const openMenu = async () => { await more.click(); await tile.click({ button: 'right' }) }, item = (at) => where.locator('.context-menu .context-menu-item').nth(at)
+    const STYLE = {
+      renameStyle: async () => { await openMenu(); await item(1).click(); await where.locator('[data-test="style-name"]').fill('Yours'); return () => where.keyboard.press('Enter') },
+      deleteStyle: async () => { await openMenu(); return () => item(2).click() },
+    }
+    for (const [name, change] of Object.entries(STYLE)) for (const [way, chosen] of Object.entries(WAYS)) {
+      const what = { style: name, over: way }
       count++
-      await select(WAYS.forwards)
-      await more.click()
-      await tile.click({ button: 'right' })
-      await where.locator('.context-menu .context-menu-item').nth(1).click()
-      await where.locator('[data-test="style-name"]').fill('Yours')
-      // (its 10 s begin at the key: a click of the menu that does not come tells itself, by its own time limit)
-      const made = told('renameStyle')
-      await where.keyboard.press('Enter')
+      await select(chosen)
+      const go = await change(), made = told(name)      // (the menu's own time is not the edit's)
+      await go()
       await made
       await comes({ ...what, when: 'selected' }, marked, 'abcd efgh mnop qrst')
       await where.keyboard.press('Control+b')
       await comes({ ...what, when: 'formatted' }, text, '<b>abcd|<b>efgh|ijkl/<b>mnop|<b>qrst|uvwx/yzab|cdef|ghij')
       await where.keyboard.press('Shift+ArrowDown')
-      await comes({ ...what, when: 'a row on' }, marked, 'abcd efgh mnop qrst yzab cdef')
+      await comes({ ...what, when: 'a row on' }, marked, way === 'forwards' ? 'abcd efgh mnop qrst yzab cdef' : 'mnop qrst')
       await back(plain)
       const undone = told('undo')
       await where.keyboard.press('Control+z')
       await undone
-      // (a selection made in the milliseconds before the undo's own lands is a case of its own)
-      await waitFor('the undo landed', () => page.evaluate(() => window.__fastDocViewTest.state().editorIdle === true), 10_000, 30)
+      // (as above: the next selection begins with a caret put by script)
+      await waitFor('the undo landed', async () => (await state())?.editorIdle !== false, 10_000, 30)
       await page.waitForTimeout(100)
     }
     /** The next `edit` is refused, once the letters behind it are typed (typed after it is told, they go over what is selected still, as any). */
