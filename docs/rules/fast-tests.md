@@ -18,3 +18,19 @@ Rule 11 of the orchestrator skill in full (moved 2026-12-31, word for word).
     - **Look whether a Windows test can run on Linux** where the work is done: seconds a turn; the Windows run stays the
       proof before landing (branch `wip/linux-live`, in work on 2026-12-26).
     - Landing only some commits of a branch: check that every file the workflows call came along.
+
+# Kept fast (user, 2026-12-31: "keep up the efficiency of the development workflow so it doesn't degrade over time")
+
+The orchestrator compares with these after every landing, from the runs of that landing, and in full on the first working day of a month. Over a limit: mended
+before new work begins (split, cached, or its rounds fitted to its limit; no check dropped), and the user is told in a line.
+
+| What | Limit | 2026-12-31 |
+|---|---|---|
+| one job of any test on GitHub | 30 minutes | speed test 22 and 27 (was 72 to 95); page checks 16 (was 26) |
+| notes every session loads (CLAUDE.md + orchestrator skill) | 300 lines | 300 (was about 730) |
+| a piece, from its beginning to master | 2 days, then the user is told | text beside objects: since 25 December |
+| reviews of a piece | one in full, one of the mends | typing and tables had many |
+| a source file | one job; a new one under about 500 lines, one that grows past 1,000 is looked at | useFastDocViewEditor.ts 6,700: split after the three landings |
+
+A new test says how long it takes when it lands. A limit that is met only by making the product or a check worse is wrong: change the limit, tell the user.
+Not to repeat (2026-12-31): a limit of 16 ms a letter, whose attempts broke the layout of five test documents; commands a few ms over Monaco listed as bugs.
