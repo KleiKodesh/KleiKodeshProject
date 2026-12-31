@@ -229,7 +229,7 @@ describe('a table on the clipboard', () => {
   })
 
   it('no letters are drawn for it, and a field here copies by the browser since: the field\'s; its copy of nothing changes nothing', async () => {
-    installTestClipboard()
+    const clipboard = installTestClipboard()
     const page = mounted(), field = document.body.appendChild(document.createElement('div')), writing = startClipboardWriting(window, copyEvent().data, '')
     field.textContent = 'field'
     getSelection()!.removeAllRanges()
@@ -238,7 +238,8 @@ describe('a table on the clipboard', () => {
     getSelection()!.selectAllChildren(field)
     field.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))
     expect(copyUnderWay({ text: 'field', id: '' })).toBeNull()
-    writing.drop()
+    await expect(writing.give('ours', '')).resolves.toBeUndefined()      // (a cut goes on)
+    expect(clipboard.writeText).not.toHaveBeenCalled()      // (the field's stays there)
     field.remove()
     page.stop()
   })
