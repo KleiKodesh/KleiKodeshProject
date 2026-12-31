@@ -11,34 +11,35 @@ export interface ClipboardWriting { give: (text: string, html: string) => Promis
 export const COPY_ID_TYPE = 'application/x-kitvei-hakodesh-copy'
 
 /**
- * What a copy of ours still being made will have (`content`; null: nothing); null once the clipboard has it. `id`: its name on the clipboard and `inEvent` the text put there beside it, till the clipboard has the
- * rest; null: it had no event. `isToCome`: it waits behind keys that may still
- * change what is selected, maybe to nothing: the clipboard is left as it is till its turn (clipboard_commands.cc DispatchClipboardEvent: an event answered with no data writes nothing), so nothing there can tell of it. `before`: what one of ours before it, written while this one is made, put there.
+ * What a copy of ours still being made will have (`content`; null: nothing); null once the clipboard has it. `named`: its name on the clipboard and the text put there beside it, till the clipboard has the rest; null: no letters
+ * were there at the key (what is selected is not all drawn, or waits behind keys that may still move it), so nothing was put there: a copy refused, or of nothing, leaves the clipboard as it was (LibreOffice swdtflvr.cxx
+ * SwTransferable::Copy: CopyToClipboard only `if (nRet)`; an event answered with no data writes nothing, clipboard_commands.cc DispatchClipboardEvent). `isOthers`: then the clipboard may be another's meanwhile.
+ * `before`: what one of ours before it, written while this one is made, put there.
  */
-let underWay: { content: Promise<CopiedContent | null>; id: string | null; isToCome: boolean; inEvent: string | null; before: string | null } | null = null
+let underWay: { content: Promise<CopiedContent | null>; named: { id: string; text: string } | null; isOthers: boolean; before: string | null } | null = null
 /** Another program's line ends. */
 const plain = (text: string) => text.replace(/\r\n/g, '\n')
 /**
  * What the copy of ours under way will have, for a paste that finds `held` on the clipboard: only while that is still this copy's (another program may have copied since). VS Code keeps the copy under way
  * (copyPasteController.ts CopyPasteController._currentCopyOperation), and a paste waits for it where the clipboard names it (mergeInDataFromCopy: metadata.id is its handle). `id` null: not told
- * (the menu's paste reads the clipboard, which does not show the name): then it is still this copy's while it holds what the event put there.
+ * (the menu's paste reads the clipboard, which does not show the name): then it is still this copy's while it holds what the event put there. One with nothing there: until the user was elsewhere.
  */
 export function copyUnderWay(held: { text: string; html?: string | null; id: string | null }): Promise<CopiedContent | null> | null {
   if (!underWay) return null
-  const { content, id, isToCome, inEvent, before } = underWay, text = plain(held.text)
-  const isNamed = held.id !== null ? held.id === id : inEvent !== null && !held.html && text === plain(inEvent)
-  return isToCome || isNamed || (before !== null && text === plain(before)) ? content : null
+  const { content, named, isOthers, before } = underWay, text = plain(held.text)
+  const isOurs = !named ? !isOthers : held.id !== null ? held.id === named.id : !held.html && text === plain(named.text)
+  return isOurs || (before !== null && text === plain(before)) ? content : null
 }
 /** Whether a write begun has not ended. */
 export const isCopyUnderWay = () => underWay !== null
 
-/** `hostWindow`: the window the text is drawn in, whose clipboard item and blobs these are (every window alike). `data`: the copy event's; `drawn`: the text as it is drawn, there until the service has answered. */
-export function startClipboardWriting(hostWindow: Window, data: DataTransfer | null = null, drawn = '', isToCome = false): ClipboardWriting {
+/** `hostWindow`: the window the text is drawn in, whose clipboard item and blobs these are (every window alike). `data`: the copy event's; `drawn`: the text as it is drawn, there until the service has answered; none, or no event: nothing is put there. */
+export function startClipboardWriting(hostWindow: Window, data: DataTransfer | null = null, drawn = ''): ClipboardWriting {
   const realm = hostWindow as unknown as typeof globalThis
-  const id = data && `${Date.now()}-${Math.random()}`
-  if (data) {
-    data.setData(COPY_ID_TYPE, id!)
-    if (drawn) data.setData('text/plain', drawn)
+  const named = data && drawn ? { id: `${Date.now()}-${Math.random()}`, text: drawn } : null
+  if (named) {
+    data!.setData(COPY_ID_TYPE, named.id)
+    data!.setData('text/plain', named.text)
   }
   let give!: (content: CopiedContent) => void, drop!: (reason: Error) => void
   const content = new Promise<CopiedContent>((resolve, reject) => { give = resolve; drop = reject })
@@ -48,9 +49,13 @@ export function startClipboardWriting(hostWindow: Window, data: DataTransfer | n
   // (who waits for `written` is told; a dropped one has nobody)
   for (const one of [textBlob, htmlBlob, written]) one.catch(() => {})
   // (one with nothing to copy leaves what the one before it copies)
-  const before = underWay, own = { content: content.catch(() => before?.content ?? null), id, isToCome, inEvent: data && drawn, before: before?.before ?? null }
+  const before = underWay, own = { content: content.catch(() => before?.content ?? null), named, isOthers: false, before: before?.before ?? null }
   underWay = own
+  // another program copies when the user is there, and a field here by the browser's own copy (one with nothing selected copies nothing)
+  const onOther = (event: Event) => { if (event.type === 'blur' || (!event.defaultPrevented && String(hostWindow.getSelection() ?? ''))) own.isOthers = true }
+  if (!named) for (const type of ['blur', 'copy', 'cut']) hostWindow.addEventListener(type, onOther)
   void Promise.allSettled([own.content, written]).then(async ([, isWritten]) => {
+    for (const type of ['blur', 'copy', 'cut']) hostWindow.removeEventListener(type, onOther)
     if (underWay === own) underWay = null
     else if (underWay && isWritten.status === 'fulfilled') underWay.before = (await content).text
   })

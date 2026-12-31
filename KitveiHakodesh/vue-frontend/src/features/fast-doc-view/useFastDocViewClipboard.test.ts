@@ -7,7 +7,7 @@ vi.mock('@/composables/useToast', () => ({ showToast: (text: string) => { toasts
 vi.mock('@/i18n', () => ({ t: (key: string) => key }))
 vi.mock('@/shortcuts/shortcutsStore', () => ({ useShortcutsStore: () => ({ which: () => null, textFor: () => '' }) }))
 
-import { startClipboardWriting } from './fastDocViewClipboardWriting'
+import { copyUnderWay, startClipboardWriting } from './fastDocViewClipboardWriting'
 import { installTestClipboard } from './testClipboard'
 import { useFastDocViewClipboard } from './useFastDocViewClipboard'
 
@@ -197,6 +197,7 @@ describe('a table on the clipboard', () => {
     const clipboard = installTestClipboard(), other = { 'text/plain': 'from another program' }
     for (const event of [null, copyEvent()]) {
       const page = mounted(), writing = startClipboardWriting(window, event?.data, 'drawn')
+      if (!event) window.dispatchEvent(new Event('blur'))      // (nothing of ours is there to tell: the user was elsewhere)
       await page.paste(other)
       await vi.waitFor(() => expect(page.pastes).toHaveLength(1))
       Object.assign(clipboard, { read: undefined, readText: async () => other['text/plain'] })
@@ -206,6 +207,40 @@ describe('a table on the clipboard', () => {
       expect(page.pastes.map((one) => one.lines)).toEqual([['from another program'], ['from another program']])
       page.stop()
     }
+  })
+
+  it('no letters are drawn for it: nothing put on the clipboard, a paste by the keys or the menu waits for it; refused, what is there', async () => {
+    const clipboard = installTestClipboard(), old = { 'text/plain': 'old' }
+    Object.assign(clipboard, { read: undefined, readText: async () => 'old' })
+    for (const isMade of [true, false]) {
+      const page = mounted(), event = copyEvent(), writing = startClipboardWriting(window, event.data, '')
+      expect(event.held).toEqual({})
+      await page.paste(old)
+      const pasting = page.clipboard.pasteFromClipboard()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(page.pastes).toEqual([])
+      if (isMade) void writing.give('ours', '')
+      else writing.drop()
+      await pasting
+      await vi.waitFor(() => expect(page.pastes.map((one) => one.lines)).toEqual(isMade ? [['ours'], ['ours']] : [['old'], ['old']]))
+      page.stop()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+  })
+
+  it('no letters are drawn for it, and a field here copies by the browser since: the field\'s; its copy of nothing changes nothing', async () => {
+    installTestClipboard()
+    const page = mounted(), field = document.body.appendChild(document.createElement('div')), writing = startClipboardWriting(window, copyEvent().data, '')
+    field.textContent = 'field'
+    getSelection()!.removeAllRanges()
+    field.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))
+    expect(copyUnderWay({ text: 'field', id: '' })).not.toBeNull()
+    getSelection()!.selectAllChildren(field)
+    field.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))
+    expect(copyUnderWay({ text: 'field', id: '' })).toBeNull()
+    writing.drop()
+    field.remove()
+    page.stop()
   })
 
   it('by the menu, which the clipboard does not show the name: ours while it holds what the copy put there', async () => {

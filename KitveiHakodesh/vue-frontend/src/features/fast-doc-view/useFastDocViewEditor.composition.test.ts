@@ -3836,6 +3836,27 @@ it('a caret put with no press or key after a letter typed (a braille display): t
   expect(t.file()).toEqual(['ABCD', 'E1FG2H'])
 })
 
+it('letters typed over what was just copied, the copy not answered yet: drawn at once, and the copy asked for before their edit', async () => {
+  installTestClipboard()
+  const t = setUp(['ABCD', 'EFGH'])
+  let answer!: () => void
+  t.session.selectionCopy.mockImplementation(async () => { asked.push(t.file()[1]!); await new Promise<void>((go) => { answer = go }); return COPIED })
+  const asked: string[] = []
+  const node = t.rootOf(1)!.firstChild as Text
+  getSelection()!.setBaseAndExtent(node, 1, node, 3)
+  document.dispatchEvent(new Event('selectionchange'))
+  t.host.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  expect(t.send('insertText', '1')).toBe(true)      // (the browser draws it)
+  node.replaceData(1, 2, '1')
+  getSelection()!.collapse(node, 2)
+  t.host.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: '1', bubbles: true }))
+  expect([asked, t.rootOf(1)!.textContent]).toEqual([['EFGH'], 'E1H'])
+  answer()
+  await t.idle()
+  expect(t.file()).toEqual(['ABCD', 'E1H'])
+})
+
 describe('letters selected behind a letter the service puts in, then a press elsewhere before it is answered', () => {
   const soon = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms))
   /** The caret in EF|GH, whose text the page has not read: the letter goes by the service, and what is pressed after it waits. */
@@ -3844,6 +3865,8 @@ describe('letters selected behind a letter the service puts in, then a press els
     const t = setUp(['ABCD', 'EFGH', 'IJKL'])
     t.caretAt(1, 2)
     t.forget(1)
+    installTestClipboard()
+    t.session.selectionCopy.mockImplementation(async () => COPIED)
     let open!: () => void
     t.state.editGate = new Promise((resolve) => { open = resolve })
     t.send('insertText', 'x')
@@ -3872,5 +3895,10 @@ describe('letters selected behind a letter the service puts in, then a press els
     const command = vi.fn(), t = await pressed(['End'], (one) => { cut(one); one.editor.commandInTurn(command) })
     await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(1), 2000)
     expect([command.mock.calls.length, t.file()[1]]).toEqual([0, 'EFxGH'])
+  })
+  it('selected so, and a copy: not made, and told', async () => {
+    const t = await pressed(['End'], (one) => one.host.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true })))
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(1), 2000)
+    expect(t.file()[1]).toBe('EFxGH')
   })
 })

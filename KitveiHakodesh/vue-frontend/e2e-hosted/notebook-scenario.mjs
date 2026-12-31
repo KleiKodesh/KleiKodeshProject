@@ -962,6 +962,71 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     return 'pasted 3 times, copied and cut 6 times each, in both views'
   })
 
+  await check('notebook: a copy or cut the service refuses, or of nothing in its turn, leaves the clipboard as it was; a paste behind a whole copy waits for it', async () => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
+    const onClipboard = () => page.evaluate(() => navigator.clipboard.readText()), errorsBefore = consoleErrors.length
+    // the service's answer to a copy: held, refused
+    await page.evaluate(() => {
+      const real = window.__realFetch = window.fetch
+      window.__copies = { asked: 0, refuses: false }
+      window.fetch = async (url, init) => {
+        const body = init?.body, isCopy = String(url).includes('SelectionCopy') || (body && new TextDecoder('latin1').decode(body).includes('fastDocViewSelectionCopy'))
+        if (!isCopy) return real(url, init)
+        window.__copies.asked++
+        await new Promise((done) => setTimeout(done, 300))
+        return window.__copies.refuses ? new Response('refused by the test', { status: 500 }) : real(url, init)
+      }
+    })
+    const asked = () => page.evaluate(() => window.__copies.asked), refuses = (on) => page.evaluate((on) => { window.__copies.refuses = on }, on)
+    try {
+      for (const pages of [false, true]) {
+        const view = pages ? 'Pages view' : 'continuous view'
+        await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), pages)
+        await settle()
+        const before = await pageParagraphs(page)
+        await refuses(true)
+        for (const key of ['Control+c', 'Control+x']) {
+          await caretToEnd()
+          await emptyClipboard(page)
+          const had = await asked()
+          await page.keyboard.press('Control+a')
+          await page.keyboard.press(key)
+          await waitFor(`${view}: ${key} asked for`, async () => await asked() > had, 5_000)
+          await page.waitForTimeout(600)
+          await settle()
+          if (await onClipboard() !== 'nothing copied') throw new Error(`${view}: all, ${key} refused: "${await onClipboard()}" on the clipboard`)
+          if (JSON.stringify(await pageParagraphs(page)) !== JSON.stringify(before)) throw new Error(`${view}: ${key} refused: the text changed: ${JSON.stringify((await pageParagraphs(page)).slice(-3))}, not ${JSON.stringify(before.slice(-3))}`)
+        }
+        await refuses(false)
+        // selected, a format, and the selection let go again: the copy has nothing in its turn
+        for (const key of ['Control+c', 'Control+x']) {
+          await caretToEnd()
+          await emptyClipboard(page)
+          for (const one of ['Shift+Home', 'Control+b', 'ArrowLeft', key]) await page.keyboard.press(one)
+          await page.waitForTimeout(700)
+          await settle()
+          if (await onClipboard() !== 'nothing copied') throw new Error(`${view}: ${key} of nothing: "${await onClipboard()}" on the clipboard`)
+          await page.keyboard.press('Control+z')
+          await settle()
+        }
+        // the whole copied, a paste at once behind it
+        await emptyClipboard(page)
+        const lines = await count()
+        await page.keyboard.press('Control+a')
+        for (const key of ['Control+c', 'Control+End', 'Enter', 'Control+v']) await page.keyboard.press(key)
+        await waitFor(`${view}: the whole pasted`, async () => await count() === 2 * lines && (await pageParagraphs(page)).at(-1) === before.at(-1), 15_000).catch(async (e) => { throw new Error(`${e.message}: ${await count()} lines of ${lines}, ${JSON.stringify((await pageParagraphs(page)).slice(-3))}`) })
+        await pasteDone(`${view}: the whole`)
+        for (let i = 0; i < 5 && await count() !== lines; i++) { await page.keyboard.press('Control+z'); await settle() }
+        if (await count() !== lines) throw new Error(`${view}: undone: ${await count()} lines, not ${lines}`)
+      }
+    } finally {
+      await page.evaluate(() => { window.fetch = window.__realFetch; window.__fastDocViewTest.setPagesView(false) })
+      consoleErrors.splice(errorsBefore, consoleErrors.length - errorsBefore, ...consoleErrors.slice(errorsBefore).filter((e) => !e.includes("'fastDocViewSelectionCopy' failed")))
+      await settle()
+    }
+    return 'both views'
+  })
+
   await check('notebook: rich paste from a web page (divs, <br>, bold by CSS)', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')

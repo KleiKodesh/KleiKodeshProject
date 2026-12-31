@@ -695,6 +695,18 @@ it('a copy that waits behind a caret still landing: a paste pressed behind it is
   expect([await next, comingNow(), t.written]).toEqual([COPIED, null, ['copied']])
 })
 
+for (const type of ['copy', 'cut'] as const) it(`all selected and a ${type} the service refuses: the clipboard as it was, told, nothing deleted; a paste behind it takes what is there`, async () => {
+  const t = setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two']), put: Record<string, string> = {}
+  t.session.selectionCopy.mockRejectedValue(new Error('refused'))
+  t.editor.selectAll()
+  t.host.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clipboardData: { setData: (kind: string, text: string) => { put[kind] = text } } }))
+  const coming = comingNow()
+  expect([put, coming !== null]).toEqual([{}, true])
+  await t.settled()
+  expect([await coming, comingNow(), t.written, t.edits]).toEqual([null, null, [], []])
+  expect(showToast).toHaveBeenCalledTimes(1)
+})
+
 it('two copies one behind the other, the second of nothing: the first is on the clipboard, and what a paste behind both takes', async () => {
   const t = setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
   t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
