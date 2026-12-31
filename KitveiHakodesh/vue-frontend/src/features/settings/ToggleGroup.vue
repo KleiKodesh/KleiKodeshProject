@@ -122,6 +122,14 @@ function flip() {
   max-width: 100%;
   gap: 4px;
 }
+/* Narrow settings page (side panel, small window): chips that do not fit go to the next line,
+   each at its own width, instead of being cut off at the page's edge. */
+@container settings-page (max-width: 800px) {
+  .segmented {
+    display: flex;
+    flex-wrap: wrap;
+  }
+}
 /* The full-text search options look (screenshot reference): soft grey chips with no border,
    the chosen one solid accent with white text. */
 .segment {
