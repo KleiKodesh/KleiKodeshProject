@@ -16,13 +16,13 @@ export function useFastDocViewMovesInTurn({
   options, fastDocument, host, hostWindow, caretState, kindAt, count, blockElement, elementShowing, selectionPlaces, documentEnd, placeOfEdge, elementOfHtml,
   textOfCaretBlock, sendTyping, textKnownHere, queue, placeCaretWhenDrawn, caretSoon, waiting, selectionMade, caretOutOfBodyMarkup, caretOutOfLabel, selectionRests, inputs,
   modelCaretFor, modelSelectionFor, modelRangeFor, inOrder, isBefore, caretMoves, leftAt, leaveAt, leftPlaces, selectionIsDrawn, isSelectedBackward, run, isRtlAt,
-  lockedAtCaret, caretStepHere, wordMoveHere, cellMoveHere, lineMoveHere, pageMoveHere, pageLines, compositionStart, isSavedWord,
+  lockedAtCaret, caretStepHere, wordMoveHere, cellMoveHere, lineMoveHere, pageMoveHere, pageLines, isSavedWord,
 }: Pick<EditorFunctions,
   'options' | 'fastDocument' | 'host' | 'hostWindow' | 'caretState' | 'kindAt' | 'count' | 'blockElement' | 'elementShowing' | 'selectionPlaces' | 'documentEnd' |
   'placeOfEdge' | 'elementOfHtml' | 'textOfCaretBlock' | 'sendTyping' | 'textKnownHere' | 'queue' | 'placeCaretWhenDrawn' | 'caretSoon' | 'waiting' | 'selectionMade' |
   'caretOutOfBodyMarkup' | 'caretOutOfLabel' | 'selectionRests' | 'inputs' | 'modelCaretFor' | 'modelSelectionFor' | 'modelRangeFor' | 'inOrder' | 'isBefore' | 'caretMoves' |
   'leftAt' | 'leaveAt' | 'leftPlaces' | 'selectionIsDrawn' | 'isSelectedBackward' | 'run' | 'isRtlAt' | 'lockedAtCaret' | 'caretStepHere' | 'wordMoveHere' | 'cellMoveHere' |
-  'lineMoveHere' | 'pageMoveHere' | 'pageLines' | 'compositionStart' | 'isSavedWord'>) {
+  'lineMoveHere' | 'pageMoveHere' | 'pageLines' | 'isSavedWord'>) {
   /**
    * A move from a selection whose ends may not be drawn (VS Code cursorMoveOperations.ts): Left / Right end at its start or its end (moveLeft, moveRight), by the direction of the paragraph its
    * caret is in (cursorMoveCommands.ts _moveLeft, _moveRight: getTextDirection of the cursor's line); Up goes from its start and Down from its end (moveUp, moveDown), the others from the caret. Not the
@@ -208,8 +208,8 @@ export function useFastDocViewMovesInTurn({
       caretState.virtual = null
       selectionMade.value = null
       // a word begun behind the move, before it was made: it goes here
-      const at = compositionStart()?.behind === movesBefore && !isSavedWord(compositionStart()!) ? modelRangeFor(movesBefore) : null
-      if (at) Object.assign(compositionStart()!, { places: [{ ...at[0] }, { ...at[1] }], selected: null })
+      const at = caretState.compositionStart?.behind === movesBefore && !isSavedWord(caretState.compositionStart) ? modelRangeFor(movesBefore) : null
+      if (at) Object.assign(caretState.compositionStart!, { places: [{ ...at[0] }, { ...at[1] }], selected: null })
     }
     const place = range && modelMove(move, range, from!)
     if (place) {

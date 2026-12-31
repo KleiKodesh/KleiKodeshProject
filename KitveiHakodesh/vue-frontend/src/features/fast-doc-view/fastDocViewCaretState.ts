@@ -1,4 +1,5 @@
-import type { FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditPlaces, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import type { ModelComposition } from './fastDocViewEditorParts'
 import type { DrawnText } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewSplice } from './fastDocViewTextChange'
 
@@ -47,6 +48,21 @@ export interface CaretState {
   typedCaret: Place | null
   /** The typing sent last: a key that goes on from there continues its undo step. */
   lastTyping: { block: number; kind: TypingKind; caret: number; endsWithSpace: boolean } | null
+  /**
+   * The typing not sent: its paragraph, its text as the file has it, and `text`: the paragraph with every key typed so far
+   * applied, at the key's beforeinput (VS Code's cursor `type()` edits the model at the key; the view only draws it). What
+   * is sent is this text, never read back from the DOM: a Pages relayout may redraw or swap the block's copy mid-typing.
+   * `over`: the selection its first key replaced; every key after it is typed on behind that place.
+   */
+  typing: { block: number; sentText: string; text: string; kind: TypingKind; continuesUndoStep: boolean; opens: number; checkDrawn?: boolean; caret?: number; over?: { offset: number; length: number; pointIsStart?: true }; sides?: FastDocViewEditPlaces } | null
+
+  /** The text root the page's last key was typed into (kept when a redraw takes it out: the Pages view may put it back), and its block. */
+  lastTypedInto: HTMLElement | null
+
+  lastTypedBlock: number
+
+  /** The word an IME composes now. */
+  compositionStart: ModelComposition | null
   /** Where the last queued input left the model's caret (null: unknown); the next queued key is typed there. */
   modelCaret: Place | null
   /**
@@ -92,6 +108,6 @@ export interface CaretState {
   userActs: number
 }
 export const newCaretState = (): CaretState => ({
-  lastCaret: null, typedCaret: null, lastTyping: null, modelCaret: null, modelCaretMoves: 0, modelTypedTo: null, virtual: null, isUsersSelection: false, isParagraphClicked: false,
+  lastCaret: null, typedCaret: null, lastTyping: null, typing: null, compositionStart: null, lastTypedInto: null, lastTypedBlock: -1, modelCaret: null, modelCaretMoves: 0, modelTypedTo: null, virtual: null, isUsersSelection: false, isParagraphClicked: false,
   isCaretPut: false, isAwayAtFocus: false, awaitingCaret: 0, landing: null, composedRoot: null, caretFormat: null, isHeldOff: false, userActs: 0,
 })

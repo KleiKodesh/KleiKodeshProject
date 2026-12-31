@@ -2,7 +2,7 @@
 import type { Place } from './fastDocViewCaretState'
 import { drawnTextBeside } from '@/features/notebooks/notebookDomText'
 import { type FastDocViewEditPlaces, type FastDocViewEditResult, FAST_DOC_VIEW_DOCUMENT_EDGE } from '@/webview-host/notebooksApi'
-import { ALL_PLACES } from './fastDocViewEditorParts'
+import { ALL_PLACES, type ModelComposition, type WaitingRange } from './fastDocViewEditorParts'
 
 /** A block whose text is typed in: a paragraph, or a table (its cells' paragraphs, notebookDomText). */
 export const isTextKind = (kind: string | undefined) => kind === 'paragraph' || kind === 'table'
@@ -49,3 +49,6 @@ export async function whereItIs<T>(place: Place, read: (block: number) => Promis
 /** The two sides of a page number (no text in the drawing) are two places, when both are known. */
 export const samePlace = (a: Place, b: Place) => a.block === b.block && a.offset === b.offset && a.within === b.within
   && ((a.places ?? 0) === (b.places ?? 0) || a.places === ALL_PLACES || b.places === ALL_PLACES) && (a.fields === undefined || b.fields === undefined || a.fields === b.fields)
+export const isWord = (waited: WaitingRange): waited is ModelComposition => 'behind' in waited
+/** A save has put a part of the word in the file: `places` is where. */
+export const isSavedWord = (waited: WaitingRange): waited is ModelComposition & { places: [Place, Place]; saved: string } => isWord(waited) && waited.saved !== undefined && !!waited.places

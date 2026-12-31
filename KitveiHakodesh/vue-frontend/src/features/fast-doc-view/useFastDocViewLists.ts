@@ -10,12 +10,12 @@ import { UNLABELLED_ITEM_ATTRIBUTE, domText } from '@/features/notebooks/noteboo
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
 export function useFastDocViewLists({
-  session, fastDocument, hostWindow, caretState, nextFrame, kindAt, blockElement, opensNow, opensOf, previousParagraph, formatRefusal, rangeOf, typing, textKnownHere,
+  session, fastDocument, hostWindow, caretState, nextFrame, kindAt, blockElement, opensNow, opensOf, previousParagraph, formatRefusal, rangeOf, textKnownHere,
   viewSent, bringIn, editHere, waiting, replace, replaceLines, follow, commandRangeOf, modelRangeFor, caretMoves, leftPlaces, run, stepCell, captureSelection, inTurn,
   drawingsOf, restoreSelection, formatPlaces, caretFormatAt, caretFormatFields,
 }: Pick<EditorFunctions,
   'session' | 'fastDocument' | 'hostWindow' | 'caretState' | 'nextFrame' | 'kindAt' | 'blockElement' | 'opensNow' | 'opensOf' | 'previousParagraph' | 'formatRefusal' |
-  'rangeOf' | 'typing' | 'textKnownHere' | 'viewSent' | 'bringIn' | 'editHere' | 'waiting' | 'replace' | 'replaceLines' | 'follow' | 'commandRangeOf' | 'modelRangeFor' |
+  'rangeOf' | 'textKnownHere' | 'viewSent' | 'bringIn' | 'editHere' | 'waiting' | 'replace' | 'replaceLines' | 'follow' | 'commandRangeOf' | 'modelRangeFor' |
   'caretMoves' | 'leftPlaces' | 'run' | 'stepCell' | 'captureSelection' | 'inTurn' | 'drawingsOf' | 'restoreSelection' | 'formatPlaces' | 'caretFormatAt' |
   'caretFormatFields'>) {
   /** Paragraph `block` is a list item (asked from the service: only on a key that may act on the item). */
@@ -170,7 +170,7 @@ export function useFastDocViewLists({
     if (!isAtStart(at) || (type !== 'insertParagraph' && type !== 'deleteContentBackward' && type !== 'deleteWordBackward')) return false
     const element = blockElement(at.block)
     if (!element || !(element.querySelector(`.list-marker, [${UNLABELLED_ITEM_ATTRIBUTE}]`) || isEmptySectionEnd(element))) return false
-    const typed = typing()
+    const typed = caretState.typing
     return type !== 'insertParagraph' || ((typed?.block === at.block ? typed.text : textKnownHere(at.block) ?? domText(element)) === '' && showsOnlyItsLabel(element))
   }
 

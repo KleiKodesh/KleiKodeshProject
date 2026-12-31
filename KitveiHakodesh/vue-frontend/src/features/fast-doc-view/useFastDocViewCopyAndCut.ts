@@ -15,12 +15,12 @@ import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
 export function useFastDocViewCopyAndCut({
   session, host, hostWindow, caretState, kindAt, blockElement, selectionPlaces, opensNow, isWholeDocument, opensOf, refusals, unlessRefused, isNothing, ofSelected,
-  isEmptyRange, copyEnds, checkRange, rangeOf, splices, typing, sendTyping, takeBackTyping, takeBackDelete, drawnTextKnown, isSelectionOverRows, typeInPage, startPending,
+  isEmptyRange, copyEnds, checkRange, rangeOf, splices, sendTyping, takeBackTyping, takeBackDelete, drawnTextKnown, isSelectionOverRows, typeInPage, startPending,
   replay, queue, movesPressed, editHere, waiting, structureInPage, deleteLookInPage, cells, placeCaret, placesNow, isEmptiedAt, caretOf, caretMoves, leftAt, leftPlaces, run,
   readInTurn, readFromDrawing, editsOver, isFollowed, isLostRange, rangeInTurn, isSelectionToCome, isLeftLost, replacingAction, windowPresses, givesFocusBack, selectTarget,
 }: Pick<EditorFunctions,
   'session' | 'host' | 'hostWindow' | 'caretState' | 'kindAt' | 'blockElement' | 'selectionPlaces' | 'opensNow' | 'isWholeDocument' | 'opensOf' | 'refusals' |
-  'unlessRefused' | 'isNothing' | 'ofSelected' | 'isEmptyRange' | 'copyEnds' | 'checkRange' | 'rangeOf' | 'splices' | 'typing' | 'sendTyping' | 'takeBackTyping' |
+  'unlessRefused' | 'isNothing' | 'ofSelected' | 'isEmptyRange' | 'copyEnds' | 'checkRange' | 'rangeOf' | 'splices' | 'sendTyping' | 'takeBackTyping' |
   'takeBackDelete' | 'drawnTextKnown' | 'isSelectionOverRows' | 'typeInPage' | 'startPending' | 'replay' | 'queue' | 'movesPressed' | 'editHere' | 'waiting' |
   'structureInPage' | 'deleteLookInPage' | 'cells' | 'placeCaret' | 'placesNow' | 'isEmptiedAt' | 'caretOf' | 'caretMoves' | 'leftAt' | 'leftPlaces' | 'run' | 'readInTurn' |
   'readFromDrawing' | 'editsOver' | 'isFollowed' | 'isLostRange' | 'rangeInTurn' | 'isSelectionToCome' | 'isLeftLost' | 'replacingAction' | 'windowPresses' |
@@ -110,7 +110,7 @@ export function useFastDocViewCopyAndCut({
     const isPlainEnd = (place: Place) => {
       const element = blockElement(place.block), text = place.isDocumentEdge || place.isLost ? null : drawnTextKnown(place.block)
       const read = element && text !== null ? readDrawing(element) : null
-      const typed = typing()
+      const typed = caretState.typing
       return !!read && readsAs(read, typed?.block === place.block ? typed.text : text!) && !read.some((pieces) => pieces.some((piece) => piece.part === 'field'))
     }
     if (selected || !places || acts !== undefined || !places.every(isPlainEnd)) return false

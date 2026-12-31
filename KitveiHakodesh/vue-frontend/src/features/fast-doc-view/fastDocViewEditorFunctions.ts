@@ -1,13 +1,14 @@
 import type { FastDocViewEditingSession, FastDocViewBeforeEdit } from './fastDocViewEditing'
 import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat, TypedTextFields, CapturedSelection, EditorOptions, FastDocViewReplayedInput, EditTurn, LeftRange, ModelComposition, RunningInput, UndrawnRow, CapturedCut } from './fastDocViewEditorParts'
 import type { HostWindow } from '@/composables/detachedWindow/hostWindow'
-import type { Place, CaretState, VirtualSelection, TypingKind, CaretFormat, Edge } from './fastDocViewCaretState'
-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewEditPlaces, FastDocViewPastedParagraph, FastDocViewSelectionSides, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import type { Place, CaretState, VirtualSelection, CaretFormat, Edge } from './fastDocViewCaretState'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewPastedParagraph, FastDocViewEditPlaces, FastDocViewSelectionSides, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import type { Ref, ShallowRef } from 'vue'
 import type { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import type { CellMove, CellStep, DrawnPosition } from './useFastDocViewCellSelection'
 import type { SentFormat, SentPlace, PendingFormat } from './sentFormats'
 import type { ClipboardWriting } from './fastDocViewClipboardWriting'
+import type { FastDocViewTextChange } from './fastDocViewTextChange'
 
 /**
  * What the editor's parts take of it and of each other (useFastDocViewEditor.ts makes them and hands each what it names): by the names they have where they are made, where they are described
@@ -40,7 +41,6 @@ export interface EditorFunctions {
   opensOf: (selected: VirtualSelection | null) => number
   formatRefusal: (error: unknown, message?: "refused" | "refusedTable" | "refusedInsertTable") => string | null
   rangeOf: (snapshot: VirtualSelection | null) => Promise<[Place, Place] | null>
-  typing: () => { block: number; sentText: string; text: string; kind: TypingKind; continuesUndoStep: boolean; opens: number; checkDrawn?: boolean; caret?: number; over?: { offset: number; length: number; pointIsStart?: true; }; sides?: FastDocViewEditPlaces; } | null
   textKnownHere: (block: number) => string | undefined
   viewSent: () => number
   bringIn: (index: number, offset?: number) => void
@@ -151,7 +151,6 @@ export interface EditorFunctions {
   lineMoveHere: (down: boolean, extend: boolean) => "moved" | "waiting" | false
   pageMoveHere: (down: boolean, extend: boolean, lines: number, left?: { top: number; x: number; place: number; }) => boolean
   pageLines: () => number
-  compositionStart: () => ModelComposition | null
   isSavedWord: (waited: WaitingRange) => waited is ModelComposition & { places: [Place, Place]; saved: string }
   isOfThisFile: (target: CapturedSelection) => boolean
   selectVirtual: (start: Edge, end: Edge, draw: (selection: Selection, root: HTMLElement) => void, opens?: number, isBackward?: boolean) => void
@@ -180,4 +179,18 @@ export interface EditorFunctions {
   holdWord: (word: ModelComposition) => () => void
   putWord: (word: ModelComposition, text: string, isEnded: boolean, typedAt: Place | null, put: (start: Place, end: Place, fields: TypedTextFields) => Promise<Place>) => Promise<Place | null>
   cutRange: (cut: CapturedCut, check: (start: Place, end: Place) => Promise<[Place, Place]>, written?: () => void) => Promise<Place | null>
+  composeBox: () => HTMLElement | null
+  compositionDropped: () => void
+  noteRefused: () => void
+  redrawnRoots: WeakSet<Element>
+  readsToAsk: () => number
+  canUndo: Ref<boolean | null, boolean | null>
+  canRedo: Ref<boolean | null, boolean | null>
+  undoUnknown: () => void
+  typedInRow: (block: number, shown: string, change: FastDocViewTextChange) => void
+  viaModel: { keysViaModel: number; refusedBecause: string }
+  takeBackSplit: TakeBack
+  takeBackJoin: ({ offset, places }: Place, next: string, between: number) => TakeBack
+  drawnEditFailed: (error: unknown, count?: number) => void
+  drawnParagraphText: (block: number) => string | null
 }
