@@ -218,7 +218,7 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
     await page.waitForTimeout(way.startsWith('answered late') ? 900 : 80)      // (a letter the page drew is on its way with nothing waiting)
     await idle()
     if (way.startsWith('answered late')) await page.evaluate(() => { window.fetch = window.__keysFetch })
-    return page.evaluate(async ({ block, was, isCells }) => {
+    const read = () => page.evaluate(async ({ block, was, isCells }) => {
       const rig = window.__keysRig, hook = window.__fastDocViewTest, texts = [], html = []
       const end = block + 2 + hook.state().blockCount - was
       for (let i = block - 1; i < end; i++) {
@@ -240,6 +240,10 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
         told: [...document.querySelectorAll('.toast')].map((one) => one.innerText),
       }
     }, { block, was: count, isCells: !!cells })
+    // (a letter the page drew itself is sent a moment later, with nothing waiting)
+    let there = await read()
+    for (let tries = 0; tries < 12 && there.texts.some((text) => text.startsWith('[the page shows')); tries++) { await page.waitForTimeout(100); there = await read() }
+    return there
   }
 
   // from the end of the document: an Enter gives the paragraphs behind it other numbers

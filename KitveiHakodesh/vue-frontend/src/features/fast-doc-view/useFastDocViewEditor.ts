@@ -4827,7 +4827,7 @@ export function useFastDocViewEditor(options: {
     if (isSelectionToCome()) {
       const copy = copyComes()
       queue({ type: 'action', data: null, cut: 'inTurn', refusals, onTaken: () => copy.isWritten(null), action: () => {
-        const cut = captureSelection(true)
+        const cut = isLeftLost() ? null : captureSelection(true)
         if (cut) make({ ...cut, copy })
         else copy.isWritten(null)
       } })
@@ -5161,12 +5161,18 @@ export function useFastDocViewEditor(options: {
     const isSince = ({ moves }: { moves?: number }) => moves === caretMoves
     return !replay.typingNow && (startPending || !!landingPlace() || replay.some(isSince) || [...movingInputs].some(isSince))
   }
+  /** The user has moved on since it was pressed, and where it was pressed is not known (a line's move with Shift behind an edit, before a click): not made, and told. */
+  function isLeftLost(): boolean {
+    if (leftPlaces()?.some(({ isLost }) => isLost === true) !== true) return false
+    noteKeyLost(false)
+    return true
+  }
   /**
    * A command on what is selected, in its turn after the inputs that may move the selection: it reads the selection, and how it looks, then. Nothing of the kind waits: now, in the key
    * (formats do not: a second one goes over the same letters). VS Code runs a command on the model's cursor, moved by the command before it (cursor.ts _executeEditOperation: getSelections, then _interpretCommandResult: setSelections, in the key).
    */
   function commandInTurn(command: () => void): void {
-    if (isSelectionToCome()) queue({ type: 'action', data: null, action: command, refusals, isRepeat: isKeyRepeat })      // (the text of an edit before it changed meanwhile: not made and told, as a cut: what is selected then is not what was meant)
+    if (isSelectionToCome()) queue({ type: 'action', data: null, action: () => { if (!isLeftLost()) command() }, refusals, isRepeat: isKeyRepeat })      // (the text of an edit before it changed meanwhile: not made and told, as a cut: what is selected then is not what was meant)
     else command()
   }
 
@@ -5269,11 +5275,19 @@ export function useFastDocViewEditor(options: {
   function moveInTurn(move: NonNullable<ReturnType<typeof caretMoveOf>>, movesBefore: number): void {
     const left = leftPlaces(movesBefore)
     if (left) {      // the user has moved the caret since: only the keys after this move go by it
-      const caret = left[leftAt.get(movesBefore)!.isBackward ? 0 : 1]
+      const isBackward = leftAt.get(movesBefore)!.isBackward, caret = left[isBackward ? 0 : 1], from = left[isBackward ? 1 : 0]
       run(async () => {
         const { block } = caret
         for (const beside of [block - 1, block, block + 1])
           if (beside >= 0 && beside < count() && isTextKind(kindAt(beside)) && textKnownHere(beside) === undefined) await textOfCaretBlock(beside)
+        if (move.alter === 'extend') {      // (the selection's start stays: cursorCommon.ts SingleCursorState.move)
+          const to = caret.isLost || from.isLost ? null : modelMove({ ...move, alter: 'move' }, [caret, caret], caret)
+          // (over a table's cells, or out of its table, the keys select cells: not told by the text alone)
+          const isPlain = !!to && [from, caret, to].every(({ block }) => kindAt(block) !== 'table' || block === from.block)
+            && (kindAt(from.block) !== 'table' || !crossesCellParagraph((textKnownHere(from.block) ?? CELL_MARK).slice(Math.min(from.offset, to.offset), Math.max(from.offset, to.offset))))
+          leaveAt(movesBefore, isPlain ? inOrder(from, to!) : null, isPlain && isBefore(to!, from))
+          return null
+        }
         const place = caret.isLost ? null : modelMove(move, left, caret)
         leaveAt(movesBefore, place && [place, place])
         return null
