@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url'
 import { readDocx, writeDocxParts } from './docx-files.mjs'
 import { inWindowOfApp } from './windows-of-app.mjs'
 
-const NOT_WRITTEN = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'i18n', 'locales', 'he', 'notebooks.json'), 'utf8')).changedMeanwhile
+const textsOf = (name) => JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'i18n', 'locales', 'he', name), 'utf8'))
+const NOT_WRITTEN = textsOf('notebooks.json').changedMeanwhile, SAVE_AS = textsOf('fastDocView.json').saveFile.saveAs
 const WAS = ['alfa', 'beta', 'gama one', 'delta two', 'same', 'same', 'zeta'], AT = 3
 /** `at`: the caret's paragraph and letters before it; `now`: the file after the other program; `right`: the file after Q and R; null: they are in no paragraph, and told. */
 /** What was done before, and the letters' time apart. `unsaved`: a letter typed in the first paragraph, not saved: asked at Ctrl+S, the file's version taken. */
@@ -204,11 +205,15 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
     { name: 'a letter', keys: ['Q'], right: ['Qdelta two'] }, { name: 'two letters', keys: ['Q', 'R'], right: ['QRdelta two'] }, { name: 'a letter, an arrow, a letter', keys: ['Q', 'ArrowRight', 'R'], right: ['QdRelta two'] },
     { name: 'Enter and a letter', keys: ['Enter', 'Q'], right: ['', 'Qdelta two'] }, { name: 'a letter selected, bold', keys: ['Shift+ArrowRight', 'Control+b'], right: ['delta two'], isBold: true },
   ]
+  /** From here on a paragraph's text comes after `__slowText` ms; `__asked`: how many were asked for. */
+  const slowTexts = () => page.evaluate(() => {
+    if (window.__slowText !== undefined) return
+    window.__slowText = 0
+    const real = window.fetch, asks = (body) => { try { return new TextDecoder('latin1').decode(body).includes('fastDocViewParagraphText') } catch { return false } }
+    window.fetch = async (input, init) => { if (window.__slowText && asks(init?.body)) { window.__asked++; await new Promise((go) => setTimeout(go, window.__slowText)) } return real(input, init) }
+  })
   await check('file changed: Ctrl+S behind keys that wait for the paragraph\'s text', async () => {
-    await page.evaluate(() => {
-      const real = window.fetch, asks = (body) => { try { return new TextDecoder('latin1').decode(body).includes('fastDocViewParagraphText') } catch { return false } }
-      window.fetch = async (input, init) => { if (window.__slowText && asks(init?.body)) { window.__asked++; await new Promise((go) => setTimeout(go, window.__slowText)) } return real(input, init) }
-    })
+    await slowTexts()
     const wrong = []
     for (const pages of [false, true]) for (const [index, { name, keys, right, isBold }] of BEHIND.entries()) {
       const file = path.join(root, `file-saved-${pages ? 'pages' : 'flow'}-${index}.docx`)
@@ -238,6 +243,69 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
     if (wrong.length) throw new Error(wrong.join('; '))
     return `${2 * BEHIND.length} of them`
   }, 170_000)
+
+  // the same letter in ANOTHER window of the document: the save asked for here holds it too (VS Code: one model for all its editors)
+  for (const isSaveAs of [false, true]) await check(`file changed: ${isSaveAs ? 'Save As' : 'Ctrl+S'} here, a letter in another window waits for its paragraph's text: the file written holds it`, async () => {
+    const name = `file-waits-${isSaveAs}`, file = path.join(root, `${name}.docx`), target = isSaveAs ? path.join(root, `${name}-new.docx`) : file
+    await slowTexts()
+    write(file, WAS)
+    const open = () => page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); return window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p, windowKey: '' }).id }, file)
+    const edited = async () => {
+      const button = page.locator('[data-test="edit-file-enable"]:visible'), text = page.locator('[contenteditable="true"]:visible [data-fast-doc-view-text-root]')
+      await button.or(text).first().waitFor({ timeout: 60_000 })      // (open for editing in the other window, it may come so here)
+      if (await button.count()) await button.click({ timeout: 60_000 })
+      await waitFor('its text to edit', async () => (await state())?.isIndexComplete && (await state()).editorIdle === true, 60_000)
+      await isDrawn()
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+      await page.locator('[data-index="0"]:visible [data-fast-doc-view-text-root]').first().waitFor()
+    }
+    const theirs = await open()
+    await edited()
+    await page.evaluate((id) => window.__khTest.tabStore.moveTabToWindow(id, null), theirs)
+    try {
+      await inWindowOfApp({ connectAgain, waitFor }, 'the other window', `() => document.title.includes('${name}') && !!document.querySelector('[contenteditable="true"] [data-index="0"] [data-fast-doc-view-text-root]')`, async (other) => {
+        await open()
+        await edited()
+        await page.locator('[data-index="0"]:visible [data-fast-doc-view-text-root]').first().click({ position: { x: 1, y: 5 } })
+        await page.keyboard.press('Home')
+        await page.keyboard.press('R')
+        await waitFor('the letter here made', async () => { const one = await state(); return one?.editorIdle === true && one.isSaved === false }, 15_000)
+        await page.waitForTimeout(700)
+        await page.evaluate((picked) => {
+          window.__asked = 0
+          window.__slowText = 3000
+          const real = window.__webviewAction
+          window.__webviewAction = (action, args) => action === 'pickDocxSavePath' ? Promise.resolve({ filePath: picked }) : real(action, args)
+          window.__realAction = real
+        }, target)
+        await other.bringToFront()
+        await other.locator(`[data-index="${AT}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 1, y: 5 } })
+        await other.keyboard.press('Q')
+        await page.bringToFront()
+        if (isSaveAs) {
+          await page.locator('[data-test="ribbon-tab-file"]:visible').click({ timeout: 15_000 })
+          await page.getByText(SAVE_AS, { exact: true }).last().click({ timeout: 10_000 })
+        } else await page.keyboard.press('Control+s')
+        let inFile = []
+        await waitFor('the save', async () => { try { inFile = readDocx(target).paragraphs } catch { return false } return inFile[0] === 'Ralfa' }, 20_000, 50)
+        if (await page.evaluate(() => window.__asked) === 0) throw new Error('no text was asked for, nothing waited')
+        if (inFile[AT] !== 'Qdelta two') throw new Error(`written without the other window's letter: ${JSON.stringify(inFile)}`)
+        await waitFor('the letter shown there', () => other.evaluate(() => document.body.textContent.includes('Qdelta two')), 10_000)
+        if (isSaveAs) {      // (the old file stays open there with its letters unsaved: saved, or its close asks)
+          await other.bringToFront()
+          await other.keyboard.press('Control+s')
+          await waitFor('the old file saved there', () => { try { return readDocx(file).paragraphs[AT] === 'Qdelta two' } catch { return false } }, 15_000)
+        }
+      })
+    } finally {
+      await page.evaluate((title) => {
+        window.__slowText = 0
+        if (window.__realAction) window.__webviewAction = window.__realAction
+        const { tabStore } = window.__khTest
+        for (const tab of tabStore.tabs.filter((one) => one.title?.includes(title))) tabStore.closeTab(tab.id, false, true)
+      }, name)
+    }
+  }, 90_000)
 
   for (const isTakenBack of [false, true]) await check(`file changed: read in a window of its own, edited in a tab${isTakenBack ? ', a letter taken back before' : ''}: both follow, and our own save is no such change`, async () => {
     const file = path.join(root, `file-changed-two-${isTakenBack}.docx`)

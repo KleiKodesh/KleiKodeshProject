@@ -468,13 +468,12 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * what it had when this was its only view.
    */
   function saveAs(targetPath: string): Promise<void> {
-    for (const view of views) view.beforeRedraw()
-    return whilePending(enqueue(async () => {
+    return whilePending(sendTyped().then(() => enqueue(async () => {
       if (!summary.value) throw new Error('The file is not open.')
       const { value: saved } = await onOpenCopy((id) => fastDocViewSaveEditsAsCopy(id, { targetPath }))
       if (saved.undoDropped) firstView()?.notify('undoDropped')
       savedElsewhere = views.size <= 1
-    }))
+    })))
   }
 
   /** The page goes away (reload, the app closing): saved, or its edits forced to the journal the next open brings back. */
@@ -1149,11 +1148,13 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     })
   }
 
-  /** Ctrl+S: the view sent its typing before this, or `ready` is it on its way. The save counts as asked for from now on. */
-  function save(ready?: Promise<unknown>): Promise<void> {
+  /** Ctrl+S in `view`, which sent its typing before this, or `ready` is it on its way; the other windows' goes in too (VS Code: one model for all its editors). The save counts as asked for from now on. */
+  function save(view: NotebookView, ready?: Promise<unknown>): Promise<void> {
     const count = typed.value
     const queued = () => { sentUpTo(count); return savedInTurn() }
-    return whilePending(ready ? ready.then(queued) : queued())      // nothing to wait for: in the queue at once, before what is asked for next
+    const others = [...views].filter((one) => one !== view)
+    return whilePending(ready || others.length > 0 ? Promise.all([ready, ...others.map(async (one) => one.flush())]).then(queued)
+      : queued())      // nothing to wait for: in the queue at once, before what is asked for next
   }
   const savedInTurn = () => enqueue(async () => { await saveNow() })
 
@@ -1162,8 +1163,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * stays open as it was. Deleted: every view leaves it, and the next one that asks for this notebook starts a new one.
    * Answers the versions kept beside it, newest first: they stay, and the caller tells the user.
    */
-  function remove(permanent: boolean): Promise<string[]> {
-    for (const view of views) view.beforeRedraw()      // typing another window has not sent yet goes first
+  async function remove(permanent: boolean): Promise<string[]> {
+    await sendTyped()      // what waits in another window goes first
     return enqueue(async () => {
       await journalWritten()
       if (!summary.value || !path) return []
@@ -1449,7 +1450,7 @@ export function useNotebookDocument() {
     isSaved: () => shared.value?.isSaved() ?? true,
     /** A replace is asked for and not over: what is asked after it waits. */
     isReplacing: () => shared.value?.isReplacing() ?? false,
-    save: (ready?: Promise<unknown>) => shared.value?.save(ready) ?? Promise.resolve(ready).then(() => {}),
+    save: (ready?: Promise<unknown>) => shared.value?.save(view, ready) ?? Promise.resolve(ready).then(() => {}),
     /** Whether the file holds every edit now. */
     saveHeld: async (ready?: Promise<unknown>) => await (shared.value?.saveHeld(ready) ?? ready) === 'written',
     saveAs: (targetPath: string) => current().saveAs(targetPath),

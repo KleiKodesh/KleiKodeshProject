@@ -122,8 +122,8 @@ Known, a piece of its own: strikethrough, super / subscript, grow / shrink and c
 Open bug, older than this (the reviewer's probe, 2 of 9 rounds, on master too): an undo's caret is put twice, as the page is drawn (`keepCaret`) and again some milliseconds later (`placeCaretWhenDrawn`). A caret put
 between the two with no press or key (as in the table's row above) is lost, and a paste goes to the undo's. VS Code sets the undo's caret in the undo's own call (cursor.ts `onModelContentChanged`, `resultingSelection`).
 
-Open: Ctrl+S (`save`) and Save As (`saveAs`, useNotebookDocument.ts) do not wait for a letter that waits in ANOTHER window of the same document; the file menu's Save does (`sendTyped`). Nothing is lost: the letter stays an
-unsaved edit there. VS Code has one model for all its windows' editors.
+Ctrl+S (`save`), Save As (`saveAs`) and deleting a notebook (`remove`, useNotebookDocument.ts) wait for what waits in the OTHER windows of the same document too, as the file menu's Save does (`sendTyped`); a letter that cannot be
+sent fails the save. VS Code has one model for all its windows' editors.
 
 Open, older: a window that only reads the document in the Pages view does not show what is typed in another window or tab till it is saved (FastDocViewPage.vue makes `useFastDocViewPagedEditing`, which tells the pages of an
 edit, for an edited page alone; read in the continuous view it follows at once). Steps: open a .docx, Pages view, move its tab to a window of its own; open the same file in a tab, press edit, type a letter: the window keeps
