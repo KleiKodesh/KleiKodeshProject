@@ -1,7 +1,8 @@
 /** What the editor's parts (useFastDocViewEditor.ts) share of types and of a few plain values. */
 import type { Ref } from 'vue'
 import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
-import type { FastDocViewEditingSession } from './fastDocViewEditing'
+import type { FastDocViewBeforeEdit, FastDocViewEditingSession } from './fastDocViewEditing'
+import type { FastDocViewSplice, FastDocViewTextChange } from './fastDocViewTextChange'
 import type { ClipboardWriting } from './fastDocViewClipboardWriting'
 import type { CaretFormat, Place, VirtualSelection } from './fastDocViewCaretState'
 import { GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS } from './fastDocViewEditableParts'
@@ -116,3 +117,19 @@ export interface ShownParagraph { block: number; html: string; isListed: boolean
 
 /** Takes back a drawn edit that was not made, in its turn, told where it is by then (FastDocViewDocument.takeBackDrawn); false: not known how. */
 export type TakeBack = (action: FastDocViewEditAction) => boolean
+/**
+ * The edits given to the session whose turn has not come, in order. One rule for every edit, caret and range of this view
+ * (onSpliced), VS Code's: they go through each edit made before them (cursor.ts onModelContentChanged -> cursorCollection.ts
+ * readSelectionFromMarkers). `isShown`: the page shows it already, so what comes after it stands in the text it left (`joinedAt`:
+ * spliceAfter's). `isInRow`: its row shows its text already though its splice is told (a word: the row it was composed in; typing sent before a redraw). `isLost`: its place is not known any more, or both changed the same letters: refused and told. `isAllChanged`: another
+ * view changed the whole content, how is not told; `given`: session.opens when it was given. `moves`: its input's, `word`: the one it puts in, `format`: what the page drew of it.
+ */
+export interface SentEdit { action: FastDocViewEditAction; isShown: boolean; isInRow: boolean; word?: ModelComposition; moves?: number; joinedAt?: Place; isLost: boolean; isAllChanged?: true; given: number; format?: DrawnFormat }
+/** What goes with a drawn edit: done in its turn before it (`beforeEdit`), and told once it is made, or is not (`over`), its turn come or not. */
+export interface EditTurn { beforeEdit: FastDocViewBeforeEdit; over: () => void }
+/**
+ * Paragraphs an own edit changed, till their rows are drawn from the file: a click in one is read in the text its row still shows (`shown`,
+ * of paragraph `was` before `splices`; `block`: its number now; `marks`: how many things with a place and no letter it draws, put in or taken out they change no letter). `root`: that row; one drawn again under another number still shows it.
+ */
+export interface UndrawnRow { root: Element; shown: string; marks: number; was: number; block: number; splices: FastDocViewSplice[]; typed?: FastDocViewTextChange; reading: unknown }
+export type LeftRange = WaitingRange & { places: [Place, Place]; isBackward: boolean }

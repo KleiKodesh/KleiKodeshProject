@@ -1,10 +1,11 @@
 import type { FastDocViewEditingSession, FastDocViewBeforeEdit } from './fastDocViewEditing'
-import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat, TypedTextFields, CapturedSelection, EditorOptions, FastDocViewReplayedInput } from './fastDocViewEditorParts'
+import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat, TypedTextFields, CapturedSelection, EditorOptions, FastDocViewReplayedInput, EditTurn, LeftRange } from './fastDocViewEditorParts'
 import type { HostWindow } from '@/composables/detachedWindow/hostWindow'
 import type { Place, CaretState, VirtualSelection, TypingKind, CaretFormat } from './fastDocViewCaretState'
-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewEditPlaces, FastDocViewPastedParagraph } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewEditPlaces, FastDocViewPastedParagraph, FastDocViewSelectionSides } from '@/webview-host/notebooksApi'
 import type { Ref, ShallowRef } from 'vue'
 import type { FastDocViewInputReplay } from './fastDocViewInputReplay'
+import type { CellMove, CellStep, DrawnPosition } from './useFastDocViewCellSelection'
 
 /**
  * What the editor's parts take of it and of each other (useFastDocViewEditor.ts makes them and hands each what it names): by the names they have where they are made, where they are described
@@ -78,4 +79,42 @@ export interface EditorFunctions {
   inputs: () => Promise<void>
   readInTurn: (work: (asked: () => void) => Promise<void>, at?: WaitingRange, over?: () => void) => void
   rangeInTurn: () => [Place, Place] | null
+  isWholeDocument: (selected: VirtualSelection) => boolean
+  refusals: () => number
+  unlessRefused: (work: () => Promise<Place | null>) => () => Promise<Place | null>
+  isEmptyRange: (start: Place, end: Place) => boolean
+  copyEnds: (start: Place, end: Place) => Promise<{ start: Place; end: Place; sides: FastDocViewSelectionSides; }>
+  splices: () => number
+  sendTyping: (redraw?: boolean, turn?: EditTurn) => void
+  takeBackTyping: (was: string) => TakeBack
+  takeBackDelete: (from: string, to: string) => TakeBack
+  drawnTextKnown: (block: number) => string | null
+  isSelectionOverRows: () => boolean
+  typeInPage: (type: string, text: string, start: Place | null, end: Place | null) => boolean
+  startPending: () => boolean
+  queue: (input: FastDocViewReplayedInput, at?: WaitingRange | null) => void
+  structureInPage: (type: string, start: Place | null, end: Place | null, sent?: number, text?: string, turn?: EditTurn) => boolean
+  deleteLookInPage: (start: Place, end: Place) => boolean
+  cells: { isOverCells: Ref<boolean, boolean>; isOver: () => boolean; isOneCell: () => boolean; putBack: (isCell: boolean) => void; keepEnds: () => boolean; step: (move: CellMove, forward: boolean, x: number | null) => CellStep; textEdge: (end: boolean) => DrawnPosition | null; allStep: () => [DrawnPosition, DrawnPosition] | null; draw: () => void; rowsDrawn: () => number; }
+  isEmptiedAt: (place: Place) => boolean
+  caretOf: (place: Place) => Place
+  leftAt: Map<number, LeftRange>
+  readFromDrawing: (given: WaitingRange) => void
+  editsOver: (start: Place, end: Place) => void
+  isFollowed: () => boolean
+  isLostRange: (given: WaitingRange) => boolean
+  isSelectionToCome: () => boolean
+  isLeftLost: () => boolean
+  replacingAction: (start: Place, end: Place, text: string, given?: TypedTextFields) => FastDocViewEditAction
+  windowPresses: () => number
+  givesFocusBack: (active: Element) => boolean
+  selectTarget: (target: CapturedSelection, range: [Place, Place] | null) => void
+  placeOf: (node: Node, offset: number, keepsDrawing?: boolean) => Place | null
+  insertLines: (start: Place, end: Place, text: string) => Promise<Place>
+  isOverCells: Ref<boolean, boolean>
+  clipboardEnds: (from: Place, to: Place) => ReturnType<(start: Place, end: Place) => Promise<{ start: Place; end: Place; sides: FastDocViewSelectionSides; }>>
+  cutOffsets: (start: Place, end: Place) => { cutOffset: number; cutEndOffset: number; }
+  opensOfRow: (block: number) => number
+  noteKeyLost: (isRepeat: boolean, count?: number) => void
+  virtualToTake: () => VirtualSelection | null
 }
