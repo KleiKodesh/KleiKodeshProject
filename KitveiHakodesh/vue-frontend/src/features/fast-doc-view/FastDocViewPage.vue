@@ -1696,7 +1696,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         documentId: summary?.documentId ?? null,
         blockCount: fastDocument.blockCount.value,
         knownBlockCount: summary?.knownBlockCount ?? 0,
-        isIndexComplete: fastDocument.isIndexComplete.value,
+        isIndexComplete: summary != null && fastDocument.isIndexComplete.value,      // (it starts true: a view chosen before a document is open is overwritten by the look it opens in)
         footnoteCount: summary?.footnoteCount ?? 0,
         endnoteCount: summary?.endnoteCount ?? 0,
         headingCount: fastDocument.headings.value.length,
