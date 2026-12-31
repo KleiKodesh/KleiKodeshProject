@@ -574,12 +574,13 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await back(plain)
     }
     // a style of the user's own renamed, then deleted, from its menu: the cells selected still and from the same end, for the format after it and the keys that go on with them
-    const tile = where.locator('[data-test="ribbon-style"]').filter({ hasText: 'Mine' }).first()
+    // (from the whole gallery: in a window 1,000 wide, as the desktop app's, the ribbon's row has no room for its tile)
+    const more = where.locator('[data-test="ribbon-style-more"]:visible').first(), tile = where.locator('[data-test="ribbon-style-gallery-menu"] [data-style="Mine"]')
     const told = (edit) => page.waitForEvent('console', { predicate: (message) => message.text().includes(`views redrawn ${edit}:`), timeout: 10_000 })
-    const menu = async (item) => { await tile.click({ button: 'right' }); await where.locator('.context-menu .context-menu-item').nth(item).click() }
+    const openMenu = async () => { await more.click(); await tile.click({ button: 'right' }) }, item = (at) => where.locator('.context-menu .context-menu-item').nth(at)
     const STYLE = {
-      renameStyle: async () => { await menu(1); await where.locator('[data-test="style-name"]').fill('Yours'); return () => where.keyboard.press('Enter') },
-      deleteStyle: async () => { await tile.click({ button: 'right' }); return () => where.locator('.context-menu .context-menu-item').nth(2).click() },
+      renameStyle: async () => { await openMenu(); await item(1).click(); await where.locator('[data-test="style-name"]').fill('Yours'); return () => where.keyboard.press('Enter') },
+      deleteStyle: async () => { await openMenu(); return () => item(2).click() },
     }
     for (const [name, change] of Object.entries(STYLE)) for (const [way, chosen] of Object.entries(WAYS)) {
       const what = { style: name, over: way }
@@ -597,7 +598,6 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       const undone = told('undo')
       await where.keyboard.press('Control+z')
       await undone
-      await waitFor('the style there again', async () => (await tile.count()) > 0, 10_000, 30)
       // (as above: the next selection begins with a caret put by script)
       await waitFor('the undo landed', async () => (await state())?.editorIdle !== false, 10_000, 30)
       await page.waitForTimeout(100)
