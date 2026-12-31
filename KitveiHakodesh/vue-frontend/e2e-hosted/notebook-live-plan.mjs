@@ -58,7 +58,7 @@ const SCENARIOS = {
   'keys-in-turn-1': { rig: '--keys-in-turn-1', minutes: 15 },
   'keys-in-turn-2': { rig: '--keys-in-turn-2', minutes: 15 },
   // another program writes the open file while the caret stands in it: typing goes on in the same paragraph, or in none and it is told
-  'file-changed': { rig: '--file-changed', minutes: 8 },
+  'file-changed': { rig: '--file-changed', minutes: 14 },
   // everything selected, then a key that moves the caret, and letters at once or later: at the right end of the document
   'select-all': { rig: '--select-all', minutes: 8 },
   // a paragraph that holds only a picture: letters typed beside it, one after the other, stand in their order

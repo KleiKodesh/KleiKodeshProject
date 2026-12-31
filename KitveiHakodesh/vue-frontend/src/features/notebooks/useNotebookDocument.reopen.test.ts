@@ -21,8 +21,10 @@ vi.mock('@/webview-host/notebooksApi', async (original) => {
       on(id, String(action.action))
       if (!['start', 'flush'].includes(String(action.action))) { service.edits.push(action); service.version++ }
       if (action.action === 'text') { const { block, offset, length, text } = action as { block: number; offset: number; length: number; text: string }; const was = service.texts[block]!; service.texts = service.texts.map((one, index) => index === block ? was.slice(0, offset) + text + was.slice(offset + length) : one) }
+      if (action.action === 'split') { const { block, offset } = action as { block: number; offset: number }; service.texts = service.texts.flatMap((one, index) => index === block ? [one.slice(0, offset), one.slice(offset)] : one) }
       return { fileStamp: action.action === 'start' ? service.stamp : null, blockCount: service.texts.length, version: service.version, caretBlock: -1, hasEdits: service.hasEdits, canUndo: true, canRedo: false, recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
     }),
+    fastDocViewEditHistory: vi.fn(async () => ({ hasEdits: service.hasEdits, canUndo: false, canRedo: false })),
     fastDocViewSaveEdits: vi.fn(async (id: string) => { on(id, 'save'); service.hasEdits = false; return { summary: { documentId: id, blockCount: service.texts.length, version: service.version } } }),
     fastDocViewSelectionCopy: vi.fn(async (id: string) => { on(id, 'selectionCopy'); return { text: `text of ${id}`, html: '<p></p>' } }),
     fastDocViewParagraphText: vi.fn(async (id: string, block: number) => { on(id, 'paragraphText'); const text = service.texts[block]; await service.reading; return text }),
@@ -34,7 +36,11 @@ vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
     const documentId = `copy ${service.open}`
     const summary = { documentId, blockCount: service.texts.length, version: service.version }
     return { documentId, summary, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), tellsChanges: vi.fn(),
-      noteContentChanged: (change: { version: number }) => { summary.version = change.version } }
+      noteContentChanged: (change: { version: number; kind?: string; blockCount?: number; oldLast?: number; newLast?: number }) => {
+        summary.version = change.version
+        if (change.kind === 'all') summary.blockCount = change.blockCount!
+        else if (change.kind === 'blocks') summary.blockCount += change.newLast! - change.oldLast!
+      } }
   }),
 }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: true }) }))
@@ -43,6 +49,7 @@ vi.mock('@/composables/useToast', () => ({ showToast }))
 
 import { useFastDocViewEditor } from '@/features/fast-doc-view/useFastDocViewEditor'
 import { FastDocViewPlaceChanged, FastDocViewTextChanged } from '@/features/fast-doc-view/fastDocViewEditing'
+import { isPutIn } from '@/features/fast-doc-view/fastDocViewReopened'
 import { installTestClipboard } from '@/features/fast-doc-view/testClipboard'
 import { useNotebookDocument } from './useNotebookDocument'
 
@@ -110,8 +117,8 @@ describe('the file opened again with paragraphs more or fewer: what is put in go
   /** The view of the caret's paragraph `block`, as the editor answers: what it was told once the file was open. */
   const standsIn = (t: Awaited<ReturnType<typeof open>>, block: number, typed: string, inFile: string, before: string | null, after: string | null) => {
     const told: unknown[] = []
-    t.notebook.attachDrawer({ shapeOf: () => ({ before: service.texts.length, last: block }), beforeRedraw: () => {}, redrawn: () => {}, flush: async () => {},
-      opensAgain: (opened) => { void opened.then((now) => told.push([...now])); return [{ block, typed, inFile, before, after, count: 3 }] } })
+    t.notebook.attachDrawer({ shapeOf: (action) => ({ before: service.texts.length, last: 'block' in action ? action.block : block }), beforeRedraw: () => {}, redrawn: () => {}, flush: async () => {},
+      opensAgain: (opened) => { void opened.then((now) => told.push([...now].map(([block, { now }]) => [block, now]))); return [{ block, typed, inFile, before, after, count: 3 }] } })
     return told
   }
   it.each([
@@ -135,6 +142,106 @@ describe('the file opened again with paragraphs more or fewer: what is put in go
     expect(made.map((one) => one.status === 'rejected' && one.reason.constructor.name)).toEqual(['FastDocViewPlaceChanged', 'NotebookTypingSkipped'])
     expect([service.texts, told]).toEqual([['one', 'three'], [[[1, null]]]])
   })
+  it.each([
+    ['a paragraph above', ['new', 'one', 'two', 'three'], ['new', 'one', 't', 'wxyo', 'three']], ['one gone above', ['two', 'three'], ['t', 'wxyo', 'three']], ['saved again', ['one', 'two', 'three'], ['one', 't', 'wxyo', 'three']],
+    ['its own words changed', ['one', 'my two', 'three'], ['one', 'my t', 'wxyo', 'three']],
+  ])('an Enter in the caret\'s and two letters behind it, %s: all in there, in order', async (name, now, file) => {
+    const t = await open(`again Enter ${name}`)
+    standsIn(t, 1, 'two', 'two', 'one', 'three')
+    service.newTexts = now
+    savedOutside()
+    t.notebook.drawLocally(1, 1, 2, [[1, 't'], [2, 'wo']])
+    await Promise.all([t.notebook.edit({ action: 'split', block: 1, offset: 1 }, {}), t.notebook.edit(letter(2, 1, 'x'), { text: 'wxo' }), t.notebook.edit(letter(2, 2, 'y'), { text: 'wxyo' })])
+    expect(service.texts).toEqual(file)
+  })
+  it('an Enter the service makes, and lines pasted at the caret, take nothing: they go where the paragraph is now; over letters selected they are not made', async () => {
+    const lines = (endOffset: number) => ({ action: 'replace', block: 1, offset: 1, endBlock: 1, endOffset, lines: ['', ''] as ['', ''] }) as const
+    for (const isOver of [false, true]) {
+      const t = await open(`again lines ${isOver}`)
+      expect(await t.notebook.paragraphText(1)).toBe('two')
+      service.newTexts = ['new', 'one', 'two', 'three']
+      savedOutside()
+      const opens = t.notebook.opens()
+      // (as the editor gives it: not for text of another file)
+      const made = t.notebook.edit(lines(isOver ? 2 : 1), undefined, undefined, () => !isPutIn(lines(isOver ? 2 : 1)) && t.notebook.opens() !== opens ? null : lines(isOver ? 2 : 1))
+      if (isOver) await expect(made).rejects.toThrow(FastDocViewTextChanged)
+      else await made
+      expect(service.edits).toEqual(isOver ? [] : [{ ...lines(1), block: 2, endBlock: 2 }])
+      await stop!()
+      stop = null
+      Object.assign(service, { changed: false, texts: ['one', 'two', 'three'], newTexts: null, edits: [] })
+    }
+  })
+  it('an Enter in a paragraph above the caret\'s, a letter in the caret\'s: there, not in the paragraph before it', async () => {
+    const t = await open('again Enter above')
+    standsIn(t, 2, 'three', 'three', 'two', null)
+    service.newTexts = ['new', 'one', 'two', 'three']
+    savedOutside()
+    t.notebook.drawLocally(0, 1, 2, [[0, 'o'], [1, 'ne']])
+    await Promise.all([t.notebook.edit({ action: 'split', block: 0, offset: 1 }, {}), t.notebook.edit(letter(3, 1, 'x'), { text: 'txhree' })])
+    expect(service.texts).toEqual(['new', 'o', 'ne', 'two', 'txhree'])
+  })
+  it('the same, the Enter another window\'s', async () => {
+    const t = await open('again Enter elsewhere')
+    standsIn(t, 2, 'three', 'three', 'two', null)
+    const other = useNotebookDocument()
+    await other.load({ folder: '', categoryPath: [], title: 'again Enter elsewhere', filePath: 'again Enter elsewhere.docx' })
+    service.newTexts = ['new', 'one', 'two', 'three']
+    savedOutside()
+    other.drawLocally(0, 1, 2, [[0, 'o'], [1, 'ne']])
+    await Promise.all([other.edit({ action: 'split', block: 0, offset: 1 }, {}), t.notebook.edit(letter(2, 1, 'x'), { text: 'txhree' })])
+    expect(service.texts).toEqual(['new', 'o', 'ne', 'two', 'txhree'])
+  })
+  /** The view stands in the paragraph 'three' (or as given), 'new' is put in on top by another program; `other`: another window of the document. */
+  const newOnTop = async (name: string, stand: [number, string, string, string | null, string | null] = [2, 'three', 'three', 'two', null]) => {
+    const t = await open(name), other = useNotebookDocument()
+    standsIn(t, ...stand)
+    await other.load({ folder: '', categoryPath: [], title: name, filePath: `${name}.docx` })
+    service.newTexts = ['new', 'one', 'two', 'three']
+    savedOutside()
+    return { t, other }
+  }
+  const ENTER = { action: 'split', block: 0, offset: 1 } as const, HALVES: [number, string][] = [[0, 'o'], [1, 'ne']]
+  /** Each letter in the paragraph it was typed in, or in none and refused. */
+  const eachInItsOwn = async (edits: Promise<unknown>[], right: string[]) => {
+    const made = await Promise.allSettled(edits)
+    expect(made.map((one) => one.status)).toEqual(edits.map(() => 'fulfilled'))
+    expect(service.texts).toEqual(right)
+  }
+  it('a letter beside the caret\'s paragraph, its number after another window\'s Enter the one the caret\'s had: in its own', async () => {
+    const { t, other } = await newOnTop('again number elsewhere')
+    other.drawLocally(0, 1, 2, HALVES)
+    await eachInItsOwn([other.edit(ENTER, {}), t.notebook.edit(letter(1, 1, 'x'), { text: 'txwo' }, undefined, () => letter(2, 1, 'x'))], ['new', 'o', 'ne', 'txwo', 'three'])
+  })
+  it('the same behind an own Enter, a letter in the caret\'s before it', async () => {
+    const { t } = await newOnTop('again number own')
+    const z = t.notebook.edit(letter(2, 5, 'z'), { text: 'threez' })
+    t.notebook.drawLocally(0, 1, 2, HALVES)
+    await eachInItsOwn([z, t.notebook.edit(ENTER, {}), t.notebook.edit(letter(2, 1, 'x'), { text: 'txwo' })], ['new', 'o', 'ne', 'txwo', 'threez'])
+  })
+  it('two letters in the second half of an own Enter, whose number the caret\'s paragraph had: there', async () => {
+    const { t } = await newOnTop('again number halves', [1, 'two', 'two', 'one', 'three'])
+    const z = t.notebook.edit(letter(1, 3, 'z'), { text: 'twoz' })
+    t.notebook.drawLocally(0, 1, 2, HALVES)
+    await eachInItsOwn([z, t.notebook.edit(ENTER, {}), t.notebook.edit(letter(1, 1, 'x'), { text: 'nxe' }), t.notebook.edit(letter(1, 2, 'y'), { text: 'nxye' })], ['new', 'o', 'nxye', 'twoz', 'three'])
+  })
+  it('two windows type in the same paragraph as the file is opened again: the letters of both', async () => {
+    const { t, other } = await newOnTop('again both')
+    await eachInItsOwn([other.edit(letter(2, 0, 'A'), { text: 'Athree' }), t.notebook.edit(letter(2, 5, 'x'), { text: 'threex' }, undefined, () => letter(2, 6, 'x'))], ['new', 'one', 'two', 'Athreex'])
+  })
+  it('the same, theirs between two of ours', async () => {
+    const { t, other } = await newOnTop('again between')
+    await eachInItsOwn([t.notebook.edit(letter(2, 5, 'x'), { text: 'threex' }), other.edit(letter(2, 0, 'A'), { text: 'Athree' }), t.notebook.edit(letter(2, 6, 'y'), { text: 'threexy' }, undefined, () => letter(2, 7, 'y'))], ['new', 'one', 'two', 'Athreexy'])
+  })
+  it('two equal paragraphs side by side, one gone above and one put in below: not the other twin', async () => {
+    const t = await open('again twins')
+    service.texts = ['one', 'same', 'same', 'three']
+    for (const block of [0, 1, 2, 3]) await t.notebook.paragraphText(block)
+    service.newTexts = ['same', 'same', 'three', 'last']
+    savedOutside()
+    await t.notebook.edit(letter(1, 4, 'x')).catch(() => {})
+    expect([['same', 'same', 'three', 'last'], ['samex', 'same', 'three', 'last']]).toContainEqual(service.texts)
+  })
   /** The service ended with the edit out, and was started again: its journal brings the unsaved edits back, `texts` with them. */
   const startedAnew = (texts: string[]) => { service.hasEdits = service.restarted = true; service.newTexts = texts; savedOutside() }
   it.each([['had it already', 'twxo'], ['had not', 'two']])('the service ended before its answer to a letter, which it %s: the letter is there once, and the next one behind it', async (_, then) => {
@@ -143,6 +250,14 @@ describe('the file opened again with paragraphs more or fewer: what is put in go
     startedAnew(['one', then, 'three'])
     await Promise.all([t.notebook.edit(letter(1, 2, 'x'), { text: 'twxo' }), t.notebook.edit(letter(1, 3, 'y'), { text: 'twxyo' })])
     expect(service.texts).toEqual(['one', 'twxyo', 'three'])
+  })
+  it.each([['had made it', ['one', 't', 'wo', 'three']], ['had not', ['one', 'two', 'three']]])('the service ended before its answer to an Enter, which it %s: it is made once, and the letter goes behind it', async (_, then) => {
+    const t = await open(`anew Enter ${then.length}`)
+    standsIn(t, 1, 'two', 'two', 'one', 'three')
+    startedAnew(then)
+    t.notebook.drawLocally(1, 1, 2, [[1, 't'], [2, 'wo']])
+    await Promise.all([t.notebook.edit({ action: 'split', block: 1, offset: 1 }, {}), t.notebook.edit(letter(2, 1, 'x'), { text: 'wxo' })])
+    expect(service.texts).toEqual(['one', 't', 'wxo', 'three'])
   })
   it('the same in another paragraph than the caret\'s, and for an Enter', async () => {
     const t = await open('anew elsewhere')

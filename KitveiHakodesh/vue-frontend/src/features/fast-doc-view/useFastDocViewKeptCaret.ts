@@ -2,7 +2,7 @@
 import type { Place } from './fastDocViewCaretState'
 import { whereItIs, placeOnly, samePlace } from './fastDocViewPlaces'
 import { caretAfterTextChanges, textChangesBetween, type FastDocViewSplice, movedBlock, textChangeAt, followedPlace } from './fastDocViewTextChange'
-import type { ParagraphBefore, ParagraphsNow } from './fastDocViewReopened'
+import { paragraphNow, type ParagraphBefore, type ParagraphsNow } from './fastDocViewReopened'
 import { domText } from '@/features/notebooks/notebookDomText'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
@@ -14,14 +14,16 @@ export interface FastDocViewKeptCaretFunctions {
   keepCaretBehind: (splice: FastDocViewSplice) => void
   forgetKept: () => void
   caretChanges: () => number
+  asBefore: (places: readonly Place[]) => void
 }
 
 export function useFastDocViewKeptCaret({
-  host, hostWindow, caretState, count, blockElement, selectionPlaces, textOfCaretBlock, viewSent, startPending, pendingInputs, replay, waiting, sentInFlight, textKnownHere,
-  modelCaretFor, modelSelectionFor, modelRangeFor, caretMoves, isInputWaiting, isSelectedBackward, run, drawingsOf, restoreSelection,
+  session, host, hostWindow, caretState, count, blockElement, selectionPlaces, textOfCaretBlock, viewSent, startPending, pendingInputs, replay, making, sentEdits, waiting, sentInFlight,
+  textKnownHere,
+  modelCaretFor, modelSelectionFor, modelRangeFor, opensNow, caretMoves, isInputWaiting, isSelectedBackward, run, drawingsOf, restoreSelection,
 }: Pick<EditorFunctions,
-  'host' | 'hostWindow' | 'caretState' | 'count' | 'blockElement' | 'selectionPlaces' | 'textOfCaretBlock' | 'viewSent' | 'startPending' | 'pendingInputs' | 'replay' |
-  'waiting' | 'sentInFlight' | 'textKnownHere' | 'modelCaretFor' | 'modelSelectionFor' | 'modelRangeFor' | 'caretMoves' | 'isInputWaiting' | 'isSelectedBackward' | 'run' |
+  'session' | 'host' | 'hostWindow' | 'caretState' | 'count' | 'blockElement' | 'selectionPlaces' | 'textOfCaretBlock' | 'viewSent' | 'startPending' | 'pendingInputs' | 'replay' |
+  'making' | 'sentEdits' | 'waiting' | 'sentInFlight' | 'textKnownHere' | 'modelCaretFor' | 'modelSelectionFor' | 'modelRangeFor' | 'opensNow' | 'caretMoves' | 'isInputWaiting' | 'isSelectedBackward' | 'run' |
   'drawingsOf' | 'restoreSelection'>) {
   /** Where a kept place is now, its change found from the texts when it was not told (another view's undo); null: not known. */
   async function placeNow(place: Place): Promise<Place | null> {
@@ -117,21 +119,49 @@ export function useFastDocViewKeptCaret({
     const inFile = sentInFlight.textWithout(block) ?? (caretState.typing?.block === block ? caretState.typing.sentText : typed)
     return { block, typed, inFile, before: block > 0 ? drawn(block - 1) : null, after: block + 1 < count() ? drawn(block + 1) : null, count: count() }
   }
+  /** The paragraphs of the caret, or of what was selected, in the file as it was before it was opened again last. */
+  let before: readonly (ParagraphBefore | null)[] = []
+  /** `places`, read from the rows now: one in a row that shows the file as it was (`opens`) is looked for in its turn when it is in one of those paragraphs. */
+  function asBefore(places: readonly Place[]): void {
+    for (const place of places) {
+      const was = place.opens === undefined ? null : before.find((one) => one?.block === place.block)
+      if (was) Object.assign(place, { opens: undefined, isLost: 'unlessSame', was })
+    }
+  }
   /** The file is opened again: the caret, or what is selected, stays in its paragraph, where that is now; not found there, there is none till the user puts it. Returned: the paragraphs asked for. */
   function keepCaretOverReopening(opened: Promise<ParagraphsNow>): ParagraphBefore[] {
     if (caretState.compositionStart || caretState.virtual || !selectionPlaces()) return []
     const moves = caretMoves(), places = isInputWaiting() ? modelRangeFor(moves) ?? (caretState.lastCaret && [caretState.lastCaret, caretState.lastCaret] as const) : caretState.typedCaret ? [caretState.typedCaret, caretState.typedCaret] as const : selectionPlaces()
     if (!places || places.some(({ isLost }) => isLost)) return []
     const isBackward = !samePlace(...places) && isSelectedBackward(), were = places.map(({ block }) => paragraphBefore(block)), ends = places.map(placeOnly)
+    // An Enter or a join the page drew is still on its way: the file has not these paragraphs yet. They are looked for once it is made, and what is typed there finds them by their text (placeNow)
+    const isAhead = [making(), ...sentEdits].some((one) => one?.isShown && one.action.action !== 'text')
+    // What waits is numbered as the file was: in the caret's paragraph it goes where that is now (`isAhead`: looked for in its turn, settleLost); where any other is nobody knows, and what is to be done there is refused
+    const opensBefore = opensNow()
+    before = were
+    void opened.then((found) => {
+      if (opensNow() === opensBefore) return
+      const places = new Set([...[...waiting].flatMap((one) => [...one.places ?? []]), caretState.modelCaret, caretState.lastCaret, caretState.typedCaret])
+      for (const place of places) if (place) {
+        const was = were.find((one) => one?.block === place.block)
+        if (was && isAhead) { Object.assign(place, { isLost: 'unlessSame', was }); continue }
+        const now = was && found.get(was.block)?.now
+        if (!now || (now.text !== was.inFile && now.text !== was.typed && was.typed !== was.inFile)) { place.isLost = true; continue }
+        place.block = now.block
+        if (now.text !== was.inFile && now.text !== was.typed) place.offset = caretAfterTextChanges(place.offset, textChangesBetween(was.inFile, now.text))
+      }
+    })
     run(async () => {
       const found = await opened
+      await session.settled()      // (what was on its way, another window's too, moves it on)
       if (caretMoves() !== moves) return null
       const now: Place[] = []
       for (const [end, was] of were.entries()) {
-        const block = was && found.get(was.block)?.block
+        const known = was && !isAhead ? found.get(was.block) : undefined
+        const block = was && (known && !known.isCut ? known.now : await paragraphNow(was, count(), textOfCaretBlock))?.block
         const text = typeof block === 'number' ? await textOfCaretBlock(block) : undefined      // (with the letters that were on their way, if they went in)
         if (!was || typeof block !== 'number' || text === undefined) break
-        now.push({ ...ends[end]!, block, offset: Math.min(caretAfterTextChanges(ends[end]!.offset, textChangesBetween(was.typed, text)), text.length), inModel: true })
+        now.push({ ...ends[end]!, opens: undefined, block, offset: Math.min(caretAfterTextChanges(ends[end]!.offset, textChangesBetween(was.typed, text)), text.length), inModel: true })
       }
       if (now.length < 2) {
         for (const { places } of waiting) for (const place of places ?? []) place.isLost = true      // (what was pressed meanwhile: there, too)
@@ -142,8 +172,8 @@ export function useFastDocViewKeptCaret({
       const [start, end] = now as [Place, Place]
       return samePlace(start, end) ? { ...end, isKept: true } : isBackward ? { ...start, from: end, isKept: true } : { ...end, from: start, isKept: true }
     }, true, { places: null, keepsDropped: true })
-    return were.filter((was) => was !== null)
+    return isAhead ? [] : were.filter((was) => was !== null)
   }
 
-  return { keepRenumberedCaret, keepCaretBehind, forgetKept, caretChanges: () => caretChanges, keepCaretOverReopening, placeNow, noCaret }
+  return { keepRenumberedCaret, keepCaretBehind, forgetKept, caretChanges: () => caretChanges, keepCaretOverReopening, placeNow, noCaret, asBefore }
 }

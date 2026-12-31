@@ -27,6 +27,7 @@ import {
   NO_EDIT_HISTORY, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult,
 } from '@/webview-host/notebooksApi'
 import { inCopyEvent } from './fastDocViewClipboardWriting'
+import { isPutIn } from './fastDocViewReopened'
 import { newCaretState, type Edge, type Place, type VirtualSelection } from './fastDocViewCaretState'
 import { placesAt, placesBefore, fieldPartsBefore, crossesCellParagraph, domOffset, domText, readDrawing, rangeFieldBeside, takeOwnLineOfTyped, moveToLineEnd } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
@@ -166,6 +167,8 @@ export function useFastDocViewEditor(options: EditorOptions) {
 
   /** The DOM selection's range as selectionPlaces read it last. */
   let seenRange: Range | null = null
+  /** The editor put the caret there itself, by the file as it is open now (keepCaretOverReopening). */
+  const isWhereLeft = (place: Place) => !!caretState.lastCaret && !caretState.lastCaret.isLost && samePlace(caretState.lastCaret, place)
   /** The selection's two ends. `keepsDrawing`: to be used later, when their rows may be gone (it reads the ends' whole blocks: not at every selectionchange). */
   function selectionPlaces(keepsDrawing = true): [Place, Place] | null {
     const selection = hostWindow.getSelection()
@@ -176,6 +179,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     if (isCaretAway && range.collapsed && range.startContainer === host.value) return null
     isCaretAway = false
     const start = placeOf(range.startContainer, range.startOffset, keepsDrawing && !range.collapsed)
+    if (start) { const opens = opensOfRow(start.block); if (opens !== opensNow() && !isWhereLeft(start)) start.opens = opens }
     if (range.collapsed) return start ? [start, { ...start }] : null      // one place, read once
     const end = placeOf(range.endContainer, range.endOffset, keepsDrawing) ?? (start ? bodyEndBefore(range.endContainer) : null)
     return start && end ? [{ ...start, ...(isSelectedBackward() && { isPoint: true }), ...(cells.isOneCell() && { isCell: true }) }, end] : null
@@ -242,8 +246,8 @@ export function useFastDocViewEditor(options: EditorOptions) {
     host, hostWindow, caretState, isKeyRepeat: () => isKeyRepeat, tellKeysDropped: (...all) => tellKeysDropped(...all),
   })
   let isPlainEnter = false
-  /** The edit takes or changes text that is there: never text of another opening of the file. (What is put in at a caret, the owner checks: useNotebookDocument.ts checkPlace.) */
-  const isForText = (action: FastDocViewEditAction) => 'block' in action && action.action !== 'split' && action.action !== 'insertTable' && action.action !== 'insertNote' && !(action.action === 'text' && action.length === 0 && (action.placesBefore ?? 0) === (action.endPlacesBefore ?? 0))
+  /** The edit takes or changes text that is there: never text of another opening of the file. (What is put in at a caret, the owner checks: fastDocViewReopened.ts placeNow.) */
+  const isForText = (action: FastDocViewEditAction) => 'block' in action && !isPutIn(action)
 
   const {
     documentEnd, placeOfEdge, isNothing, ofSelected, isEmptyRange, nextParagraph, previousParagraph, checkEditable, placeInFile, placeToFormat, placeToLookAt, copyEnds,
@@ -284,10 +288,12 @@ export function useFastDocViewEditor(options: EditorOptions) {
    * `opens`: session.opens when its place was chosen: the file opened again since (another program saved it), it takes no text there.
    */
   function editHere(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown; takeBack?: TakeBack },
-                    { ownTyping = false, isInRow = !drawn && running()?.word?.drawnIn !== undefined, moves = running()?.moves, joinedAt, opens = drawn ? opensNow() : workOpens() ?? opensNow(), isChanged = () => false, beforeEdit, format }: { beforeEdit?: FastDocViewBeforeEdit; format?: DrawnFormat; ownTyping?: boolean; isInRow?: boolean; moves?: number; joinedAt?: Place; opens?: number; isChanged?: () => boolean } = {}): Promise<FastDocViewEditResult> {
+                    { ownTyping = false, isInRow = !drawn && running()?.word?.drawnIn !== undefined, moves = running()?.moves, joinedAt, opens = drawn ? 'block' in action ? opensOfRow(action.block) : opensNow() : workOpens() ?? opensNow(), isChanged = () => false, beforeEdit, format }: { beforeEdit?: FastDocViewBeforeEdit; format?: DrawnFormat; ownTyping?: boolean; isInRow?: boolean; moves?: number; joinedAt?: Place; opens?: number; isChanged?: () => boolean } = {}): Promise<FastDocViewEditResult> {
     // any edit but the page's own typing changes the typed row's truth other than the drawing did: read it again
     if (!ownTyping) typedRootDirty()
     const sent: SentEdit = { action, isShown: !!drawn || ownTyping, isInRow, word: running()?.word, moves, joinedAt, isLost: false, given: opensNow(), format }
+    // (its paragraph's number read from a row that shows the file as it was before: another paragraph's now)
+    const isOfRowBefore = 'block' in action && (drawn ? opens : running()?.opens ?? opensNow()) !== opensNow()
     sentEdits.add(sent)
     const takeBack = drawn?.takeBack
     let edited: Promise<FastDocViewEditResult>
@@ -297,7 +303,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
         sentEdits.delete(sent)
         if (isChanged() || (isForText(sent.action) && opensNow() !== opens)) return null
         // (the file opened again since it was given is that change: what is put in at a caret the owner checks, isForText)
-        if (sent.isLost || (sent.isAllChanged && opensNow() === sent.given)) throw new RefusedAsChanged()
+        if (isOfRowBefore || sent.isLost || (sent.isAllChanged && opensNow() === sent.given)) throw new RefusedAsChanged()
         making = sent
         return sent.action
       }, beforeEdit)
@@ -333,7 +339,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     placesNow: (...all) => placesNow(...all), modelCaretFor: (...all) => modelCaretFor(...all), modelRangeFor: (...all) => modelRangeFor(...all),
     caretMoves: (...all) => caretMoves(...all), leftPlaces: (...all) => leftPlaces(...all), movesPressed: (...all) => movesPressed(...all),
     selectionRests: (...all) => selectionRests(...all), noteUntoldMove: (...all) => noteUntoldMove(...all), run: (...all) => run(...all), readFromDrawing: (...all) => readFromDrawing(...all), continuingTyping, typedInModel,
-    tellKeysDropped: (...all) => tellKeysDropped(...all), editsOver: (...all) => editsOver(...all), keptSelected: (...all) => keptSelected(...all), caretFormatAt: (...all) => caretFormatAt(...all),
+    tellKeysDropped: (...all) => tellKeysDropped(...all), editsOver: (...all) => editsOver(...all), running: () => running(), keptSelected: (...all) => keptSelected(...all), caretFormatAt: (...all) => caretFormatAt(...all),
     caretFormatFields: (...all) => caretFormatFields(...all), undoOrRedo: (...all) => undoOrRedo(...all), deleteWordAt: (...all) => deleteWordAt(...all),
     startPending: (...all) => startPending(...all),
   })
@@ -468,11 +474,11 @@ export function useFastDocViewEditor(options: EditorOptions) {
     caretMoves: () => caretMoves(), run: (...all) => run(...all), compositionDropped: (...all) => compositionDropped(...all), isBlockHeld,
   })
   const {
-    keepRenumberedCaret, keepCaretBehind, forgetKept, caretChanges, keepCaretOverReopening, placeNow, noCaret,
+    keepRenumberedCaret, keepCaretBehind, forgetKept, caretChanges, keepCaretOverReopening, placeNow, noCaret, asBefore,
   } = useFastDocViewKeptCaret({
-    host, hostWindow, caretState, count, blockElement, selectionPlaces, textOfCaretBlock, viewSent, startPending: () => startPending(), pendingInputs: () => pendingInputs(),
-    replay, waiting, sentInFlight, textKnownHere, modelCaretFor: (...all) => modelCaretFor(...all), modelSelectionFor: (...all) => modelSelectionFor(...all),
-    modelRangeFor: (...all) => modelRangeFor(...all), caretMoves: (...all) => caretMoves(...all), isInputWaiting: (...all) => isInputWaiting(...all), isSelectedBackward, run: (...all) => run(...all),
+    session, host, hostWindow, caretState, count, blockElement, selectionPlaces, textOfCaretBlock, viewSent, startPending: () => startPending(), pendingInputs: () => pendingInputs(),
+    replay, making: () => making, sentEdits, waiting, sentInFlight, textKnownHere, modelCaretFor: (...all) => modelCaretFor(...all), modelSelectionFor: (...all) => modelSelectionFor(...all),
+    modelRangeFor: (...all) => modelRangeFor(...all), opensNow, caretMoves: (...all) => caretMoves(...all), isInputWaiting: (...all) => isInputWaiting(...all), isSelectedBackward, run: (...all) => run(...all),
     drawingsOf: (...all) => drawingsOf(...all), restoreSelection: (...all) => restoreSelection(...all),
   })
   /** Why keys took the model path (typeInPage's last refusal): the live test prints it. */
@@ -497,7 +503,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     session, fastDocument, caretState, kindAt, count, blockElement, opensOf, noteRefused, deselect, isNothing, placeInFile, textAt, textOfCaretBlock, viewSent, movingInputs,
     placeCaretWhenDrawn, waiting, replay, caretPlace, selectionMade, sendTyping, forgetKept, placesNow, caretMoves, leftAt, leaveAt, movesPressed,
     selectionRests: (...all) => selectionRests(...all), isClosing: (...all) => isClosing(...all), whenCaretsLetGo: (...all) => whenCaretsLetGo(...all),
-    forgetDropped: (...all) => forgetDropped(...all), settleChanges: (...all) => settleChanges(...all), readBesideLater: (...all) => readBesideLater(...all),
+    forgetDropped: (...all) => forgetDropped(...all), settleChanges: (...all) => settleChanges(...all), readBesideLater: (...all) => readBesideLater(...all), asBefore,
   })
   const {
     wordAtCaret, composedEdits, wordEnded, putComposed, putWord, savedWordAfter, settleWord, endedUnknown,

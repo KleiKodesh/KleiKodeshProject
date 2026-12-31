@@ -7,6 +7,8 @@ import { domText, CELL_MARK } from '@/features/notebooks/notebookDomText'
 import { nextTick } from 'vue'
 import { editTrail } from './editTrail'
 import { showToast } from '@/composables/useToast'
+import { paragraphNow } from './fastDocViewReopened'
+import { caretAfterTextChanges, textChangesBetween } from './fastDocViewTextChange'
 import { failureText, isRefusal, documentRefusal } from './fastDocViewRefusals'
 import { t } from '@/i18n'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
@@ -31,12 +33,12 @@ export interface FastDocViewInputQueueFunctions {
 export function useFastDocViewInputQueue({
   session, fastDocument, caretState, kindAt, count, blockElement, opensOf, noteRefused, deselect, isNothing, placeInFile, textAt, textOfCaretBlock, viewSent, movingInputs,
   placeCaretWhenDrawn, waiting, replay, caretPlace, selectionMade, sendTyping, forgetKept, placesNow, caretMoves, leftAt, leaveAt, movesPressed, selectionRests, isClosing,
-  whenCaretsLetGo, forgetDropped, settleChanges, readBesideLater,
+  whenCaretsLetGo, forgetDropped, settleChanges, readBesideLater, asBefore,
 }: Pick<EditorFunctions,
   'session' | 'fastDocument' | 'caretState' | 'kindAt' | 'count' | 'blockElement' | 'opensOf' | 'noteRefused' | 'deselect' | 'isNothing' | 'placeInFile' | 'textAt' |
   'textOfCaretBlock' | 'viewSent' | 'movingInputs' | 'placeCaretWhenDrawn' | 'waiting' | 'replay' | 'caretPlace' | 'selectionMade' | 'sendTyping' | 'forgetKept' |
   'placesNow' | 'caretMoves' | 'leftAt' | 'leaveAt' | 'movesPressed' | 'selectionRests' | 'isClosing' | 'whenCaretsLetGo' | 'forgetDropped' | 'settleChanges' |
-  'readBesideLater'>) {
+  'readBesideLater' | 'asBefore'>) {
   /** session.opens when the queued work running now was asked for (null: none runs). */
   let workOpens: number | null = null
   let pendingInputs = 0
@@ -76,6 +78,7 @@ export function useFastDocViewInputQueue({
   function run(work: () => Promise<Place | null>, keepsTyping = false, at: WaitingRange = { places: null }, opens = opensOf(null), sent = viewSent(), moves = movesPressed(), made: { isUndo?: boolean; isStanding?: boolean; over?: () => void } = {}): void {
     if (!at.keepsDropped) forgetDropped()
     if (!('behind' in at)) readFromDrawing(at)      // (a composition's were read when it began)
+    asBefore(at.places ?? [])
     at.moves = moves
     waiting.add(at)
     sendTyping()
@@ -89,9 +92,13 @@ export function useFastDocViewInputQueue({
     editsDone = new Promise<void>((resolve) => { workEnded = () => { workOpens = null; resolve() } })
     const inTurn = async () => {
       if (!keepsTyping) caretState.modelTypedTo = null
-      const now: RunningInput = running = { moves, isUndo: made.isUndo, changes: [], texts: new Map() }
+      const now: RunningInput = running = { moves, isUndo: made.isUndo, changes: [], texts: new Map(), opens: at.places?.[0]?.opens }
       refusedOver = null
-      try { return await workNow(now) } catch (error) {
+      try {
+        const caret = await workNow(now)
+        // (made at a place of the file before: only the owner knows where that is)
+        return caret && now.opens !== undefined && caret.opens === undefined && !caret.isKept ? { ...caret, isLost: true as const } : caret
+      } catch (error) {
         refusedOver = now.over ?? null
         throw error
       } finally { running = null }
@@ -157,7 +164,11 @@ export function useFastDocViewInputQueue({
   /** After another view changed the whole content: the places whose paragraph still says what it said when they were read are where they were. */
   async function settleLost({ places, selected }: WaitingRange): Promise<void> {
     for (const place of [...places ?? [], ...(selected ? [selected.start, selected.end] : [])])
-      if (typeof place !== 'string' && place.isLost === 'unlessSame' && place.shown !== undefined && place.block < count()
+      if (typeof place !== 'string' && place.isLost === 'unlessSame' && place.was) {
+        const typed = place.shown ?? place.was.typed, now = await paragraphNow({ ...place.was, typed }, count(), textOfCaretBlock)
+        place.was = undefined
+        if (now) Object.assign(place, { isLost: undefined, block: now.block, offset: caretAfterTextChanges(place.offset, textChangesBetween(typed, now.text)) })
+      } else if (typeof place !== 'string' && place.isLost === 'unlessSame' && place.shown !== undefined && place.block < count()
           && await session.paragraphText(place.block) === place.shown) place.isLost = undefined
   }
   /**
