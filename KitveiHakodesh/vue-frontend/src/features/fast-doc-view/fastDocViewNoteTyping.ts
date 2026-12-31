@@ -41,6 +41,7 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
   return {
     ...editor,
     captureFormatTarget: target,
+    commandInTurn: (command: () => void) => { if (note()) command(); else editor.commandInTurn(command) },
     selectionOrCaret: () => note() ? target() : editor.selectionOrCaret(),
     selectionTo: (back: NonNullable<Target>) => on(back, (field, range) => field.focus(range), () => editor.selectionTo(back)),
     placeToLookAt: (place: Place) => place.block < 0 ? Promise.resolve(place) : editor.placeToLookAt(place),
@@ -67,10 +68,15 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
     splitCell: inTextOnly(editor.splitCell),
     // no place is meant: the styles are the document's
     changeOwnStyle: (to: Target, styleId: string, styleName: string | null) => editor.changeOwnStyle(isOfNote(to) ? null : to, styleId, styleName),
-    pasteContent: async (...[lines, paragraphs, at, tables]: Parameters<Editor['pasteContent']>): ReturnType<Editor['pasteContent']> => {
+    pasteContent: async (...[lines, paragraphs, at, tables, coming]: Parameters<Editor['pasteContent']>): ReturnType<Editor['pasteContent']> => {
       const field = note()
-      if (at ? at[0].block >= 0 : !field) return editor.pasteContent(lines, paragraphs, at, tables)
+      if (at ? at[0].block >= 0 : !field) return editor.pasteContent(lines, paragraphs, at, tables, coming)
       if (!field) return null
+      if (coming) {      // (copied in the text, pasted in the note)
+        const content = await coming
+        if (!content) return null
+        ;({ lines, paragraphs } = content)
+      }
       const over = at ? [toNote(at[0]), toNote(at[1])] as const : field.selection()
       const pasted = await field.paste(over && [...over], lines, paragraphs)
       return pasted && over && { over: [toPlace(over[0]), toPlace(over[1])] }

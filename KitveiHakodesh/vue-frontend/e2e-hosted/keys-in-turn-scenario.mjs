@@ -10,6 +10,7 @@ const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QD
 const LINE = 'שורה אחת', FEW = ['>', '>', '>']
 /**
  * `text`: the paragraph, P a picture and S a symbol. `at`: letters before the caret. `keys`: > and < an arrow forward and back in the text, with + Shift held. `right`: the paragraphs after it.
+ * `isBrowsersCopy`: pressed slowly the copy is the browser's, which writes the looks another way than the service: the looks are not compared.
  * `cells`: the text is a table's, rows by /, cells by |; `at`: cell, letters.
  */
 const CASES = [
@@ -31,6 +32,15 @@ const CASES = [
   { name: 'bold, an arrow, Enter before a picture', text: 'אבPSגד', at: 1, keys: ['+>', 'Control+b', '>', 'Enter', 'x'], right: ['אב', 'xPSגד'] },
   { name: 'Backspace, Enter before a picture', text: 'אבPSגד', at: 2, keys: ['Backspace', 'Enter', 'x'], right: ['א', 'xPSגד'] },
   { name: 'bold, letters', text: LINE, at: 4, keys: ['x', 'Control+b', 'y', 'z'], right: ['שורהxyz אחת'] },
+  { name: 'paste behind bold and an arrow', text: LINE, at: 1, keys: ['+>', '+>', 'Control+c', 'Control+b', '>', 'Control+v', 'x'], right: ['שורורxה אחת'] },
+  { name: 'justified and a letter behind bold and an arrow', text: LINE, at: 1, keys: ['+>', 'Control+b', '>', 'Control+j', 'x'], right: ['שוxרה אחת'] },
+  { name: 'to the line end with Shift, behind bold', text: LINE, at: 1, keys: ['+>', 'Control+b', 'Shift+End', 'x'], right: ['שx'] },
+  { name: 'a word on, behind bold', text: LINE, at: 1, keys: ['+>', 'Control+b', 'Control+ArrowLeft', 'x'], right: ['שורהx אחת'] },
+  { name: 'Tab behind bold and an arrow', text: LINE, at: 1, keys: ['+>', 'Control+b', '>', 'Tab', 'x'], right: ['שו\txרה אחת'] },
+  { name: 'undo behind bold and a letter', text: LINE, at: 4, keys: ['x', 'Control+b', 'y', 'Control+z', 'z'] },
+  { name: 'undo behind Delete over what is bold', text: LINE, at: 1, keys: ['+>', '+>', 'Control+b', 'Delete', 'Control+z', 'x'], right: ['שxה אחת'] },
+  { name: 'copy behind italic and an arrow, pasted', text: LINE, at: 1, keys: ['+>', '+>', 'Control+i', '>', '+>', 'Control+c', '>', 'Control+v'], right: ['שורהה אחת'], isBrowsersCopy: true },
+  { name: 'cut behind bold, an arrow, pasted', text: LINE, at: 1, keys: ['+>', '+>', 'Control+b', 'Control+x', '>', 'Control+v'], right: ['שהור אחת'], isBrowsersCopy: true },
   { name: 'cells: an arrow and cut behind italic', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [1, 0], keys: ['Shift+ArrowDown', 'Control+i', 'ArrowLeft', 'Control+x'] },
   { name: 'cells: an arrow and bold behind centred', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 4], keys: ['Shift+ArrowDown', 'Control+e', 'ArrowLeft', 'Control+b'] },
   { name: 'cells: letters and bold', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 4], keys: ['Shift+ArrowDown', 'x', 'y', 'Control+b'] },
@@ -114,13 +124,20 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
       const row = window.__keysRig.row(block), element = cell === null ? row : row.querySelectorAll('td')[cell], walk = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
       const { top, bottom } = element.getBoundingClientRect(), view = element.closest('.windowed-scroller-viewport, .paged-view-scroll')?.getBoundingClientRect()
       if (bottom > Math.min(innerHeight - 40, view?.bottom ?? innerHeight) || top < (view?.top ?? 0)) element.scrollIntoView({ block: 'center' })
+      const isOfThing = (text) => !text.data.trim() || text.parentElement.closest('[data-place], fdv-place')
       let node
-      while ((node = walk.nextNode()) && (!node.data.trim() || node.parentElement.closest('[data-place], fdv-place'))) { /* on */ }
+      while ((node = walk.nextNode()) && isOfThing(node)) { /* on */ }
       const range = document.createRange()
       if (isByScript) {
-        range.setStart(node, before)
         element.closest('[contenteditable="true"]').focus({ preventScroll: true })
-        getSelection().collapse(node, before)
+        // behind the letter or the thing before it
+        const spots = []
+        const all = document.createTreeWalker(element, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+        for (let one = all.nextNode(); one; one = all.nextNode()) {
+          if (one.nodeType === 3) { if (!isOfThing(one)) for (let i = 1; i <= one.data.length; i++) spots.push([one, i]) }
+          else if (one.matches('[data-place], fdv-place') && !one.parentElement.closest('[data-place], fdv-place')) spots.push([one.parentNode, [...one.parentNode.childNodes].indexOf(one) + 1])
+        }
+        getSelection().collapse(...(before ? spots[before - 1] : [node, 0]))
       }
       range.selectNodeContents(node)
       const box = range.getBoundingClientRect()
@@ -134,6 +151,7 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
     }
     await frames()
     await idle()
+    await page.evaluate(() => navigator.clipboard.writeText('of before'))
     const count = (await state()).blockCount
     if (way.startsWith('held')) await page.evaluate(() => { window.__fdvEditGate = new Promise((go) => { window.__keysAnswer = go }) })
     for (const key of keys) {
@@ -182,7 +200,7 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
         const { slow } = made, asked = one.right ? ['לפני', ...one.right, 'אחרי'].join(' / ') : null
         if (asked && slow.texts.join(' / ') !== asked) wrong.push(`slow: ${slow.texts.join(' / ')}, not ${asked}`)
         for (const [way, is] of Object.entries(made)) {
-          if (way !== 'slow') for (const part of ['texts', 'html', 'selected']) {
+          if (way !== 'slow') for (const part of one.isBrowsersCopy ? ['texts', 'selected'] : ['texts', 'html', 'selected']) {
             if (JSON.stringify(is[part]) === JSON.stringify(slow[part])) continue
             wrong.push(`${way}: ${part} ${part === 'html' ? is.html.find((html, i) => html !== slow.html[i]) : [is[part]].flat().join(' / ')}, slow ${part === 'html' ? slow.html.find((html, i) => html !== is.html[i]) : [slow[part]].flat().join(' / ')}`)
             break

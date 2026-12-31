@@ -1,4 +1,4 @@
-import type { FastDocViewPastedBlock, FastDocViewPastedTable, FastDocViewHeaderFooterState, FastDocViewHeaderFooterText, FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
+import type { FastDocViewPastedBlock, FastDocViewPastedParagraph, FastDocViewPastedTable, FastDocViewHeaderFooterState, FastDocViewHeaderFooterText, FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
@@ -93,6 +93,10 @@ export interface FastDocViewEditingSession {
 /** A clipboard with a table in it, to paste: all of it in order, and the table it begins with, for a place in a table; the one that is asked for is made. */
 export interface FastDocViewPastedTables { blocks: () => FastDocViewPastedBlock[]; cells?: () => FastDocViewPastedTable }
 
+/** What a copy or a cut puts on the clipboard. */
+export interface FastDocViewCopied { text: string; html: string }
+/** What a paste puts in. */
+export interface FastDocViewPasteContent { lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; tables?: FastDocViewPastedTables }
 /** A paste that was made. */
 export interface FastDocViewPasteMade {
   /** What it was put over. */

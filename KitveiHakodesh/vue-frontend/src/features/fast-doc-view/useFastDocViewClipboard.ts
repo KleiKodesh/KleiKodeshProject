@@ -36,7 +36,7 @@ import type { FastDocViewPastedTables } from './fastDocViewEditing'
 import type { FastDocViewFormatting } from './useFastDocViewFormatting'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 
-type Editor = Pick<ReturnType<typeof useFastDocViewEditor>, 'pasteContent' | 'undo' | 'captureFormatTarget' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'cutSelection' | 'copySelection'>
+type Editor = Pick<ReturnType<typeof useFastDocViewEditor>, 'pasteContent' | 'clipboardToCome' | 'undo' | 'captureFormatTarget' | 'commandInTurn' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'cutSelection' | 'copySelection'>
 type Place = { block: number; offset: number }
 
 export const CLIPBOARD_SHORTCUT_IDS = ['doc.pasteOptions', 'doc.copyFormat', 'doc.pasteFormat'] as const
@@ -104,12 +104,21 @@ export function useFastDocViewClipboard(options: {
     return { lines: pasteParagraphLines(parsed), paragraphs: pastedParagraphs(parsed, option), ...tables, isTooBig }
   }
 
-  /** Pastes `content` as `option` over the selection (or over `at`: an option changed); the options button follows it. */
-  async function paste(content: ClipboardContent, option: FastDocViewPasteOption, at?: [Place, Place]): Promise<void> {
+  const isNothing = ({ text, html, picture }: ClipboardContent) => !text && !html && !picture
+  /** Word's default for content from another document or the web: Keep Source Formatting. */
+  const usualOption = ({ html }: ClipboardContent): FastDocViewPasteOption => html ? 'keepSource' : 'textOnly'
+
+  /** Pastes `clipboard` as `asked` over the selection (or over `at`: an option changed); the options button follows it. A promise: a copy before it is still on its way there. */
+  async function paste(clipboard: ClipboardContent | Promise<ClipboardContent>, asked?: FastDocViewPasteOption, at?: [Place, Place]): Promise<void> {
     pasting.value++
     const dismissedBefore = dismissals
-    try {
-      const { lines, paragraphs, tables, isAll, isTooBig } = buildPaste(content, option)
+    let content!: ClipboardContent, option!: FastDocViewPasteOption, built!: ReturnType<typeof buildPaste>
+    /** What goes in of it; null: nothing. */
+    const read = (from: ClipboardContent) => {
+      if (isNothing(from)) return null
+      content = from
+      option = asked ?? usualOption(from)
+      const { lines, paragraphs, tables } = built = buildPaste(from, option)
       // STOPGAP, goes when pictures can be pasted: LibreOffice then deletes the selection and puts the picture in its place,
       // one undo step (swdtflvr.cxx SwTransferable::PasteData bDelSel, wrtsh1.cxx SwWrtShell::InsertGraphic). Without a
       // picture to put there, a clipboard holding nothing else leaves the text and the selection as they are.
@@ -117,10 +126,16 @@ export function useFastDocViewClipboard(options: {
       const holdsText = lines.some((line) => line.trim() !== '')
       if (pictureInHtml || (content.picture && !holdsText)) {
         if (!at) showToast(t('fastDocView.clipboard.picturesNotPasted'))
-        if (!holdsText) return
+        if (!holdsText) return null
       }
-      const made = await editor.pasteContent(lines, paragraphs, at, tables)
+      return { lines, paragraphs, tables }
+    }
+    try {
+      const now = clipboard instanceof Promise ? null : read(clipboard)
+      if (!now && !(clipboard instanceof Promise)) return
+      const made = await editor.pasteContent(now?.lines ?? [], now?.paragraphs, at, now?.tables, clipboard instanceof Promise ? clipboard.then(read) : undefined)
       if (!made) { lastPaste.value = null; return }
+      const { isAll, isTooBig } = built
       // ours, not LibreOffice's, which leaves them out without a word (tblcpy.cxx SwTable::InsNewTable; fecopy.cxx SwFEShell::Paste: the first table alone)
       if (isTooBig) showToast(t('fastDocView.clipboard.tableTooBig'))
       else if (made.cellsLeftOut) showToast(t('fastDocView.clipboard.cellsLeftOut'))
@@ -195,18 +210,18 @@ export function useFastDocViewClipboard(options: {
     if (!data) return
     const html = data.types.includes('text/html') ? data.getData('text/html') : ''
     const content: ClipboardContent = { html: html || null, text: data.getData('text/plain'), picture: [...data.files].some((file) => file.type.startsWith('image/')) }
-    if (!content.text && !content.html && !content.picture) return
+    const coming = editor.clipboardToCome()
+    if (!coming && isNothing(content)) return
     dismissOptions()
-    // Word's default for content from another document or the web: Keep Source Formatting
-    void paste(content, content.html ? 'keepSource' : 'textOnly').catch(logged('useFastDocViewClipboard: paste'))
+    void paste(coming ? coming.then((copied) => copied ?? content) : content).catch(logged('useFastDocViewClipboard: paste'))
   }, { capture: true })
 
   /** The right-click menu's paste: the window's clipboard read (no paste event), HTML included where it has it. */
   async function pasteFromClipboard(option?: FastDocViewPasteOption): Promise<void> {
-    const content = await readClipboardContent(hostWindow)
-    if (!content.text && !content.html && !content.picture) return
+    const coming = editor.clipboardToCome(), content = coming ? coming.then((copied) => copied ?? readClipboardContent(hostWindow)) : await readClipboardContent(hostWindow)
+    if (!coming && isNothing(await content)) return
     dismissOptions()
-    await paste(content, option ?? (content.html ? 'keepSource' : 'textOnly'))
+    await paste(content, option)
   }
 
   // ── Format Painter ──
@@ -228,11 +243,12 @@ export function useFastDocViewClipboard(options: {
   }
 
   function copyFormat(): void {
-    copiedFormat.value = readFormat()
+    editor.commandInTurn(() => { copiedFormat.value = readFormat() })
   }
 
   /** The copied formatting onto the selection (LibreOffice SwFormatClipboard::Paste); a once-brush ends (Erase). */
-  function pasteFormat(): void {
+  const pasteFormat = () => editor.commandInTurn(pasteFormatNow)
+  function pasteFormatNow(): void {
     const format = copiedFormat.value
     if (!format) { showToast(t('fastDocView.clipboard.noFormatCopied')); return }
     const target = editor.captureFormatTarget()

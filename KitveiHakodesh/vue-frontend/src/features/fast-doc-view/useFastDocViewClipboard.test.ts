@@ -18,7 +18,7 @@ function mounted(made: object = {}) {
   const pastes: Pasted[] = []
   const editor = {
     pasteContent: async (lines: string[], paragraphs?: unknown[], at?: unknown, tables?: { blocks: () => unknown[]; cells?: () => { rows: unknown[] } }) => { pastes.push({ lines, paragraphs, at, tables }); return { over: [{ block: 0, offset: 0 }, { block: 0, offset: 3 }], ...made } },
-    undo: async () => true,
+    undo: async () => true, clipboardToCome: () => null,
   }
   const scope = effectScope()
   let edited = () => {}
