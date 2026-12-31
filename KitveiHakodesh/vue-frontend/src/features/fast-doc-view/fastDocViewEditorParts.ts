@@ -4,7 +4,7 @@ import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat
 import type { FastDocViewBeforeEdit, FastDocViewEditingSession } from './fastDocViewEditing'
 import type { FastDocViewSplice, FastDocViewTextChange } from './fastDocViewTextChange'
 import type { ClipboardWriting } from './fastDocViewClipboardWriting'
-import type { CaretFormat, Place, VirtualSelection } from './fastDocViewCaretState'
+import type { CaretFormat, Place, VirtualSelection, UntoldChange } from './fastDocViewCaretState'
 import { GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS } from './fastDocViewEditableParts'
 import type { useFastDocViewDocument } from './useFastDocViewDocument'
 
@@ -133,3 +133,5 @@ export interface EditTurn { beforeEdit: FastDocViewBeforeEdit; over: () => void 
  */
 export interface UndrawnRow { root: Element; shown: string; marks: number; was: number; block: number; splices: FastDocViewSplice[]; typed?: FastDocViewTextChange; reading: unknown }
 export type LeftRange = WaitingRange & { places: [Place, Place]; isBackward: boolean }
+/** The input whose edits are made now: the count it was pressed at; `word`: the word it puts in; `changes`: what its undo changed. */
+export interface RunningInput { moves: number; word?: ModelComposition; isUndo?: boolean; caret?: { block: number; offset: number }; over?: readonly [Place, Place]; changes: UntoldChange[]; texts: Map<number, string> }

@@ -1,12 +1,13 @@
 import type { FastDocViewEditingSession, FastDocViewBeforeEdit } from './fastDocViewEditing'
-import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat, TypedTextFields, CapturedSelection, EditorOptions, FastDocViewReplayedInput, EditTurn, LeftRange, ModelComposition } from './fastDocViewEditorParts'
+import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat, TypedTextFields, CapturedSelection, EditorOptions, FastDocViewReplayedInput, EditTurn, LeftRange, ModelComposition, RunningInput, UndrawnRow, CapturedCut } from './fastDocViewEditorParts'
 import type { HostWindow } from '@/composables/detachedWindow/hostWindow'
 import type { Place, CaretState, VirtualSelection, TypingKind, CaretFormat, Edge } from './fastDocViewCaretState'
 import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewEditPlaces, FastDocViewPastedParagraph, FastDocViewSelectionSides, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import type { Ref, ShallowRef } from 'vue'
 import type { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import type { CellMove, CellStep, DrawnPosition } from './useFastDocViewCellSelection'
-import type { SentFormat } from './sentFormats'
+import type { SentFormat, SentPlace, PendingFormat } from './sentFormats'
+import type { ClipboardWriting } from './fastDocViewClipboardWriting'
 
 /**
  * What the editor's parts take of it and of each other (useFastDocViewEditor.ts makes them and hands each what it names): by the names they have where they are made, where they are described
@@ -168,4 +169,15 @@ export interface EditorFunctions {
   caretFormatVersion: Ref<number, number>
   setCaretFormat: (target: CapturedSelection | null, format: FastDocViewRunFormat, clear: boolean, isSet?: () => void) => boolean
   caretFormatHere: () => { format: FastDocViewRunFormat; clear: boolean; } | null
+  running: () => RunningInput | null
+  undrawnIn: (node: Node) => UndrawnRow | undefined
+  continuingTyping: (start: Place, text: string) => TypedTextFields
+  sentFormats: { add(start: SentPlace, end: SentPlace, format: FastDocViewRunFormat, clear?: boolean, seen?: number): SentFormat; spliced(first: number, oldLast: number, newLast: number): void; forget(): void; at(start: SentPlace, end: SentPlace): PendingFormat | null; }
+  queuedWritings: Set<ClipboardWriting>
+  letInputGo: (given: FastDocViewReplayedInput) => void
+  selectedNow: () => [Place, Place] | null
+  typedInModel: (end: Place, text: string) => void
+  holdWord: (word: ModelComposition) => () => void
+  putWord: (word: ModelComposition, text: string, isEnded: boolean, typedAt: Place | null, put: (start: Place, end: Place, fields: TypedTextFields) => Promise<Place>) => Promise<Place | null>
+  cutRange: (cut: CapturedCut, check: (start: Place, end: Place) => Promise<[Place, Place]>, written?: () => void) => Promise<Place | null>
 }
