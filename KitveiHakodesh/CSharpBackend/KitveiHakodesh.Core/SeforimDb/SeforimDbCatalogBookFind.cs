@@ -23,6 +23,15 @@ namespace KitveiHakodesh.Core.SeforimDb
             return ReadCatalogBooksByTitleText(text ?? "", prefix, Math.Min(limit, MaxCatalogBookFindLimit), GetHiddenCategoryIds());
         }
 
+        /// <summary>Category titles starting with <paramref name="prefix"/> (exact, case-sensitive; the
+        /// search bar's '@' suggestions), each once, the highest in the tree first, the first
+        /// <paramref name="limit"/> (at most 200). Categories without any book and the hidden shelf are left out.</summary>
+        public List<string> FindCatalogCategoryTitles(string? prefix, int limit)
+        {
+            if (limit <= 0 || string.IsNullOrEmpty(prefix)) return new List<string>();
+            return ReadCatalogCategoryTitles(prefix, Math.Min(limit, MaxCatalogBookFindLimit), GetHiddenCategoryIds());
+        }
+
         /// <summary>
         /// One catalog book by id, or else by exact title (the first in catalog tree order), with
         /// its category path and authors. Null when there is no such book or it is on the hidden

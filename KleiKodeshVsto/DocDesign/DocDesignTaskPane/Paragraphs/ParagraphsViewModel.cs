@@ -31,7 +31,7 @@ namespace DocDesignTaskPane.Paragraphs
         public int FirstWordMinLineCount { get => _firstWordMinLineCount; set { if (SetProperty(ref _firstWordMinLineCount, Math.Max(1, value))) DocDesignSettings.Save(nameof(FirstWordMinLineCount), _firstWordMinLineCount); } }
         public int HangingMinLineCount { get => _hangingMinLineCount; set { if (SetProperty(ref _hangingMinLineCount, Math.Max(2, value))) DocDesignSettings.Save(nameof(HangingMinLineCount), _hangingMinLineCount); } }
         public int CenterLastLineMinLineCount { get => _centerLastLineMinLineCount; set { if (SetProperty(ref _centerLastLineMinLineCount, Math.Max(2, value))) DocDesignSettings.Save(nameof(CenterLastLineMinLineCount), _centerLastLineMinLineCount); } }
-        // Center-last-line method: 0 = tab hack (any Word), 1 = clean via centerlast.dll (needs this add-in).
+        // Center-last-line method: 0 = tab hack (any Word), 1 = clean via the centerlast patch (needs this add-in).
         public IList<string> CenterLastLineModes { get; } = new[] { Properties.Strings.CenterLastLineModeHack, Properties.Strings.CenterLastLineModeClean };
         public int CenterLastLineMode
         {
@@ -45,7 +45,7 @@ namespace DocDesignTaskPane.Paragraphs
                 OnPropertyChanged(nameof(CenterLastLineCleanUnavailable));
             }
         }
-        // Window method: 0 = line-break hack (any Word), 1 = clean via hangwin.dll (needs this add-in).
+        // Window method: 0 = line-break hack (any Word), 1 = clean via the hangwin patch (needs this add-in).
         public IList<string> HangingWindowModes { get; } = new[] { Properties.Strings.HangingWindowModeHack, Properties.Strings.HangingWindowModeClean };
         public int HangingWindowMode
         {

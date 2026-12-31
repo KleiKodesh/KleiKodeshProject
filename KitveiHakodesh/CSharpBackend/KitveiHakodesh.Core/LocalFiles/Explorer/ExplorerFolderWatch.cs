@@ -50,9 +50,24 @@ public static class ExplorerFolderWatch
 
     /// <summary>The folder's version: at once when it is not <paramref name="known"/> (0 = the first question), else after a change or 20 seconds.
     /// Never on the caller's thread: a network folder that is off can hold up its opening.</summary>
-    public static Task<ExplorerFolderChange> Next(string folder, int known) => Task.Run(() => Wait(folder, known));
+    public static Task<ExplorerFolderChange> Next(string folder, int known) => Task.Run(() => Wait(folder, known, watched =>
+    {
+        var answer = new ExplorerFolderChange();
+        var names = new List<KeyValuePair<string, bool>>();
+        lock (Folders)
+        {
+            answer.Version = watched.Version;
+            answer.IsWhole = known < watched.KnownSince;
+            if (!answer.IsWhole) foreach (var name in watched.Names) if (name.Value.Version > known) names.Add(new(name.Key, name.Value.CameOrWent));
+        }
+        answer.Names = ExplorerFolderListing.Now(folder, names);
+        return answer;
+    }));
 
-    private static async Task<ExplorerFolderChange> Wait(string folder, int known)
+    /// <summary>As <see cref="Next"/>, for who looks at the folder's files itself: the version alone, nothing is read.</summary>
+    public static Task<int> NextVersion(string folder, int known) => Task.Run(() => Wait(folder, known, watched => { lock (Folders) return watched.Version; }));
+
+    private static async Task<T> Wait<T>(string folder, int known, Func<Watched, T> answer)
     {
         Watched? watched;
         lock (Folders) Folders.TryGetValue(folder, out watched);
@@ -70,16 +85,7 @@ public static class ExplorerFolderWatch
         try
         {
             if (!change.IsCompleted && await Task.WhenAny(change, Task.Delay(WaitMs)).ConfigureAwait(false) == change) await Task.Delay(SettleMs).ConfigureAwait(false);   // a copy of many files: once
-            var answer = new ExplorerFolderChange();
-            var names = new List<KeyValuePair<string, bool>>();
-            lock (Folders)
-            {
-                answer.Version = watched.Version;
-                answer.IsWhole = known < watched.KnownSince;
-                if (!answer.IsWhole) foreach (var name in watched.Names) if (name.Value.Version > known) names.Add(new(name.Key, name.Value.CameOrWent));
-            }
-            answer.Names = ExplorerFolderListing.Now(folder, names);
-            return answer;
+            return answer(watched);
         }
         finally
         {

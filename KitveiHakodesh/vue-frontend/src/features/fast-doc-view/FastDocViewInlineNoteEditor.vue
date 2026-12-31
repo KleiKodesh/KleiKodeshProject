@@ -10,7 +10,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import type { FastDocViewNoteEdit } from '@/webview-host/notebooksApi'
+import type { FastDocViewNoteEdit, FastDocViewSelectionCopy } from '@/webview-host/notebooksApi'
 import { useFastDocViewNoteField, type NoteContent, type NoteRange } from './useFastDocViewNoteField'
 import { useWhenPlacesMove } from './useWhenPlacesMove'
 
@@ -24,6 +24,7 @@ const props = defineProps<{
   clickedAt: { x: number; y: number } | null
   prepareHtml: (html: string) => string
   send: (edits: FastDocViewNoteEdit[]) => Promise<boolean>
+  copy: (range: NoteRange, shownFields: string[][]) => Promise<FastDocViewSelectionCopy>
   undo: (redo: boolean, steps: number) => Promise<NoteRange | null>
   /** Selected as it opens without a click (a header whose text an undo changed); none: the text's end. */
   selected?: NoteRange | null
@@ -69,6 +70,7 @@ const model = useFastDocViewNoteField({
   selected: props.selected,
   prepareHtml: (html) => props.prepareHtml(html),
   send: (edits) => props.send(edits),
+  copy: (range, shownFields) => props.copy(range, shownFields),
   undo: (redo, steps) => props.undo(redo, steps),
   read: () => props.read(),
   gone: () => emit('close'),

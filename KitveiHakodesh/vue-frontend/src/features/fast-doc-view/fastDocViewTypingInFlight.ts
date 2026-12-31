@@ -7,7 +7,7 @@ export interface FastDocViewPlace { block: number; offset: number }
  * once another view's splice over its block or a whole-content change made that text no longer the paragraph's (the
  * flight stays until it lands: until then nothing about that paragraph's drawing is trusted).
  */
-export interface FastDocViewTypingFlight { block: number; readonly text: string; unknown: boolean }
+export interface FastDocViewTypingFlight { block: number; readonly text: string; /** The paragraph without it. */ readonly was: string; unknown: boolean }
 
 /**
  * Paragraph texts as the typing sent for them left them, until the service has them (knownText lags until then): a key
@@ -24,9 +24,12 @@ export class FastDocViewTypingInFlight {
   get size(): number { return this.flights.size }
 
   /** Typing sent for `block`: a newer send replaces an older one still out (its text includes the older's). */
-  send(block: number, text: string): FastDocViewTypingFlight {
-    for (const flight of this.flights) if (flight.block === block) this.flights.delete(flight)
-    const flight: FastDocViewTypingFlight = { block, text, unknown: false }
+  send(block: number, text: string, was: string): FastDocViewTypingFlight {
+    for (const flight of this.flights) if (flight.block === block) {
+      was = flight.was
+      this.flights.delete(flight)
+    }
+    const flight: FastDocViewTypingFlight = { block, text, was, unknown: false }
     this.flights.add(flight)
     return flight
   }
@@ -37,6 +40,12 @@ export class FastDocViewTypingInFlight {
   /** The flight for `block`: its text, 'unknown' (not to be trusted until it lands), or undefined (none). */
   stateOf(block: number): string | 'unknown' | undefined {
     for (const flight of this.flights) if (flight.block === block) return flight.unknown ? 'unknown' : flight.text
+    return undefined
+  }
+
+  /** The paragraph's text without what is in flight for it (undefined: nothing is). */
+  textWithout(block: number): string | undefined {
+    for (const flight of this.flights) if (flight.block === block) return flight.was
     return undefined
   }
 

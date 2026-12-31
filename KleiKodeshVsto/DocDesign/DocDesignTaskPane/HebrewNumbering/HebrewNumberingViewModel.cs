@@ -7,7 +7,7 @@ namespace DocDesignTaskPane.HebrewNumbering
 {
     /// <summary>
     /// "Hebrew numbering" section: on/off and style of Word's Hebrew number formats.
-    /// Every change is saved, sent to hebnum.dll, and the active document's Hebrew numbers are refreshed.
+    /// Every change is saved, sent to the hebnum patch, and the active document's Hebrew numbers are refreshed.
     /// The constructor touches no Word COM (the view is sometimes built and discarded).
     /// </summary>
     public class HebrewNumberingViewModel : ViewModelBase

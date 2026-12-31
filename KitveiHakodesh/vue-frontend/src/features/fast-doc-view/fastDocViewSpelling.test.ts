@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref, type EffectScope } from 'vue'
 
 const asked = vi.fn()
-let isDown = false
+let isDown = false, hasDictionary = true
+let answer: Promise<void> | null = null
 /** Every word holding an x is wrong. */
 const wrongWords = (text: string) => [...text.matchAll(/\S+/g)].filter((word) => word[0].includes('x')).map((word) => ({ start: word.index, length: word[0].length }))
 vi.mock('@/webview-host/notebooksApi', () => ({
-  spellCheckTexts: async (texts: string[]) => { asked(texts); if (isDown) throw new Error('down'); return texts.map(wrongWords) },
+  spellCheckTexts: async (texts: string[]) => { asked(texts); await answer; if (isDown) throw new Error('down'); if (!hasDictionary) throw new Error('Windows has no spell checking dictionary for "he"'); return texts.map(wrongWords) },
   spellSuggest: async () => [],
 }))
 
@@ -25,7 +26,7 @@ beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
 })
-afterEach(() => { scope?.stop(); scope = null; host.remove(); getSelection()!.removeAllRanges(); vi.useRealTimers(); asked.mockClear() })
+afterEach(() => { scope?.stop(); scope = null; host.remove(); getSelection()!.removeAllRanges(); vi.useRealTimers(); asked.mockClear(); hasDictionary = true; answer = null })
 
 const row = (block: number, text: string) => {
   const made = document.createElement('div')
@@ -48,6 +49,48 @@ async function opened(...texts: string[]) {
   await rest()
   asked.mockClear()
 }
+
+describe('no dictionary', () => {
+  it('nothing of the rows drawn from then on is kept: they are as big as the pages view they were in', async () => {
+    hasDictionary = false
+    const told = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await opened('aa ')
+    const kept = vi.spyOn(Set.prototype, 'add')
+    host.append(row(1, 'bb'))
+    await type(0, 3, 'cc')
+    await rest()
+    const rows = kept.mock.calls.filter(([one]) => one instanceof Element && one.matches('.paged-block'))
+    kept.mockRestore()
+    told.mockRestore()
+    expect(rows).toEqual([])
+    expect(asked).not.toHaveBeenCalled()
+  })
+})
+
+describe('a check long in coming', () => {
+  it('rows drawn and gone meanwhile are not kept for it, nor asked about after it', async () => {
+    await opened('aa ')
+    let come = () => {}
+    answer = new Promise<void>((resolve) => { come = resolve })
+    await type(0, 3, 'cc')
+    await rest()
+    const gone = row(1, 'bb')
+    const added = vi.spyOn(Set.prototype, 'add'), deleted = vi.spyOn(Set.prototype, 'delete')
+    host.append(gone)
+    await rest()
+    gone.remove()
+    await rest()
+    const has = (calls: unknown[][]) => calls.some(([one]) => one === gone)
+    const seen = [has(added.mock.calls), has(deleted.mock.calls)]
+    added.mockRestore()
+    deleted.mockRestore()
+    expect(seen).toEqual([true, true])
+    asked.mockClear()
+    come()
+    await rest()
+    expect(asked).not.toHaveBeenCalled()
+  })
+})
 
 describe('the word the caret is in', () => {
   it('typed wrong: no underline while the caret rests at its end, one after a space', async () => {

@@ -324,6 +324,8 @@ export function useFastDocViewCellSelection(options: {
     const cells = new Set(taken?.(row))
     row.classList.toggle(CELLS_ROW, !!taken)
     for (const cell of row.children) cell.classList.toggle(SELECTED_CELL, cells.has(cell as Cell))
+    // the last one taken off leaves an empty attribute: the row is again as it was drawn
+    if (!taken) for (const one of [row, ...row.children]) if (!one.classList.length) one.removeAttribute('class')
   }
   /** The rows from one to another, whichever is first, with both. */
   function* rowsFrom(one: Row, other: Row): Generator<Row> {

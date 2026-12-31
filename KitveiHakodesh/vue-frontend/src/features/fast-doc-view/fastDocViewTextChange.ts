@@ -68,6 +68,10 @@ export function textChangeOf(action: FastDocViewEditAction, isInOneBlock = false
   return KEEPS_TEXT.has(action.action) ? 'none' : undefined
 }
 
+/** What takes `change` back, counting by the text it left; `was`: the letters it took out. */
+export const textChangeBack = ({ offset, text, placesBefore, endPlacesBefore }: FastDocViewTextChange, was: string): FastDocViewTextChange =>
+  ({ offset, length: text.length, text: was, placesBefore, endPlacesBefore: text ? undefined : placesBefore, things: (endPlacesBefore ?? 0) - (was ? 0 : placesBefore ?? 0) || undefined })
+
 /** What without a letter `action` put into its paragraph; undefined: nothing. */
 export const thingPutBy = (action: FastDocViewEditAction): { block: number; changes: FastDocViewTextChanges } | undefined =>
   action.action === 'insertNote' ? { block: action.block, changes: [{ offset: action.offset, length: 0, text: '', things: 1, placesBefore: action.placesBefore }] } : undefined

@@ -67,6 +67,7 @@
   "notesPlaceLeft": "הערות משמאל",
   "copyFailed": "לא ניתן היה להעתיק את הטקסט שנבחר.",
   "viewContinuous": "רציף (בלי עמודים)",
+  "setDefaultLookHint": "כל מסמך ייפתח בתצוגה ובגודל שמוצגים עכשיו",
   "ignoreMargins": "שולי מסמך מנורמלים",
   "readError": "חלק מהמסמך לא ניתן לקריאה",
   "openFailure": {

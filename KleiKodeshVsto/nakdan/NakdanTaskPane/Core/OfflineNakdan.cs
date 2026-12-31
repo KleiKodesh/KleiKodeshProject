@@ -14,8 +14,8 @@ namespace NakdanTaskPane.Core
         /// <summary>The text (undotted) with nikud after each Hebrew letter.</summary>
         Task<string> VowelizeAsync(string text, CancellationToken cancellationToken);
 
-        /// <summary>Vowelings of the word at <paramref name="offset"/> in <paramref name="context"/>, most likely first.</summary>
-        Task<List<string>> WordOptionsAsync(string context, int offset, CancellationToken cancellationToken);
+        /// <summary>Vowelings of the word of <paramref name="length"/> characters at <paramref name="offset"/> in <paramref name="context"/>, most likely first; each takes the place of exactly those characters.</summary>
+        Task<List<string>> WordOptionsAsync(string context, int offset, int length, CancellationToken cancellationToken);
 
         /// <summary>Starts the service and loads the model in the background, so the first request is quick. Never throws.</summary>
         Task WarmUpAsync(CancellationToken cancellationToken);

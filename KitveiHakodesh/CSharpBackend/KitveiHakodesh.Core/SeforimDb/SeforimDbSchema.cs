@@ -245,11 +245,12 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary><c>book.dependenceType</c> exists.</summary>
         public bool BookHasDependenceType { get; private init; }
         /// <summary>The book columns the book-info query selects that a library may lack (a library
-        /// built without link data has no connection flags).</summary>
+        /// built without link data has no connection flags), and Otzaria's own columns for a book kept as a file.</summary>
         private static readonly string[] OptionalBookColumns =
         {
             "totalLines", "hasTeamim", "hasTargumConnection", "hasReferenceConnection",
             "hasSourceConnection", "hasCommentaryConnection", "hasOtherConnection",
+            "filePath", "fileType",
         };
 
         private System.Collections.Generic.HashSet<string> BookColumns { get; init; } = new();

@@ -245,6 +245,85 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
       await shows({ block }, held, 'all undone')
       if (edit.action === 'join') await shows({ block: 13 }, BESIDE[13], 'the join undone')
     }, 60_000)
+    const cell = (paragraph) => ({ block: GRID_BLOCK, paragraph })
+    /** `edit` made, then all of it undone and the paragraphs as they were, their looks too (one left centred: the next Ctrl+E there is no edit). */
+    const undoneAfter = async (held, edit) => {
+      const inFile = () => page.evaluate((blocks) => Promise.all(blocks.map((block) => window.__fastDocViewTest.blockFromService(block))).then((all) => JSON.stringify(all)), Object.keys(held).map(Number))
+      const before = await inFile()
+      try { await edit() } finally {
+        await idle()
+        for (let i = 0; i < 8; i++) {
+          // (a letter not sent yet is on the page alone)
+          if (await inFile() === before && (await Promise.all(Object.keys(held).map((block) => shown({ block: +block })))).join() === Object.values(held).join()) break
+          await undo()
+        }
+      }
+      if (await inFile() !== before) throw new Error('the paragraphs are not as they were')
+      for (const [block, atoms] of Object.entries(held)) await shows({ block: +block }, atoms, 'all undone')
+    }
+    // a format over a range that holds one, or ends beside it: drawn at the key where the page knows how (a paragraph's), else by the service; the thing stays and the caret on its side of it
+    // [the paragraph, the selection's start, how many steps it is long]. Bold over a picture alone is no edit
+    for (const [name, block, from, steps] of [['letters alone', 21, 1, 3], ['a picture', 10, 1, 3], ['a picture, its end behind it', 10, 1, 2], ['a letter, its end before a picture', 10, 1, 1], ['a picture alone', 10, 2, 1], ["a picture, a symbol, a note's mark and a control", 2, 1, 5], ['two pictures of a cell', GRID_BLOCK, 1, 1]])
+      for (const keys of ['Control+e', 'Control+b']) if (!(keys === 'Control+b' && steps === 1 && from + steps > 2 || keys === 'Control+b' && block === GRID_BLOCK)) await check(`caret places: ${view}, ${keys} over ${name}`, async () => {
+        const where = block === GRID_BLOCK ? cell(1) : { block }, held = block === GRID_BLOCK ? GRID[1] : (BODY[block] ?? BESIDE[block] ?? `שורה ${block}`).replace('b', ''), end = from + steps
+        try {
+          for (const isAtEnd of [true, false]) {
+            const at = isAtEnd ? end : from, forward = await home(where), back = forward === 'ArrowLeft' ? 'ArrowRight' : 'ArrowLeft'
+            await press(forward, from)
+            for (let i = 0; i < steps; i++) await press(`Shift+${forward}`)
+            await page.keyboard.press(keys)
+            await idle()
+            await page.keyboard.press(isAtEnd ? forward : back)
+            await page.keyboard.press('x')
+            await shows(where, held.slice(0, at) + 'x' + held.slice(at), `a letter at the ${isAtEnd ? 'end' : 'start'} of what was formatted`)
+            await undo()
+            await shows(where, held, 'the letter undone')
+            await undo()
+            await shows(where, held, 'the format undone')
+            await page.keyboard.press(isAtEnd ? forward : back)
+            await page.keyboard.press('y')
+            await shows(where, held.slice(0, at) + 'y' + held.slice(at), `a letter at the ${isAtEnd ? 'end' : 'start'} after the undo`)
+            await undo()
+            await shows(where, held, 'undone')
+          }
+        } finally { await idle(); for (let i = 0; i < 6 && await shown(where) !== held; i++) await undo() }
+      }, 90_000)
+    // the other window formats what the caret here stands in, takes that back and makes it again: no letter and no thing is another, the caret stays on its side
+    for (const [name, block, at] of [['a picture', 10, 3], ['a picture, before it', 10, 2], ['a symbol', 11, 4], ["a note's mark", 2, 5]])
+      for (const [what, edit] of [['bold', { action: 'format', bold: true }], ['centred', { action: 'paragraph', alignment: 'center' }]]) await check(`caret places: ${view}, another window makes ${what} what stands beside the caret at ${name}`, async () => {
+        const held = (BODY[block] ?? BESIDE[block]).replace('b', '')
+        for (const steps of [[], ['undo'], ['undo', 'redo']]) await undoneAfter({ [block]: held }, async () => {
+          await go({ block }, at)
+          await other({ ...edit, block, offset: 1, endBlock: block, endOffset: 3 })
+          for (const action of steps) await other({ action, steps: 1 })
+          await page.keyboard.press('x')
+          await shows({ block }, held.slice(0, at) + 'x' + held.slice(at), `a letter after ${[what, ...steps].join(', ')}`)
+        })
+      }, 60_000)
+    // drawn here and refused then: the text is as it was, the things in their places, and what was typed behind it on the caret's side
+    for (const [name, block, at, keys, expected] of [
+      ['an alignment, the caret behind a picture', 10, 3, ['Control+e'], { 10: 'אבPxגד' }],
+      ['an Enter in letters', 21, 2, ['Enter'], { 21: 'שוxרה 21' }],
+      ['a Backspace that joins letters', 31, 0, ['Backspace'], { 30: 'שורה 30', 31: 'xשורה 31' }],
+      ['an Enter behind a picture', 10, 3, ['Enter'], { 10: 'אבPxגד' }],
+      ['an Enter before a picture', 10, 2, ['Enter'], { 10: 'אבxPגד' }],
+      ['an Enter between a picture and a symbol', 11, 3, ['Enter'], { 11: 'אבPxSגד' }],
+      ['a Backspace that joins a paragraph to one a picture ends', 13, 0, ['Backspace'], { 12: 'אבP', 13: 'xגד' }],
+      ['a Delete at the end of one a picture ends', 12, 3, ['Delete'], { 12: 'אבPx', 13: 'גד' }],
+    ]) await check(`caret places: ${view}, refused: ${name}, a letter typed behind it`, () => undoneAfter(Object.fromEntries(Object.keys(expected).map((one) => [one, (BESIDE[one] ?? `שורה ${one}`).replace('E', '')])), async () => {
+      await go({ block }, at)
+      await page.evaluate(() => {
+        const typed = new Promise((go) => { window.__rigTyped = go })
+        let refused = null      // (what is typed behind it goes after it, as at the service)
+        window.__fdvEditGate = () => { if (refused) return refused.catch(() => {}); return refused = typed.then(() => { throw new Error('refused by the test') }) }
+        window.__rigRefused = () => !!refused
+      })
+      try { for (const key of [...keys, 'x']) { await page.keyboard.press(key); await frame() } } finally { await page.evaluate(() => window.__rigTyped()) }
+      await idle()
+      await page.evaluate(() => { window.__fdvEditGate = undefined })
+      for (const [one, atoms] of Object.entries(expected)) await shows({ block: +one }, atoms, 'refused')
+      if (!await page.evaluate(() => window.__rigRefused())) throw new Error('nothing was refused')
+    }), 60_000)
     // an undo or a redo that puts a picture, a symbol, a note's mark in or takes it out changes no letter: its row is known by them only once it is drawn again
     for (const [what, block, at] of [['a picture', 10, 3], ['a symbol', 11, 4], ["a note's mark", 2, 5]]) await check(`caret places: ${view}, ${what} brought back by an undo and taken by a redo, keys and clicks before it is drawn`, async () => {
       const held = (BODY[block] ?? BESIDE[block]).replace('b', ''), taken = held.slice(0, at - 1) + held.slice(at), where = { block }, letters = [...held.slice(0, at)].filter((one) => /[א-ת]/.test(one)).length
@@ -430,7 +509,6 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
     }, 60_000)
 
     // selected cells and what stands in them without a letter
-    const cell = (paragraph) => ({ block: GRID_BLOCK, paragraph })
     const grid = async (expected, when) => { for (let i = 0; i < 4; i++) await shows(cell(i), expected[i], `${when}, cell ${i}`) }
     const taken = () => page.evaluate(() => new Set([...document.querySelectorAll('.fdv-selected-cell')].filter((one) => one.offsetParent !== null)).size)
     const cellsTaken = async (count, when) => { let last; await waitFor(`${when}: ${count} cells selected`, async () => (last = await taken()) === count, 6_000, 20).catch((e) => { throw new Error(`${e.message}: ${last}`) }) }
@@ -664,7 +742,7 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
   }, 60_000)
 
   await check('caret places: no console errors', async () => {
-    const errors = consoleErrors.filter((e) => !/ResizeObserver loop completed|no seforim database is configured|no spell checking dictionary/.test(e))
+    const errors = consoleErrors.filter((e) => !/ResizeObserver loop completed|no seforim database is configured|no spell checking dictionary|refused by the test/.test(e))
     if (errors.length) throw new Error(errors.join(' | '))
     return 'none'
   })

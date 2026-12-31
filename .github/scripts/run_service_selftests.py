@@ -30,9 +30,12 @@ SELFTESTS = [
     ('--combined-search-selftest', [], 'COMBINED-SEARCH: PASS'),
     ('--otzaria-notes-selftest', [], 'otzaria notes selftest: PASS'),
     ('--found-libraries-selftest', [], 'found libraries selftest: PASS'),
+    ('--personal-books-selftest', [], 'personal books selftest: PASS'),
     ('--hebrewbooks-download-selftest', [], 'hebrewbooks download selftest: PASS'),
     ('--userdb-carryover-selftest', [], 'userdb carry-over selftest: PASS'),
     ('--userspace-selftest', [], 'USERSPACE: PASS'),
+    # A folder index of another installation or computer copied here (issue #504): its paths moved, only changed files read again
+    ('--folder-index-import-selftest', [], 'folder index import selftest: PASS'),
     ('--shared-data-selftest', [], 'ok   streams end with the service'),
     ('--line-phrase-selftest', ['KitveiHakodesh/vue-frontend/src/utils/searchPhrase.cases.json'], r'  PASS .*'),
     ('--semantic-catalog-parity', [], r'catalog parity: \d+ good, \d+ refused, 0 failures'),
@@ -44,9 +47,12 @@ SELFTESTS = [
     ('--fastdocview-renumber-selftest', [], 'ALL PASSED'),
     ('--fastdocview-refusal-selftest', [], 'ALL PASSED'),
     ('--fastdocview-stop-selftest', [], 'ALL PASSED'),
+    ('--fastdocview-file-watch-selftest', [], 'ALL PASSED'),
     # The file explorer page: the real Windows context menu read and run
     ('--shell-menu-selftest', [], 'shell menu selftest: PASS'),
     ('--explorer-listing-selftest', [], 'explorer listing selftest: PASS'),
+    # The vowelings offered for one word hold that word alone (the Nakdan pane puts them in its place)
+    ('--nakdan-word-selftest', [], 'nakdan word selftest: PASS'),
 ]
 
 

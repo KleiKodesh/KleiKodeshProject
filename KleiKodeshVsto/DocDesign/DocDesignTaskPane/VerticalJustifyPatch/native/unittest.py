@@ -1,6 +1,6 @@
 """unittest.py - VjFixBand: mirror a band inside the section only for RTL (wdir 4)."""
 import ctypes, os
-d = ctypes.WinDLL(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vjfix.dll"))
+d = ctypes.WinDLL(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Native", "WordPatches%d.dll" % (ctypes.sizeof(ctypes.c_void_p) * 8)))
 f = d.VjFixBand; f.argtypes = [ctypes.POINTER(ctypes.c_int)] * 2 + [ctypes.c_int]
 def run(rect, sect, wdir):
     r = (ctypes.c_int * 4)(*rect); s = (ctypes.c_int * 4)(*sect); ok = f(r, s, wdir); return ok, list(r)
@@ -17,3 +17,4 @@ for args, want in cases:
     got = run(*args)
     if got != want: bad += 1; print("FAIL", args, got, "want", want)
 print(f"{len(cases) - bad}/{len(cases)} passed")
+raise SystemExit(1 if bad else 0)

@@ -8,8 +8,7 @@ interface Window {
       removeEventListener(event: string, handler: (event: MessageEvent) => void): void
     }
   }
-  /** Injected by C# on startup — persisted dark mode from registry. Used by themeStore
-   *  to sync Vue's theme to the title bar on startup, so both always agree regardless
-   *  of which host last saved the setting. */
-  __webviewIsDark?: boolean
+  /** Injected by C# on startup: the host (Windows, or Word) is dark. Later changes come as
+   *  the 'hostTheme' event; see webview-host/hostTheme.ts. */
+  __webviewHostIsDark?: boolean
 }

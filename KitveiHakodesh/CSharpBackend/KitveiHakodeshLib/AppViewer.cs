@@ -725,6 +725,8 @@ namespace KitveiHakodeshLib
             BackColorChanged += (_, __) => _SyncSplashBackColor();
             VisibleChanged += OnVisibleChanged;
             ParentChanged += OnParentChanged;
+            // In Word the add-in tells when Word's theme changed (AddinCommands.ShowKitveiHakodesh).
+            if (!inWord) Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnWindowsSettingsChanged;
             Controls.Add(_webView);
             _InitSplash();
             _ = InitAsync();
@@ -754,13 +756,14 @@ namespace KitveiHakodeshLib
                 if (_webView.CoreWebView2 != null)
                     _webView.CoreWebView2.MemoryUsageTargetLevel =
                         CoreWebView2MemoryUsageTargetLevel.Normal;
-                // Its FIRST show after the page loaded (Word pane on a cold start) gets focus:
-                // FocusWebContent on NavigationCompleted skipped it while hidden. Only once, or
+                NotifyHostThemeChanged();   // it may have changed while the page slept
+                // Its FIRST show after the page loaded gets focus:
+                // FocusLoadedContent on NavigationCompleted skipped it while hidden. Only once, or
                 // every pane re-show would take the keyboard from the document.
                 if (!_focusedOnFirstShow && _webView.CoreWebView2 != null)
                 {
                     _focusedOnFirstShow = true;
-                    FocusWebContent();
+                    FocusLoadedContent();
                 }
                 return;
             }
@@ -1218,13 +1221,13 @@ namespace KitveiHakodeshLib
 
         /// <summary>
         /// The facts only the host knows, injected before the page loads: whether it runs in the
-        /// Word task pane (VSTO), and the persisted dark mode so Vue can
-        /// sync its theme to the title bar on startup, whichever host last saved it.
+        /// Word task pane (VSTO), and whether the host (Windows, or Word) is dark, for a
+        /// page set to match it.
         /// </summary>
         private string HostFactsScript() =>
             "window.__webviewIsVsto=" + (IsVstoHost ? "true" : "false") + ";" +
             (string.IsNullOrEmpty(WindowId) ? "" : "window.__webviewWindowId=" + KitveiHakodeshLib.Bridge.JsonPayloadWriter.ToJson(WindowId) + ";") +
-            "window.__webviewIsDark=" + (AppSettingsRegistry.GetDarkMode() ? "true" : "false") + ";" +
+            "window.__webviewHostIsDark=" + (AppSettingsRegistry.HostIsDark() ? "true" : "false") + ";" +
             (StartHidden ? "window.__khsStartHidden=true;" : "") +
             (IsPageHost ? "window.__khsPageHost=true;" : "") +
             KiwixHostFact();
@@ -1235,6 +1238,7 @@ namespace KitveiHakodeshLib
         {
             if (disposing)
             {
+                Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnWindowsSettingsChanged;
                 if (_bridge != null) HostErrorLog.Detach(_bridge);
                 UninstallHorizontalWheelFilter();
 

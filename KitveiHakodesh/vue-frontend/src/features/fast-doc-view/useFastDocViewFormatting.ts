@@ -16,7 +16,7 @@ import { useWhenInputRests } from './useWhenInputRests'
 import { selectedText } from './fastDocViewSelectedDrawing'
 
 export type FastDocViewFormatEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
-  'captureFormatTarget' | 'pendingFormatHere' | 'caretFormatVersion' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
+  'captureFormatTarget' | 'commandInTurn' | 'pendingFormatHere' | 'caretFormatVersion' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
 
 /** The last colour / highlight used, for every notebook of the session (as Word's split buttons). */
 export const lastColor = ref('C00000')
@@ -95,6 +95,20 @@ export function useFastDocViewFormatting(options: {
    * SwTextShell::ExecCharAttr.)
    */
   function showSent(format: FastDocViewRunFormat) {
+    // (later: as it is where the selection is by then, the formats on their way with it; another key may have come, or the caret gone elsewhere)
+    if (isInKey()) setTimeout(() => refreshLooks(), KEY_SHOWN_AFTER_MS)
+    else showSentNow(format)
+  }
+  /**
+   * What the ribbon shows of a command, a key's 50 ms later, as VS Code's (menuService.ts MenuImpl: a context key's change is told after `eventDebounceDelay`, 50; LibreOffice 300,
+   * bindings.cxx SfxBindings::Invalidate, TIMEOUT_FIRST). Sooner it asks for a frame, and till that one is drawn Chromium holds the service's answer back (serviceReplyBuffer.ts): bold by
+   * Ctrl+B was drawn a frame late for its button's sake.
+   */
+  const isInKey = () => isKeysCommand || hostWindow.event?.type === 'keydown'
+  /** A key's command runs, maybe in its turn after the key (commandInTurn). */
+  let isKeysCommand = false
+  const KEY_SHOWN_AFTER_MS = 50
+  function showSentNow(format: FastDocViewRunFormat) {
     refreshLooks()
     if (!options.barShown()) return
     runLooks.value = withFormat(runLooks.value, { ...format, growSteps: undefined })      // its steps are counted: refreshLooks has the formats sent
@@ -178,6 +192,13 @@ export function useFastDocViewFormatting(options: {
   /** A style just applied, shown until the outline (asked again a moment after edits) catches up. */
   const appliedStyle = shallowRef<{ block: number; style: FastDocViewParagraphStyleId } | null>(null)
   watch(headings, () => { appliedStyle.value = null })
+
+  /** Not over an outline read since the command: that one is newer. */
+  function showStyle(block: number, style: FastDocViewParagraphStyleId): void {
+    const read = headings.value, show = () => { if (headings.value === read) appliedStyle.value = { block, style } }
+    if (isInKey()) setTimeout(show, KEY_SHOWN_AFTER_MS)
+    else show()
+  }
 
   /** The caret paragraph's style, from the outline (Heading N = outline level N). */
   const paragraphStyle = computed<FastDocViewParagraphStyleId>(() => {
@@ -297,7 +318,7 @@ export function useFastDocViewFormatting(options: {
     editor.applyParagraphStyle(target, style === 'Normal' ? null : style)
     // shown at once (the outline catches up a moment later and replaces it, a refused edit included)
     const block = target?.places?.[0].block ?? selectionBlock.value
-    if (block != null && block >= 0 && target) appliedStyle.value = { block, style }
+    if (block != null && block >= 0 && target) showStyle(block, style)
   }
 
   /** Word's Ctrl+Space (character formatting) or Home > Font eraser (`all`: the paragraphs reset to Normal too). */
@@ -307,7 +328,7 @@ export function useFastDocViewFormatting(options: {
     refreshLooks()
     // the paragraph shown as Normal at once (the outline catches up, as applyStyle)
     const block = target?.places?.[0].block ?? selectionBlock.value
-    if (all && block != null && block >= 0 && target) appliedStyle.value = { block, style: 'Normal' }
+    if (all && block != null && block >= 0 && target) showStyle(block, 'Normal')
   }
 
   const ACTIONS: Record<FormatShortcutId, () => void> = {
@@ -333,7 +354,10 @@ export function useFastDocViewFormatting(options: {
     if (!id) return
     event.preventDefault()
     event.stopPropagation()
-    ACTIONS[id]()
+    editor.commandInTurn(() => {
+      isKeysCommand = true
+      try { ACTIONS[id]() } finally { isKeysCommand = false }
+    })
   }, { capture: true })
 
   /** "Bold (Ctrl+B)" for a tooltip. */
@@ -342,10 +366,13 @@ export function useFastDocViewFormatting(options: {
     return keys ? `${label} (${keys})` : label
   }
 
+  /** The ribbon's button, as its key (VS Code: a menu, a button and a key run one command, editorExtensions.ts Command.runCommand). */
+  const inTurn = <A extends unknown[]>(command: (...args: A) => void) => (...args: A) => editor.commandInTurn(() => command(...args))
   return {
-    runLooks, runLooksNow, captureTarget: () => editor.captureFormatTarget(), looks, paragraphStyle, lastColor, lastHighlight, toggle, applyColor, applyHighlight,
-    applyFontSize, applyStyle, clearFormatting, withKeys, toggleStrike, toggleVertAlign, applyUnderlineStyle, applyFontName, growFont, changeCase,
-    cycleCase, openFontDialog,
+    runLooks, runLooksNow, captureTarget: () => editor.captureFormatTarget(), looks, paragraphStyle, lastColor, lastHighlight, withKeys,
+    toggle: inTurn(toggle), applyColor: inTurn(applyColor), applyHighlight: inTurn(applyHighlight), applyFontSize: inTurn(applyFontSize), applyStyle: inTurn(applyStyle),
+    clearFormatting: inTurn(clearFormatting), toggleStrike: inTurn(toggleStrike), toggleVertAlign: inTurn(toggleVertAlign), applyUnderlineStyle: inTurn(applyUnderlineStyle),
+    applyFontName: inTurn(applyFontName), growFont: inTurn(growFont), changeCase: inTurn(changeCase), cycleCase: inTurn(cycleCase), openFontDialog: inTurn(openFontDialog),
   }
 }
 

@@ -21,7 +21,7 @@ Computer roots are limited to folders file search covers (`checkUserSpaceFolder`
 The catalog (the roots) is the list; an index is something a folder in it can have (`useUserSpaceIndexes.ts`, rules in
 `userSpaceIndexRules.ts`). Indexing a folder in "index management" adds it to the catalog; a folder indexed before that joins it when
 either page opens. Adding a folder to the catalog does not index it: a passing banner offers to, and its row has an index button beside
-remove. "Index management" lists every computer folder of the catalog, indexed or not. The content search's filter
+remove. "Index management" lists every computer folder of the catalog, indexed or not. While an index builds or reads PDF texts its row has a pause button, and a resume button once paused (as the HebrewBooks panel). The content search's filter
 lists the catalog folders too, in UserSpace's order: a computer folder without a built index starts unchecked, and is checked once its index is built
 (user, 2026-12-30), unless the user unchecked it. Checked before that, its files are read one by one. The folder button searches any folder once. After a search the filter is the same tree, whole: rows show their hits
 (`folderFilterTree.ts`), none is hidden (user, 2026-12-28). Removing a folder from the catalog deletes its index, unless another catalog folder inside it

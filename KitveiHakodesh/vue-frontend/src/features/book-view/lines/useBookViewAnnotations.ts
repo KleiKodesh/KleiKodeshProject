@@ -1,3 +1,4 @@
+import { selectedTextWithoutSeifLabels } from './seifLabel'
 import { strippedOffsetOfPoint } from '@/utils/lineTextOffsets'
 import { oneCopyPerLine, rangeInOneCopy } from './splitLineCopies'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -213,7 +214,7 @@ export function useBookViewAnnotations(
     const selection = extractSelectionOnLine()
     if (!selection || selection.lines.length === 0) return
     const firstLine = selection.lines[0]!
-    const rawQuote = hostWindow.getSelection()?.toString() ?? ''
+    const rawQuote = selectedTextWithoutSeifLabels(hostWindow.getSelection())
     const quote = rawQuote.replace(/[\u0591-\u05C7]/g, '').trim()
     // The toolbar's tool: the selection was only the note's range - cleared now (read above), and
     // not put back after the save, so the selection menu does not come up over the editor.

@@ -261,6 +261,23 @@ public sealed class FastDocViewHeading
     public string Text { get; set; } = "";
 }
 
+/// <summary>What <c>fastDocViewWatch</c> returns: whether another program changed the file (else nothing for a while: the page asks again).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewWatchResult
+{
+    public bool Changed { get; set; }
+    /// <summary>The changed file, for the next question's <see cref="FastDocViewWatchArgs.Seen"/>.</summary>
+    public string Stamp { get; set; } = "";
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewWatchArgs
+{
+    public string DocumentId { get; set; } = "";
+    /// <summary>A change told already for this copy (its file could not be opened): not told again.</summary>
+    public string? Seen { get; set; }
+}
+
 /// <summary>What <c>fastDocViewScan</c> returns: the index state after one more step.</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewScanResult

@@ -100,6 +100,31 @@ describe('FastDocViewBlockCache', () => {
 })
 
 describe('useFastDocViewDocument', () => {
+  it('a file changed on disk is opened again, but not for the save of whoever edits the copy', async () => {
+    const { api, calls } = fakeApi(10)
+    const scope = effectScope()
+    const document = scope.run(() => useFastDocViewDocument({ api }))!
+    await document.open('C:/a.docx')
+    const opens = () => calls.filter((call) => call.op === 'open').length
+    const editor = await acquireSharedOpen(api, 'C:/a.docx', 'editor')
+    let saved = () => {}
+    editor.tellsChanges(() => new Promise<void>((resolve) => { saved = resolve }))
+    const told = document.fileChangedOnDisk('doc1')      // the save wrote the file; its new id is not here yet
+    await flush()
+    editor.replace({ ...editor.summary, documentId: 'saved' })
+    saved()
+    await told
+    expect(opens()).toBe(1)
+    expect(document.summary.value?.documentId).toBe('saved')
+
+    editor.tellsChanges(() => Promise.resolve())
+    await document.fileChangedOnDisk('saved')
+    expect(opens()).toBe(2)
+    expect(document.summary.value?.documentId).toBe('doc2')
+    await editor.release()
+    scope.stop()
+  })
+
   it('cancels a running open in the service when another file opens or the page goes away', async () => {
     const { api } = fakeApi(100)
     const opens: { path: string; openId: string; resolve: () => void }[] = []

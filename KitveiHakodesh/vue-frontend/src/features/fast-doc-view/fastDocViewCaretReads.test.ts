@@ -69,7 +69,7 @@ it('the editor reads the selection once for a caret move, a caret format waiting
   const host = pages([0], [0])
   const session = {
     filePath: 'x.docx', edit: vi.fn(() => new Promise(() => {})), drawLocally: vi.fn(), paragraphText: vi.fn(async () => 'אבג'), knownText: () => 'אבג',
-    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(), settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
+    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(), noteText: vi.fn(), settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
   }
   const fastDocument = {
     blockAt: () => ({ kind: 'paragraph', html: '<p></p>' }), isBlockFresh: () => true, blockCount: ref(2), drawLocally: vi.fn(), redrawFromFile: vi.fn(),
@@ -95,4 +95,48 @@ it('the editor reads the selection once for a caret move, a caret format waiting
   getSelection()!.collapse(text(host, 0), 1)
   await told()
   expect(editor.caretFormatHere()).toBeNull()      // dropped by the move
+})
+
+describe('the texts the next key needs are read ahead', () => {
+  /** Paragraphs of these texts, none known; the blocks read once the selection is `[block, offset]` (to `[endBlock, endOffset]`). */
+  async function readsAt(texts: string[], [block, offset]: [number, number], end?: [number, number], kinds: Record<number, string> = {}) {
+    const host = document.createElement('div')
+    host.tabIndex = 0
+    host.contentEditable = 'true'
+    host.innerHTML = texts.map((one, index) => `<div class="paged-block" data-block="${index}" data-fast-doc-view-text-root><p>${one}</p></div>`).join('')
+    document.body.append(host)
+    const known = new Map<number, string>()
+    const paragraphText = vi.fn(async (index: number) => { known.set(index, texts[index]!); return texts[index]! })
+    const session = {
+      filePath: 'x.docx', edit: vi.fn(() => new Promise(() => {})), drawLocally: vi.fn(), paragraphText, knownText: (index: number) => known.get(index),
+      save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(), noteText: vi.fn(), settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
+    }
+    const fastDocument = {
+      blockAt: (index: number) => ({ kind: kinds[index] ?? 'paragraph', html: '<p></p>' }), isBlockFresh: () => true, blockCount: ref(texts.length), drawLocally: vi.fn(), redrawFromFile: vi.fn(),
+      refetchBlocks: vi.fn(), refetchRange: vi.fn(), onSpliced: () => () => {}, onWholeChange: () => () => {}, readBlocks: vi.fn(), origin: {}, summary: ref(null),
+    }
+    scope = effectScope()
+    scope.run(() => useFastDocViewEditor({
+      session: session as never, fastDocument: fastDocument as never, host: ref(host),
+      blockElement: (index) => host.querySelector<HTMLElement>(`[data-block="${index}"]`), revealIndex: () => {}, scrollToIndex: () => {},
+    }))
+    if (end) getSelection()!.setBaseAndExtent(text(host, block), offset, text(host, end[0]), end[1])
+    else getSelection()!.collapse(text(host, block), offset)
+    await told()
+    return [...new Set(paragraphText.mock.calls.map(([index]) => index))].sort()
+  }
+  const TEXTS = ['אבג', 'דהו', 'זחט', 'יכל']
+  it('in the middle of a paragraph: its own', async () => expect(await readsAt(TEXTS, [1, 1])).toEqual([1]))
+  it('at its start: the one Backspace joins it with too', async () => expect(await readsAt(TEXTS, [1, 0])).toEqual([0, 1]))
+  it('at its end: the one Delete joins it with too', async () => expect(await readsAt(TEXTS, [1, 3])).toEqual([1, 2]))
+  it('over markup between them', async () => {
+    expect(await readsAt(TEXTS, [2, 0], undefined, { 1: 'other' })).toEqual([0, 2])
+    expect(await readsAt(TEXTS, [0, 3], undefined, { 1: 'other' })).toEqual([0, 2])
+  })
+  it('a table beside it is not read', async () => expect(await readsAt(TEXTS, [1, 0], undefined, { 0: 'table' })).toEqual([1]))
+  it('at the document\'s edges', async () => {
+    expect(await readsAt(TEXTS, [0, 0])).toEqual([0])
+    expect(await readsAt(TEXTS, [3, 3])).toEqual([3])
+  })
+  it('a selection over paragraphs: its two ends, not what is between', async () => expect(await readsAt(TEXTS, [0, 1], [3, 1])).toEqual([0, 3]))
 })

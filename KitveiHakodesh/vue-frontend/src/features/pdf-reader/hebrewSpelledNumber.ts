@@ -17,24 +17,53 @@ const TEN_ALONE = new Set(['עשירי', 'עשירית', 'עשר', 'עשרה'])
 /** The second word of 11-19. */
 const TEEN = new Set(['עשר', 'עשרה'])
 
+const HUNDRED_WORDS = new Map([['מאה', 100], ['מאתימ', 200], ['מאתיימ', 200]])
+/** After a unit: "three hundreds". */
+const HUNDREDS = 'מאות'
+
 /** The word itself, or without the "the" / "and" before it. */
 const find = <T>(map: Map<string, T>, word: string) => map.get(word) ?? (/^[הו]/.test(word) ? map.get(word.slice(1)) : undefined)
 
 /** A word that is a number, or part of one. */
 export function isSpelledNumberWord(word: string): boolean {
   const folded = foldFinals(word)
-  return !!find(UNIT_WORDS, folded) || !!find(TEN_WORDS, folded) || TEN_ALONE.has(folded.replace(/^[הו](?=עש)/, ''))
+  return !!find(UNIT_WORDS, folded) || !!find(TEN_WORDS, folded) || !!find(HUNDRED_WORDS, folded) || folded === HUNDREDS || TEN_ALONE.has(folded.replace(/^[הו](?=עש)/, ''))
+}
+
+interface SpelledNumber {
+  value: number
+  text: string
+  length: number
 }
 
 /** One letter replaced: how OCR misreads a letter. */
 const oneLetterReplaced = (a: string, b: string) => a.length === b.length && [...a].filter((c, i) => c !== b[i]).length === 1
 
+/** The most words a number takes ("shlosh meot ve-esrim ve-echad"). */
+export const MAX_NUMBER_WORDS = 4
+
 /**
- * The number written in words that `words` starts with (1-99: "shlishi", "shlosha asar", "esrim ve-echad",
- * "shnayim ve-esrim"), its text and how many words it takes; null when they start with none. `repair`: a
+ * The number written in words that `words` starts with (1-999: "shlishi", "shlosha asar", "esrim ve-echad",
+ * "shnayim ve-esrim", "mea ve-esrim"), its text and how many words it takes; null when they start with none. `repair`: a
  * misread unit before "asar" is read as the one unit it can be.
  */
-export function readSpelledNumber(words: string[], repair = false): { value: number; text: string; length: number } | null {
+export function readSpelledNumber(words: string[], repair = false): SpelledNumber | null {
+  const [first, second] = words.map(foldFinals)
+  if (!first) return null
+  const units = second === HUNDREDS ? find(UNIT_WORDS, first)?.value : undefined
+  const hundreds = units != null && units >= 3 ? units * 100 : find(HUNDRED_WORDS, first)
+  if (hundreds == null) return readBelowHundred(words, repair)
+  const length = units != null ? 2 : 1
+  const text = words.slice(0, length).join(' ')
+  const [next, ...others] = words.slice(length)
+  const joined = !!next?.startsWith('ו')
+  const rest = next ? readBelowHundred([joined ? next.slice(1) : next, ...others], repair) : null
+  // Without "and" only ten and up follows ("mea esrim"); a lone unit may be the next words of the header.
+  if (!rest || (!joined && rest.value < 10)) return { value: hundreds, text, length }
+  return { value: hundreds + rest.value, text: `${text} ${joined ? 'ו' : ''}${rest.text}`, length: length + rest.length }
+}
+
+function readBelowHundred(words: string[], repair: boolean): SpelledNumber | null {
   const [first, second] = words.map(foldFinals)
   if (!first) return null
   const pair = (value: number) => ({ value, text: `${words[0]} ${words[1]}`, length: 2 })

@@ -41,6 +41,15 @@ internal static class FtsSelectionScopeCheck
             Expect(engine, queries, "@ book 1 (with its note) inside A", new[] { Cat(3, false) }, new[] { 1, 3 }, 1, notes1);
             Expect(engine, queries, "@ no book", new BookSelectionRule[0], new int[0]);
 
+            // The '@' suggestions' category titles (issue 438).
+            ExpectTitles(queries, "category prefix", "ro", 10, "root");
+            ExpectTitles(queries, "a title used twice comes once, the higher category first", "S", 10, "Same", "Sub");
+            ExpectTitles(queries, "at most the limit", "S", 1, "Same");
+            ExpectTitles(queries, "a category without books is left out", "Empty", 10);
+            ExpectTitles(queries, "the hidden shelf and what is under it are left out", "אודות", 10);
+            ExpectTitles(queries, "under the hidden shelf", "Under", 10);
+            ExpectTitles(queries, "nothing typed", "", 10);
+
             // Widened filter: only the books not searched before.
             var delta = SeforimDbFtsSelectionScope.FromSelection(queries, null, null) ?? global::FtsLib.FtsScope.Everything();
             delta.Without.Add(SeforimDbFtsSelectionScope.FromSelection(queries, new[] { Cat(-1, false), Cat(2, true) }, null));
@@ -79,6 +88,12 @@ internal static class FtsSelectionScopeCheck
         }
         Console.WriteLine(_failures == 0 ? "fts-scope selftest: PASS" : $"fts-scope selftest: {_failures} FAILURES");
         return _failures;
+    }
+
+    private static void ExpectTitles(SeforimDbQueries queries, string what, string prefix, int limit, params string[] titles)
+    {
+        var got = queries.FindCatalogCategoryTitles(prefix, limit);
+        Check(got.SequenceEqual(titles), $"{what}: {string.Join(",", got)} (want {string.Join(",", titles)})");
     }
 
     private static BookSelectionRule Cat(int id, bool on) => new() { CategoryId = id, Checked = on };
@@ -144,9 +159,15 @@ internal static class FtsSelectionScopeCheck
             CREATE TABLE line_note (lineId INTEGER, noteIndex INTEGER, charPos INTEGER, hasMarker INTEGER, body BLOB,
                                     PRIMARY KEY (lineId, noteIndex));
             CREATE TABLE category_closure (ancestorId INTEGER, descendantId INTEGER, depth INTEGER);
-            INSERT INTO category VALUES (1, NULL, 'root', 0, 0), (2, 1, 'A', 1, 1), (3, 1, 'B', 1, 2);
-            INSERT INTO category_closure VALUES (1, 1, 0), (2, 2, 0), (3, 3, 0), (1, 2, 1), (1, 3, 1);
-            INSERT INTO book VALUES (1, 2, 'one', 1, 0), (2, 2, 'two', 2, 0), (3, 3, 'three', 3, 0);
+            INSERT INTO category VALUES (1, NULL, 'root', 0, 0), (2, 1, 'A', 1, 1), (3, 1, 'B', 1, 2),
+                                        (4, 2, 'Same', 2, 1), (5, 3, 'Sub', 2, 1), (6, 5, 'Same', 3, 1), (9, 2, 'Empty', 2, 2),
+                                        (7, NULL, 'אודות', 0, 9), (8, 7, 'Under', 1, 1);
+            INSERT INTO category_closure VALUES (1, 1, 0), (2, 2, 0), (3, 3, 0), (1, 2, 1), (1, 3, 1),
+                                        (4, 4, 0), (2, 4, 1), (1, 4, 2), (5, 5, 0), (3, 5, 1), (1, 5, 2),
+                                        (6, 6, 0), (5, 6, 1), (3, 6, 2), (1, 6, 3), (9, 9, 0), (2, 9, 1), (1, 9, 2),
+                                        (7, 7, 0), (8, 8, 0), (7, 8, 1);
+            INSERT INTO book VALUES (1, 2, 'one', 1, 0), (2, 2, 'two', 2, 0), (3, 3, 'three', 3, 0),
+                                    (4, 4, 'no lines a', 4, 0), (6, 6, 'no lines b', 6, 0), (8, 8, 'no lines c', 8, 0);
             INSERT INTO line VALUES (10, 1, 0, 'common one'), (11, 1, 1, 'common two'),
                                     (20, 2, 0, 'common three'), (30, 3, 0, 'common five');
             INSERT INTO line_note VALUES (10, 0, 1, 1, 'common note');";

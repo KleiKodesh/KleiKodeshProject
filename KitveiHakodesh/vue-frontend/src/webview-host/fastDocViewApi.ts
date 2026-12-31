@@ -4,6 +4,7 @@
  * side (Core FastDocView + one Dispatcher case per op) must match it exactly.
  */
 import { serviceCall, serviceGetUrl } from './serviceClient'
+import { clickedWindow } from './serviceReplyBuffer'
 import { logged } from '@/utils/errorLog'
 
 /** What `fastDocViewOpen` returns: the document's identity for every later call, and its shape. */
@@ -102,6 +103,8 @@ export interface FastDocViewBlock {
   levels?: number
   /** A field in it read other blocks. With the list: what an edit elsewhere is checked against (isReached). */
   readsOtherBlocks?: boolean
+  /** `html` is the page's own drawing of a format (useFastDocViewDocument.ts drawFormatLocally); never the service's word. */
+  isDrawnHere?: boolean
   /** A counted field (SEQ, AUTONUM, LISTNUM) in it. */
   showsCounter?: boolean
 }
@@ -228,6 +231,8 @@ export interface FastDocViewApi {
    */
   pictureSource(documentId: string, pictureId: string): Promise<string | null>
   close(documentId: string): Promise<void>
+  /** Waits for another program to change the file: true once it did (and nothing here is unsaved), false after a while without. `seen`: the stamp of a change told already, not told again. Optional: a host without it is not told. */
+  watchFile?(documentId: string, seen: string, signal: AbortSignal): Promise<{ changed: boolean; stamp: string }>
   /** The paged view (optional: a host without it shows no pages): every section's page setup, in block order. */
   pageSections?(documentId: string): Promise<FastDocViewPageSection[]>
   /** The paged view: one header / footer story's HTML ('' when unknown). */
@@ -357,7 +362,7 @@ const serviceFastDocViewApi: FastDocViewApi = {
     await serviceCall('fastDocViewCancelOpen', { openId })
   },
   blocks: async (documentId, first, count) =>
-    await serviceCall<FastDocViewBlocks>('fastDocViewBlocks', { documentId, first, count }),
+    await serviceCall<FastDocViewBlocks>('fastDocViewBlocks', { documentId, first, count }, undefined, { frameOf: clickedWindow() }),
   notes: async (documentId, first, count) =>
     (await serviceCall<FastDocViewNote[]>('fastDocViewNotes', { documentId, first, count })) ?? [],
   noteBlocks: async (documentId, first = 0) =>
@@ -400,6 +405,8 @@ const serviceFastDocViewApi: FastDocViewApi = {
       .catch(logged('fastDocViewApi: close'))
     return Promise.resolve()
   },
+  watchFile: (documentId, seen, signal) =>
+    serviceCall<{ changed: boolean; stamp: string }>('fastDocViewWatch', { documentId, seen }, signal, { background: true }),
   properties: async (documentId) =>
     (await serviceCall<FastDocViewProperties>('fastDocViewProperties', { documentId })) ?? null,
   pageSections: async (documentId) =>
@@ -416,8 +423,8 @@ const serviceFastDocViewApi: FastDocViewApi = {
 }
 
 /** The calls that take no open copy's id (or end it): not tracked. Every other method's FIRST argument must be a
- * document id - a new method that takes something else first belongs here. */
-const UNTRACKED = new Set<keyof FastDocViewApi>(['open', 'cancelOpen', 'toratEmetLinkTarget', 'close'])
+ * document id - a new method that takes something else first belongs here. `watchFile` waits long: a close does not wait for it. */
+const UNTRACKED = new Set<keyof FastDocViewApi>(['open', 'cancelOpen', 'toratEmetLinkTarget', 'close', 'watchFile'])
 
 export const fastDocViewApi: FastDocViewApi = Object.fromEntries(
   Object.entries(serviceFastDocViewApi).map(([name, call]) => [

@@ -1,0 +1,59 @@
+# The Word add-in in real Word, driven with real key presses and clicks: does Word stay usable with the panes open, and where does typing go?
+# Installs Word (not activated) and an add-in setup: the last release's, or one built by a test run of release.yml (setup_run).
+# The checks are .github/scripts/word-addin-live.ps1; `probe` runs another script text in its place (to ask Word something without a commit).
+name: Word add-in live check
+
+on:
+  workflow_dispatch:
+    inputs:
+      setup_run:
+        description: 'Take the setup from this run of release.yml (test: true) instead of the last release'
+        default: ''
+      probe:
+        description: 'PowerShell text to run after the functions of word-addin-live.ps1, instead of its checks'
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: word-addin-live-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  word:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Word, the VSTO runtime and the add-in
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SETUP_RUN: ${{ inputs.setup_run }}
+        run: |
+          git submodule update --init --depth 1 KitveiHakodesh/FastDocView
+          $word = Start-Process pwsh -ArgumentList '-File', 'KitveiHakodesh/FastDocView/scripts/install-word.ps1' -PassThru -NoNewWindow
+          New-Item -ItemType Directory setup | Out-Null
+          if ($env:SETUP_RUN) { gh run download $env:SETUP_RUN --pattern 'test-release-*' --dir setup } else { gh release download --pattern 'KleiKodeshSetup-*.exe' --dir setup }
+          if ($LASTEXITCODE) { throw 'no setup' }
+          $word.WaitForExit()
+          if ($word.ExitCode) { throw "Word: exit $($word.ExitCode)" }
+          # after Word: Windows runs one installation at a time (error 1618)
+          choco install vstor2010 -y --no-progress | Select-Object -Last 2
+          if ($LASTEXITCODE) { throw 'no VSTO runtime' }
+          $setup = Get-ChildItem setup -Recurse -Filter 'KleiKodeshSetup-*.exe' | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '--silent', '--lang', 'en' -Wait -PassThru
+          "$($setup.Name): exit $($p.ExitCode)"
+          if ($p.ExitCode) { throw 'the setup failed' }
+      - name: Drive Word
+        shell: powershell
+        timeout-minutes: 15
+        env:
+          PROBE: ${{ inputs.probe }}
+        run: ./.github/scripts/word-addin-live.ps1 -Out live
+      - name: Screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: word-addin-live, path: live, if-no-files-found: ignore }
