@@ -106,8 +106,16 @@ export interface CaretState {
   isHeldOff: boolean
   /** Counts the user's edits, caret moves and clicks in the text: a selection put back after formatting never overrides one. */
   userActs: number
+  /** The letter of the key pressed last, whose text is told right after it (null: a key an IME takes). An IME's text comes with none. */
+  keyLetter: string | null
+  /**
+   * Where an IME composes when the drawn caret is not the text's (composesAway): a box of its own over the text, so that what it draws is in no
+   * paragraph. VS Code: the IME always writes into a text area beside the text, textAreaEditContextInput.ts. Null: it composes in the text.
+   */
+  composeBox: HTMLElement | null
 }
 export const newCaretState = (): CaretState => ({
   lastCaret: null, typedCaret: null, lastTyping: null, typing: null, compositionStart: null, lastTypedInto: null, lastTypedBlock: -1, modelCaret: null, modelCaretMoves: 0, modelTypedTo: null, virtual: null, isUsersSelection: false, isParagraphClicked: false,
   isCaretPut: false, isAwayAtFocus: false, awaitingCaret: 0, landing: null, composedRoot: null, caretFormat: null, isHeldOff: false, userActs: 0,
+  keyLetter: null, composeBox: null,
 })

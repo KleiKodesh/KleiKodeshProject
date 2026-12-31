@@ -1,5 +1,5 @@
 import type { FastDocViewEditingSession, FastDocViewBeforeEdit } from './fastDocViewEditing'
-import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat, TypedTextFields, CapturedSelection, EditorOptions, FastDocViewReplayedInput, EditTurn, LeftRange, ModelComposition, RunningInput, UndrawnRow, CapturedCut } from './fastDocViewEditorParts'
+import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat, TypedTextFields, CapturedSelection, EditorOptions, FastDocViewReplayedInput, EditTurn, LeftRange, ModelComposition, RunningInput, UndrawnRow, CapturedCut, SentEdit } from './fastDocViewEditorParts'
 import type { HostWindow } from '@/composables/detachedWindow/hostWindow'
 import type { Place, CaretState, VirtualSelection, CaretFormat, Edge } from './fastDocViewCaretState'
 import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewPastedParagraph, FastDocViewEditPlaces, FastDocViewSelectionSides, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
@@ -179,7 +179,6 @@ export interface EditorFunctions {
   holdWord: (word: ModelComposition) => () => void
   putWord: (word: ModelComposition, text: string, isEnded: boolean, typedAt: Place | null, put: (start: Place, end: Place, fields: TypedTextFields) => Promise<Place>) => Promise<Place | null>
   cutRange: (cut: CapturedCut, check: (start: Place, end: Place) => Promise<[Place, Place]>, written?: () => void) => Promise<Place | null>
-  composeBox: () => HTMLElement | null
   compositionDropped: () => void
   noteRefused: () => void
   redrawnRoots: WeakSet<Element>
@@ -193,4 +192,22 @@ export interface EditorFunctions {
   takeBackJoin: ({ offset, places }: Place, next: string, between: number) => TakeBack
   drawnEditFailed: (error: unknown, count?: number) => void
   drawnParagraphText: (block: number) => string | null
+  caretAway: () => void
+  isKeptOutOfWindow: (element: Element) => boolean
+  caretOutOfWindow: () => Place | null
+  landingPlace: () => Place | null
+  caretRect: () => DOMRect | null
+  caretAfterDrawnEdit: (place: Place, sent?: number) => void
+  rowOf: (node: Node) => HTMLElement | null
+  lostTypingCaret: () => Place | null
+  browserTypesIn: (root: Element | null) => void
+  rangeNow: () => Range | null
+  wordEnded: (started: ModelComposition, text: string, wasAway?: boolean) => void
+  settleWord: (word: ModelComposition) => Promise<void>
+  endedUnknown: (text: string) => void
+  sentEdits: Set<SentEdit>
+  sentHolds: Set<{ block: number; }>
+  holdSent: (block: number, by: number) => void
+  releaseSent: (held: { block: number; }) => void
+  settleLost: (given: WaitingRange) => Promise<void>
 }

@@ -52,3 +52,5 @@ export const samePlace = (a: Place, b: Place) => a.block === b.block && a.offset
 export const isWord = (waited: WaitingRange): waited is ModelComposition => 'behind' in waited
 /** A save has put a part of the word in the file: `places` is where. */
 export const isSavedWord = (waited: WaitingRange): waited is ModelComposition & { places: [Place, Place]; saved: string } => isWord(waited) && waited.saved !== undefined && !!waited.places
+export const isLostRange = ({ places, selected }: WaitingRange) =>
+  [...places ?? [], ...(selected ? [selected.start, selected.end] : [])].some((edge) => typeof edge !== 'string' && edge.isLost)

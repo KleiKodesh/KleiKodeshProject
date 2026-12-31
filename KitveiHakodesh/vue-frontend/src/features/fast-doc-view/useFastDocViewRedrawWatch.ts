@@ -4,9 +4,9 @@ import { watch, onScopeDispose } from 'vue'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
 export function useFastDocViewRedrawWatch({
-  host, caretState, composeBox, compositionDropped,
+  host, caretState, compositionDropped,
 }: Pick<EditorFunctions,
-  'host' | 'caretState' | 'composeBox' | 'compositionDropped'>) {
+  'host' | 'caretState' | 'compositionDropped'>) {
   const redrawnRoots = new WeakSet<Element>()
   /** Roots marked by the last mutation batch (the live test's cost probe). */
   let markedRoots = 0
@@ -38,7 +38,7 @@ export function useFastDocViewRedrawWatch({
   }
   watch(host, (element) => {
     redrawWatch.disconnect()
-    const composedIn = caretState.composedRoot ?? composeBox()
+    const composedIn = caretState.composedRoot ?? caretState.composeBox
     if (composedIn && !element?.contains(composedIn)) compositionDropped()      // the other view shown
     if (element) redrawWatch.observe(element, { subtree: true, childList: true })
   }, { immediate: true })
