@@ -767,6 +767,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
     const wrong = [], at = (tool, ...args) => where.evaluate(([tool, args]) => window.__cells[tool](...args), [tool, args])
     const marked = () => where.evaluate(() => [...document.querySelectorAll('.fdv-selected-cell')].map((one) => one.textContent).join(' '))
     const is = async (wanted, what) => { let got; for (let tries = 0; tries < 40; tries++) { got = await marked(); if (got === wanted) return; await page.waitForTimeout(25) } wrong.push({ ...what, wanted, got }) }
+    for (const [name, text] of [['plain', 'tb1'], ['merged', 'mb1'], ['nested', 'nf1']]) await waitFor(`the table of ${text}`, () => at('isShown', twoBlock(name), text), 20_000, 30)      // (just opened, or in the other view)
     const from = await at('letter', twoBlock('plain'), 'tb1', 1)
     await where.mouse.move(from.x, from.y)
     await where.mouse.down()
@@ -791,7 +792,8 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await where.mouse.click(x, y, { button: 'right' })
       await is('ta2', { ...what, when: 'the menu open' })
       await where.locator('.context-menu .context-menu-item').filter({ hasText: /^\s*העתק/ }).first().click({ timeout: 10_000 })
-      await waitFor('the copy', () => where.evaluate(async () => (await navigator.clipboard.readText()) !== 'nothing copied'), 10_000, 30)
+      // (its text is there at the click, its HTML with the service's answer: startClipboardWriting)
+      await waitFor('the copy', () => where.evaluate(async () => (await navigator.clipboard.read())[0].types.includes('text/html')), 10_000, 30)
       const html = await where.evaluate(async () => { const [item] = await navigator.clipboard.read({ unsanitized: ['text/html'] }); return item.types.includes('text/html') ? (await item.getType('text/html')).text() : '' })
       if (!/<table/.test(html)) wrong.push({ ...what, wanted: 'a table in the clipboard', got: html.slice(0, 200) })
       // Word takes the styles from the sheet: the browser must leave it as the service wrote it (scripts/word-copied-sheet-probe.ps1 in FastDocView)
