@@ -51,15 +51,25 @@ export function startClipboardWriting(hostWindow: Window, data: DataTransfer | n
   // (one with nothing to copy leaves what the one before it copies)
   const before = underWay, own = { content: content.catch(() => before?.content ?? null), named, isOthers: false, before: before?.before ?? null }
   underWay = own
-  // another program copies when the user is there, and a field here by the browser's own copy (one with nothing selected copies nothing)
-  const onOther = (event: Event) => { if (event.type === 'blur' || (!event.defaultPrevented && String(hostWindow.getSelection() ?? ''))) own.isOthers = true }
-  if (!named) for (const type of ['blur', 'copy', 'cut']) hostWindow.addEventListener(type, onOther)
+  // another program copies when the user is there (maybe: only a paste goes by it)
+  const onLeft = () => { own.isOthers = true }
+  // a later copy here that is not the editor's: the browser's own of what is selected, or one that put its text in the event. It is the last, so this one writes nothing any more (a cut's text goes all the same)
+  let isReplaced = false
+  const onCopied = (event: Event) => {
+    const types = [...(event as ClipboardEvent).clipboardData?.types ?? []]
+    if (event.defaultPrevented ? types.length === 0 || types.includes(COPY_ID_TYPE) : !String(hostWindow.getSelection() ?? '')) return
+    own.isOthers = isReplaced = true
+    drop(new Error('another copy was made since'))
+  }
+  hostWindow.addEventListener('blur', onLeft)
+  for (const type of ['copy', 'cut']) hostWindow.addEventListener(type, onCopied)
   void Promise.allSettled([own.content, written]).then(async ([, isWritten]) => {
-    for (const type of ['blur', 'copy', 'cut']) hostWindow.removeEventListener(type, onOther)
+    hostWindow.removeEventListener('blur', onLeft)
+    for (const type of ['copy', 'cut']) hostWindow.removeEventListener(type, onCopied)
     if (underWay === own) underWay = null
     else if (underWay && isWritten.status === 'fulfilled') underWay.before = (await content).text
   })
-  return { give: (text, html) => { give({ text, html }); return written }, drop: () => drop(new Error('nothing was copied')) }
+  return { give: (text, html) => { give({ text, html }); return isReplaced ? Promise.resolve() : written }, drop: () => drop(new Error('nothing was copied')) }
 }
 
 /**

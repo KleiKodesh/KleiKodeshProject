@@ -1009,6 +1009,19 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
           await page.keyboard.press('Control+z')
           await settle()
         }
+        // all copied, and something in a field of the app right behind it: the field's, though the service answers later
+        await page.evaluate(() => { const field = window.__field = document.body.appendChild(document.createElement('input')); field.value = 'of the field' })
+        await caretToEnd()
+        const had = await asked()
+        await page.keyboard.press('Control+a')
+        await page.keyboard.press('Control+c')
+        await page.evaluate(() => { window.__field.focus(); window.__field.select() })
+        await page.keyboard.press('Control+c')
+        await waitFor(`${view}: the copy of all asked for`, async () => await asked() > had, 5_000)
+        await page.waitForTimeout(700)
+        if (await onClipboard() !== 'of the field') throw new Error(`${view}: a field's copy behind the copy of all: "${(await onClipboard()).slice(0, 40)}" on the clipboard`)
+        await page.evaluate(() => window.__field.remove())
+        await caretToEnd()
         // the whole copied, a paste at once behind it
         await emptyClipboard(page)
         const lines = await count()
