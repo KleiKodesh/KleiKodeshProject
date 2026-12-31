@@ -9,6 +9,16 @@ import { elementOfNode } from './fastDocViewEditorParts'
 import { watch } from 'vue'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewSelectionReadFunctions {
+  placeCaret: (root: HTMLElement, offset: number, places?: number) => number
+  selectionRests: () => void
+  isInText: (node: Node) => boolean
+  isInputWaiting: () => boolean
+  noteUntoldMove: () => void
+  readUntoldSelection: () => void
+}
+
 export function useFastDocViewSelectionRead({
   session, fastDocument, host, hostWindow, caretState, kindAt, count, blockElement, elementShowing, placeOf, seenRange, selectionPlaces, isNothing, previousParagraph,
   pendingInputs, replay, landingPlace, caretPlace, selectionMade, textRange, cells, commandRange, caretBeforeMark, caretOutOfBodyMarkup, caretOutOfLabel, notRenumbered,

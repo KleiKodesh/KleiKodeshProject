@@ -6,6 +6,16 @@ import type { ParagraphBefore, ParagraphsNow } from './fastDocViewReopened'
 import { domText } from '@/features/notebooks/notebookDomText'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewKeptCaretFunctions {
+  placeNow: (place: Place) => Promise<Place | null>
+  noCaret: () => void
+  keepRenumberedCaret: (splice: FastDocViewSplice) => void
+  keepCaretBehind: (splice: FastDocViewSplice) => void
+  forgetKept: () => void
+  caretChanges: () => number
+}
+
 export function useFastDocViewKeptCaret({
   host, hostWindow, caretState, count, blockElement, selectionPlaces, textOfCaretBlock, viewSent, startPending, pendingInputs, replay, waiting, sentInFlight, textKnownHere,
   modelCaretFor, modelSelectionFor, modelRangeFor, caretMoves, isInputWaiting, isSelectedBackward, run, drawingsOf, restoreSelection,

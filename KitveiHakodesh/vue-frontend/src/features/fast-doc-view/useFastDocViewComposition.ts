@@ -10,6 +10,13 @@ import { isOnMarksLine, moveIntoBreaksRun, heldForWord } from '@/features/notebo
 import type { Place } from './fastDocViewCaretState'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewCompositionFunctions {
+  holdWord: (word: ModelComposition) => () => void
+  compositionDropped: () => void
+  forgetDropped: () => void
+}
+
 export function useFastDocViewComposition({
   fastDocument, host, hostWindow, caretState, blockElement, elementShowing, caretAway, isKeptOutOfWindow, caretOutOfWindow, selectionPlaces, rangeOf, othersEdits,
   startPending, pendingInputs, replay, landingPlace, caretRect, waiting, replace, caretPlace, caretAfterDrawnEdit, cells, placeCaret, rowOf, undrawnIn, sendTyping,

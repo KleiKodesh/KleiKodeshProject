@@ -9,6 +9,20 @@ import { textChangesBetween } from './fastDocViewTextChange'
 import { placesAt } from '@/features/notebooks/notebookDomText'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewDeletesFunctions {
+  replace: (start: Place, end: Place, text: string, typed?: TypedTextFields) => Promise<Place>
+  replaceLines: (start: Place, end: Place, lines: string[], paragraphs?: FastDocViewPastedParagraph[], { ofSelection, isPasted, ...typed }?: TypedTextFields) => Promise<Place>
+  insertLines: (start: Place, end: Place, text: string) => Promise<Place>
+  sidesOf: ({ block, offset, places }: Place) => CaretSides
+  deleteCharacter: (at: Place, backward: boolean, atEdge?: () => Promise<Place>) => Promise<Place>
+  deleteBeside: <T>(caret: Place, side: keyof CaretSides, work: (at: Place) => Promise<T>) => Promise<T | Place>
+  deleteBefore: (at: Place) => Promise<Place>
+  deleteAfter: (at: Place) => Promise<Place>
+  deleteBackward: (caret: Place) => Promise<Place>
+  deleteForward: (caret: Place) => Promise<Place>
+}
+
 export function useFastDocViewDeletes({
   kindAt, blockElement, isNothing, ofSelected, nextParagraph, previousParagraph, checkEditable, checkRange, textAt, isListItem, leaveList, editHere, waiting, follow,
 }: Pick<EditorFunctions,

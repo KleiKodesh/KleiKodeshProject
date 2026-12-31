@@ -5,6 +5,12 @@ import { domPosition } from '@/features/notebooks/notebookDomText'
 import { useEventListener } from '@vueuse/core'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewFoundSelectionFunctions {
+  selectionIsDrawn: () => void
+  landedSelection: () => [Place, Place] | null
+}
+
 export function useFastDocViewFoundSelection({
   host, hostWindow, caretState, blockElement, caretAway, selectionPlaces, placeOfEdge, caretPlace, selectionMade, selectPlaces, userMovedCaret, isSelectedBackward,
 }: Pick<EditorFunctions,

@@ -7,6 +7,12 @@ import { isSavedWord, sameRange, inOrder, samePlace, withCell, isBefore, isWord 
 import { editTrail } from './editTrail'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewPlacesThroughEditsFunctions {
+  othersEdits: () => number
+  splices: () => number
+}
+
 export function useFastDocViewPlacesThroughEdits({
   options, fastDocument, caretState, count, selectionPlaces, isWholeDocument, undoUnknown, sentEdits, inRows, rowsNotDrawnYet, making, waiting, sidesOf, caretPlace,
   selectionMade, running, sentTyping, sentHolds, holdSent, sentInFlight, handOverTyping, typedRootDirty, keepRenumberedCaret, keepCaretBehind, keepUsersSelection, readIn,

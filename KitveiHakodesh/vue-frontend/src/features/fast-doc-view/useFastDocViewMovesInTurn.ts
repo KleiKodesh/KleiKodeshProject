@@ -3,7 +3,7 @@ import type { VirtualSelection, Edge, Place } from './fastDocViewCaretState'
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
 import { domPosition, type MovedInText, stepOverThing, thingsNear, placesBehindAll, crossesCellParagraph, CELL_MARK, moveToLineEnd } from '@/features/notebooks/notebookDomText'
 import { elementOfNode, type WaitingRange } from './fastDocViewEditorParts'
-import { placeOnly, samePlace, isTextKind } from './fastDocViewPlaces'
+import { placeOnly, samePlace, isTextKind, inOrder, isBefore, isSavedWord } from './fastDocViewPlaces'
 import { FastDocViewStaleFetchError } from './useFastDocViewDocument'
 import { textChangeBetween, caretAfterTextChange } from './fastDocViewTextChange'
 import { TextWithThings } from './fastDocViewTextWithThings'
@@ -12,17 +12,24 @@ import { characterStep, moveOverDrawnRows } from './fastDocViewTypingInFlight'
 import { editTrail } from './editTrail'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewMovesInTurnFunctions {
+  wordStep: (from: Place, forward: boolean, textOf: (block: number) => string | undefined) => Place | null
+  caretToEdge: (edgeNow: Edge | (() => Promise<Edge>), moves: number, ends?: readonly Edge[]) => void
+  textWithThingsOf: (block: number, text: string, offset: number) => TextWithThings
+}
+
 export function useFastDocViewMovesInTurn({
   options, fastDocument, host, hostWindow, caretState, kindAt, count, blockElement, elementShowing, selectionPlaces, documentEnd, placeOfEdge, elementOfHtml,
   textOfCaretBlock, sendTyping, textKnownHere, queue, placeCaretWhenDrawn, caretSoon, waiting, selectionMade, caretOutOfBodyMarkup, caretOutOfLabel, selectionRests, inputs,
-  modelCaretFor, modelSelectionFor, modelRangeFor, inOrder, isBefore, caretMoves, leftAt, leaveAt, leftPlaces, selectionIsDrawn, isSelectedBackward, run, isRtlAt,
-  lockedAtCaret, caretStepHere, wordMoveHere, cellMoveHere, lineMoveHere, pageMoveHere, pageLines, isSavedWord,
+  modelCaretFor, modelSelectionFor, modelRangeFor, caretMoves, leftAt, leaveAt, leftPlaces, selectionIsDrawn, isSelectedBackward, run, isRtlAt,
+  lockedAtCaret, caretStepHere, wordMoveHere, cellMoveHere, lineMoveHere, pageMoveHere, pageLines, 
 }: Pick<EditorFunctions,
   'options' | 'fastDocument' | 'host' | 'hostWindow' | 'caretState' | 'kindAt' | 'count' | 'blockElement' | 'elementShowing' | 'selectionPlaces' | 'documentEnd' |
   'placeOfEdge' | 'elementOfHtml' | 'textOfCaretBlock' | 'sendTyping' | 'textKnownHere' | 'queue' | 'placeCaretWhenDrawn' | 'caretSoon' | 'waiting' | 'selectionMade' |
-  'caretOutOfBodyMarkup' | 'caretOutOfLabel' | 'selectionRests' | 'inputs' | 'modelCaretFor' | 'modelSelectionFor' | 'modelRangeFor' | 'inOrder' | 'isBefore' | 'caretMoves' |
+  'caretOutOfBodyMarkup' | 'caretOutOfLabel' | 'selectionRests' | 'inputs' | 'modelCaretFor' | 'modelSelectionFor' | 'modelRangeFor' | 'caretMoves' |
   'leftAt' | 'leaveAt' | 'leftPlaces' | 'selectionIsDrawn' | 'isSelectedBackward' | 'run' | 'isRtlAt' | 'lockedAtCaret' | 'caretStepHere' | 'wordMoveHere' | 'cellMoveHere' |
-  'lineMoveHere' | 'pageMoveHere' | 'pageLines' | 'isSavedWord'>) {
+  'lineMoveHere' | 'pageMoveHere' | 'pageLines' >) {
   /**
    * A move from a selection whose ends may not be drawn (VS Code cursorMoveOperations.ts): Left / Right end at its start or its end (moveLeft, moveRight), by the direction of the paragraph its
    * caret is in (cursorMoveCommands.ts _moveLeft, _moveRight: getTextDirection of the cursor's line); Up goes from its start and Down from its end (moveUp, moveDown), the others from the caret. Not the

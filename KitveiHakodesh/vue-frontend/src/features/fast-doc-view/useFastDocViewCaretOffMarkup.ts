@@ -7,6 +7,13 @@ import { ALL_PLACES, elementOfNode } from './fastDocViewEditorParts'
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewCaretOffMarkupFunctions {
+  caretOutOfBodyMarkup: (at: Place) => Place | null
+  caretOutOfLabel: (before?: boolean) => boolean
+  caretBeforeMark: () => boolean
+}
+
 export function useFastDocViewCaretOffMarkup({
   host, hostWindow, caretState, kindAt, blockElement, previousParagraph, isEmptySectionEnd, selectionRests, placeCaret, textKnownHere,
 }: Pick<EditorFunctions,

@@ -3,6 +3,11 @@ import { ROOT_SELECTOR } from './fastDocViewEditorParts'
 import { watch, onScopeDispose } from 'vue'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewRedrawWatchFunctions {
+  redrawnRoots: WeakSet<Element>
+}
+
 export function useFastDocViewRedrawWatch({
   host, caretState, compositionDropped,
 }: Pick<EditorFunctions,

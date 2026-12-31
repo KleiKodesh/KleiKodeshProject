@@ -1,8 +1,22 @@
 /** The model's caret, by the user's moves counted when a key was pressed: a key that waits acts where the caret was at its press, wherever the user has put it since. */
-import type { Place } from './fastDocViewCaretState'
+import type { Place, VirtualSelection } from './fastDocViewCaretState'
 import { samePlace, inOrder, isLostRange, isBefore } from './fastDocViewPlaces'
 import type { LeftRange } from './fastDocViewEditorParts'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
+
+/** What the other parts take of this one. */
+export interface FastDocViewLeftCaretsFunctions {
+  modelRangeFor: (moves: number) => [Place, Place] | null
+  caretMoves: () => number
+  leftPlaces: (moves?: number) => [Place, Place] | null
+  modelCaretFor: (moves: number) => Place | null
+  movesPressed: () => number
+  leftAt: Map<number, LeftRange>
+  virtualToTake: () => VirtualSelection | null
+  modelSelectionFor: (moves: number) => { from: Place; caret: Place } | null
+  leaveAt: (moves: number, places: readonly [Place, Place] | null, isBackward?: boolean) => LeftRange
+  userMovedCaret: (was?: [Place, Place] | null) => void
+}
 
 export function useFastDocViewLeftCarets({
   caretState, pendingInputs, replay, pressedAt, waiting, readIn, selectedNow, wordAtCaret, selectionIsDrawn, isSelectedBackward,

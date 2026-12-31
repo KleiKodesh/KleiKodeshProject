@@ -1,7 +1,7 @@
 /** The keys that still wait when the page closes or the document is saved: made as edits then, without the drawing they waited for; what cannot be made is told. */
 import type { ModelComposition, FastDocViewReplayedInput, TypedTextFields, CapturedCut } from './fastDocViewEditorParts'
 import type { Place } from './fastDocViewCaretState'
-import { placeOnly, samePlace, sidesOfRange, caretOverCells, sideOf, replacedOffset } from './fastDocViewPlaces'
+import { placeOnly, samePlace, sidesOfRange, caretOverCells, sideOf, replacedOffset, isEmptiedAt } from './fastDocViewPlaces'
 import { readDrawing, readsAs } from '@/features/notebooks/notebookDomText'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
@@ -9,12 +9,20 @@ import { RefusedEdit } from './fastDocViewEditing'
 import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewClosingKeysFunctions {
+  replacingAction: (start: Place, end: Place, text: string, given?: TypedTextFields) => FastDocViewEditAction
+  tellKeysDropped: (count: number) => void
+  isClosing: () => boolean
+  whenCaretsLetGo: () => Promise<void>
+}
+
 export function useFastDocViewClosingKeys({
-  session, caretState, kindAt, blockElement, refusals, ofSelected, replay, queuedWritings, letInputGo, editHere, follow, selectedNow, isEmptiedAt, modelRangeFor, caretMoves,
+  session, caretState, kindAt, blockElement, refusals, ofSelected, replay, queuedWritings, letInputGo, editHere, follow, selectedNow, modelRangeFor, caretMoves,
   leftPlaces, run, continuingTyping, typedInModel, holdWord, putWord, cutRange,
 }: Pick<EditorFunctions,
   'session' | 'caretState' | 'kindAt' | 'blockElement' | 'refusals' | 'ofSelected' | 'replay' | 'queuedWritings' | 'letInputGo' | 'editHere' | 'follow' | 'selectedNow' |
-  'isEmptiedAt' | 'modelRangeFor' | 'caretMoves' | 'leftPlaces' | 'run' | 'continuingTyping' | 'typedInModel' | 'holdWord' | 'putWord' | 'cutRange'>) {
+  'modelRangeFor' | 'caretMoves' | 'leftPlaces' | 'run' | 'continuingTyping' | 'typedInModel' | 'holdWord' | 'putWord' | 'cutRange'>) {
   /** Keys taken at a save or a close (flushWaitingKeys) whose turn has not come: no input before them waits for its caret, which takes frames. */
   let closingInputs = 0
   let letCaretsGo = () => {}

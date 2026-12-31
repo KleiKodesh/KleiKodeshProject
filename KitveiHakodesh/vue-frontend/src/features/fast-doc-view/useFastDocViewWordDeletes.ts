@@ -4,6 +4,12 @@ import { lineAround } from '@/features/notebooks/notebookDomText'
 import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewWordDeletesFunctions {
+  wordEdge: (text: string, offset: number, backward: boolean) => number
+  deleteWordAt: (caret: Place, backward: boolean) => Promise<Place | null>
+}
+
 export function useFastDocViewWordDeletes({
   checkEditable, textAt, replace, deleteBeside, deleteBefore, deleteAfter, textWithThingsOf,
 }: Pick<EditorFunctions,

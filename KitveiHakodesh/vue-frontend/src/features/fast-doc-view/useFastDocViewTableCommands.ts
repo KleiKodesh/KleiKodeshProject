@@ -8,6 +8,11 @@ import { t } from '@/i18n'
 import { samePlace, sideOf } from './fastDocViewPlaces'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewTableCommandsFunctions {
+  stepCell: (given: readonly [Place, Place], back: boolean, fromModel: boolean) => Promise<Place | null>
+}
+
 export function useFastDocViewTableCommands({
   options, session, host, hostWindow, caretState, nextFrame, kindAt, blockElement, elementShowing, selectionPlaces, opensNow, checkEditable, placeInFile, isDrawnAsFetched,
   textAt, formatRefusal, rangeOf, pendingInputs, replay, revealCaretLine, bringIn, editHere, follow, caretPlace, selectionMade, commandRange, modelCaretFor, caretMoves,

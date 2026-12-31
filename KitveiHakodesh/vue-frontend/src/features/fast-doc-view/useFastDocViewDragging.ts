@@ -8,6 +8,16 @@ import type { UndrawnRow } from './fastDocViewEditorParts'
 import { useEventListener } from '@vueuse/core'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewDraggingFunctions {
+  placesNow: (keepsDrawing?: boolean) => [Place, Place] | null
+  selectedNow: () => [Place, Place] | null
+  usersSelection: () => [Place, Place] | null
+  readIn: Map<number, Element>
+  keepUsersSelection: (splice: FastDocViewSplice) => void
+  isReadWith: (row: Element | undefined, moves: number | undefined) => boolean
+}
+
 export function useFastDocViewDragging({
   host, hostWindow, caretState, blockElement, placeOf, selectionPlaces, landingPlace, isInText, running, placeNow, noCaret, rowOf, blockShownIn, undrawnIn, inputs,
   modelCaretFor, modelSelectionFor, caretMoves, wordAtCaret, userMovedCaret, isSelectedBackward, run, rangeNow,

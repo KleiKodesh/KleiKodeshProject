@@ -4,6 +4,11 @@ import { whereItIs, sideOf, sidesOfRange } from './fastDocViewPlaces'
 import { nextTick, onScopeDispose, watch } from 'vue'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewStartBlockFunctions {
+  startPending: () => boolean
+}
+
 export function useFastDocViewStartBlock({
   session, fastDocument, host, hostWindow, caretState, nextFrame, kindAt, count, textOfCaretBlock, placeCaretWhenDrawn, editHere, isListItem, leaveList, isEmptyListItem,
   listFromMarker, deleteCharacter, caretMoves, caretFormatAt, caretFormatFields, wordEdge,

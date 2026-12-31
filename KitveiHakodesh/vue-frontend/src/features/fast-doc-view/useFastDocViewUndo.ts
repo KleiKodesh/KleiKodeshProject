@@ -4,15 +4,23 @@ import { type FastDocViewSplice, replacedBetween, followedSelection, shownAfter 
 import type { UntoldChange, Place } from './fastDocViewCaretState'
 import { domText } from '@/features/notebooks/notebookDomText'
 import { RefusedEdit } from './fastDocViewEditing'
-import { samePlace } from './fastDocViewPlaces'
+import { samePlace, isLostRange } from './fastDocViewPlaces'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
+
+/** What the other parts take of this one. */
+export interface FastDocViewUndoFunctions {
+  untoldChange: (made: RunningInput, splice: FastDocViewSplice) => UntoldChange
+  undoOrRedo: (redo: boolean, steps?: number, sent?: number, word?: ModelComposition | null) => void
+  settleChanges: ({ changes, caret }: RunningInput) => Promise<void>
+  readBesideLater: (made: RunningInput) => Promise<void>
+}
 
 export function useFastDocViewUndo({
   options, caretState, kindAt, count, blockElement, selectionPlaces, textOfCaretBlock, rangeOf, othersEdits, textKnownHere, viewSent, movesPressed, editHere, waiting,
-  running, undrawnIn, modelCaretFor, caretMoves, run, continuingTyping, isLostRange, sentFormats,
+  running, undrawnIn, modelCaretFor, caretMoves, run, continuingTyping, sentFormats,
 }: Pick<EditorFunctions,
   'options' | 'caretState' | 'kindAt' | 'count' | 'blockElement' | 'selectionPlaces' | 'textOfCaretBlock' | 'rangeOf' | 'othersEdits' | 'textKnownHere' | 'viewSent' |
-  'movesPressed' | 'editHere' | 'waiting' | 'running' | 'undrawnIn' | 'modelCaretFor' | 'caretMoves' | 'run' | 'continuingTyping' | 'isLostRange' | 'sentFormats'>) {
+  'movesPressed' | 'editHere' | 'waiting' | 'running' | 'undrawnIn' | 'modelCaretFor' | 'caretMoves' | 'run' | 'continuingTyping' | 'sentFormats'>) {
   function untoldChange(made: RunningInput, splice: FastDocViewSplice): UntoldChange {
     let was: string[] | null = splice.oldLast < splice.first ? null : []
     for (let block = splice.first; was && block <= splice.oldLast; block++) {

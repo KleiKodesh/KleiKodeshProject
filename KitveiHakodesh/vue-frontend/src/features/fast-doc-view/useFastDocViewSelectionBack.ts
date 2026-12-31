@@ -4,15 +4,29 @@ import type { SentFormat } from './sentFormats'
 import { BLOCK_ROW } from './fastDocViewEditableParts'
 import type { CapturedSelection, WaitingRange } from './fastDocViewEditorParts'
 import type { Place, Edge } from './fastDocViewCaretState'
-import { samePlace } from './fastDocViewPlaces'
+import { samePlace, sameRange, inOrder } from './fastDocViewPlaces'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
+
+/** What the other parts take of this one. */
+export interface FastDocViewSelectionBackFunctions {
+  drawingsOf: (blocks: number[]) => (string | null)[]
+  restoreSelection: (target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number, sent: number) => Promise<void>
+  givesFocusBack: (active: Element) => boolean
+  selectTarget: (target: CapturedSelection, range: [Place, Place] | null) => void
+  untilDrawn: (sent: SentFormat) => (isChanged: boolean) => void
+  putSelectionBack: (target: CapturedSelection, range: [Place, Place], actsBefore: number) => void
+  keepSelected: (range: readonly [Place, Place]) => void
+  focusBackSoon: (target: CapturedSelection) => void
+  reselect: (target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number, sent: number) => void
+  selectFromUndrawn: (from: Place, caret: Place) => void
+}
 
 export function useFastDocViewSelectionBack({
   fastDocument, host, hostWindow, caretState, nextFrame, blockElement, selectionPlaces, isOfThisFile, selectVirtual, drawVirtual, selectDocument, viewSent,
-  placeCaretWhenDrawn, bringIn, waiting, selectionMade, placeCaret, sameRange, inOrder, caretMoves, selectPlaces,
+  placeCaretWhenDrawn, bringIn, waiting, selectionMade, placeCaret, caretMoves, selectPlaces,
 }: Pick<EditorFunctions,
   'fastDocument' | 'host' | 'hostWindow' | 'caretState' | 'nextFrame' | 'blockElement' | 'selectionPlaces' | 'isOfThisFile' | 'selectVirtual' | 'drawVirtual' |
-  'selectDocument' | 'viewSent' | 'placeCaretWhenDrawn' | 'bringIn' | 'waiting' | 'selectionMade' | 'placeCaret' | 'sameRange' | 'inOrder' | 'caretMoves' | 'selectPlaces'>) {
+  'selectDocument' | 'viewSent' | 'placeCaretWhenDrawn' | 'bringIn' | 'waiting' | 'selectionMade' | 'placeCaret' | 'caretMoves' | 'selectPlaces'>) {
   /** The drawing of the rows `blocks` (to see when an edit's redraw has replaced it). */
   function drawingsOf(blocks: number[]): (string | null)[] {
     return blocks.map((block) => blockElement(block)?.innerHTML ?? null)

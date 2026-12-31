@@ -14,6 +14,9 @@
  * rows between need not be mounted or read. Ctrl+A and Ctrl+Shift+Home / End make a virtual selection whose ends may
  * be the document's own (not mounted): typing, deleting, pasting, an IME, copy and cut over it go through the service
  * in one call each. Only the blocks near the window are ever read or drawn (WINDOWED).
+ *
+ * Each job has a module of its own, named in its head: the parts made below, each given what it takes of the others (fastDocViewEditorFunctions.ts); what they share of the caret and the
+ * selection is one object (fastDocViewCaretState.ts). Here: the parts put together, the page's keys and input events, and where the drawn selection stands.
  */
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { useEventListener } from '@vueuse/core'
@@ -32,7 +35,7 @@ import { RefusedAsChanged, RefusedEdit, type FastDocViewBeforeEdit } from './fas
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { useFastDocViewCellSelection } from './useFastDocViewCellSelection'
 import { type EditorOptions, type TypedTextFields, type CapturedSelection, type WaitingRange, elementOfNode, ALL_PLACES, NAVIGATION_KEYS, MODIFIER_KEYS, type DrawnFormat, type TakeBack, type SentEdit } from './fastDocViewEditorParts'
-import { samePlace, placeOnly, sidesOfRange } from './fastDocViewPlaces'
+import { samePlace, placeOnly, sidesOfRange, isEmptiedAt, caretOf } from './fastDocViewPlaces'
 import { useFastDocViewPlacesInFile } from './useFastDocViewPlacesInFile'
 import { useFastDocViewDeletes } from './useFastDocViewDeletes'
 import { useFastDocViewLists } from './useFastDocViewLists'
@@ -49,14 +52,11 @@ import { useFastDocViewCaretFormat } from './useFastDocViewCaretFormat'
 import { useFastDocViewFormatEdits } from './useFastDocViewFormatEdits'
 import { useFastDocViewUndo } from './useFastDocViewUndo'
 import { useFastDocViewClosingKeys } from './useFastDocViewClosingKeys'
-import { isSavedWord } from './fastDocViewPlaces'
 import { useFastDocViewRedrawWatch } from './useFastDocViewRedrawWatch'
 import { useFastDocViewTyping } from './useFastDocViewTyping'
 import { useFastDocViewEditsInPage } from './useFastDocViewEditsInPage'
-import { isLostRange } from './fastDocViewPlaces'
 import { useFastDocViewComposition } from './useFastDocViewComposition'
 import { useFastDocViewComposedWord } from './useFastDocViewComposedWord'
-import { inOrder, isBefore, sameRange, isEmptiedAt, caretOf } from './fastDocViewPlaces'
 import { useFastDocViewVirtualSelection } from './useFastDocViewVirtualSelection'
 import { useFastDocViewFoundSelection } from './useFastDocViewFoundSelection'
 import { useFastDocViewCaretOffMarkup } from './useFastDocViewCaretOffMarkup'
@@ -234,8 +234,6 @@ export function useFastDocViewEditor(options: EditorOptions) {
   /** Places in the file as it is open now. */
   const isOfThisFile = (target: CapturedSelection) => target.opens === undefined || target.opens === opensNow()
 
-  // ---- After an edit refused so: the keys waiting then, and a held key's repeats, were for the text as it was ----
-
   /** The key pressed last is a held one's repeat. */
   let isKeyRepeat = false
   const {
@@ -246,8 +244,6 @@ export function useFastDocViewEditor(options: EditorOptions) {
   let isPlainEnter = false
   /** The edit takes or changes text that is there: never text of another opening of the file. (What is put in at a caret, the owner checks: useNotebookDocument.ts checkPlace.) */
   const isForText = (action: FastDocViewEditAction) => 'block' in action && action.action !== 'split' && action.action !== 'insertTable' && action.action !== 'insertNote' && !(action.action === 'text' && action.length === 0 && (action.placesBefore ?? 0) === (action.endPlacesBefore ?? 0))
-
-  // ---- The virtual selection (Ctrl+A, Ctrl+Shift+Home / End): its ends, and the DOM selection drawn for it ----
 
   const {
     documentEnd, placeOfEdge, isNothing, ofSelected, isEmptyRange, nextParagraph, previousParagraph, checkEditable, placeInFile, placeToFormat, placeToLookAt, copyEnds,
@@ -266,12 +262,8 @@ export function useFastDocViewEditor(options: EditorOptions) {
     return placesNow()
   }
 
-  // ---- Lists while typing (the keys of a list item; a marker typed as text) ----
-
   /** A marker the page's last key completed, made a list once the browser drew the key (onInput). */
   let typedMarkerAt: Place | null = null
-
-  // ---- Typing drawn by the browser ----
 
   const {
     redrawnRoots, markedRoots, redrawWatchCost, markRedrawn,
@@ -279,9 +271,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     host, caretState, compositionDropped: (...all) => compositionDropped(...all),
   })
 
-  // ---- The caret after an edit: keys typed before it lands wait, then are replayed one by one ----
-
-  /** Those of them that may leave the caret or the selection elsewhere (not a format, a copy), by the caret moves counted when they were pressed. */
+  /** The inputs being made that may leave the caret or the selection elsewhere (not a format, a copy), by the caret moves counted when they were pressed. */
   const movingInputs = new Set<{ moves: number }>()
 
   /** There is something to undo / redo, for the ribbon's buttons: as the last edit's result said; null: not known (no edit yet, or another view's since). */
@@ -328,7 +318,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     fastDocument, host, caretState, kindAt, blockElement, isDrawnAsFetched, htmlText, sentEdits, typedChange: (...all) => typedChange(...all),
     textKnownHere: (...all) => textKnownHere(...all), composedEdits: (...all) => composedEdits(...all),
   })
-  /** The one of them whose turn it is, till it is answered: the own splice told now is its. */
+  /** The edit given to the session whose turn it is, till it is answered: the own splice told now is its. */
   let making: SentEdit | null = null
   /** What waits for its turn: a queued input's place, a cut, a composed word, an edit whose paragraphs are read first. */
   const waiting = new Set<WaitingRange>()
@@ -466,8 +456,6 @@ export function useFastDocViewEditor(options: EditorOptions) {
     host, hostWindow, caretState, kindAt, blockElement, previousParagraph, isEmptySectionEnd, selectionRests: (...all) => selectionRests(...all), placeCaret: (...all) => placeCaret(...all), textKnownHere: (...all) => textKnownHere(...all),
   })
 
-  // ---- The user's caret or selection while keys pressed before it are made ----
-
   /** Keys typed as model edits (one service edit each), not drawn by the page: the live test counts them; and why the last one was. */
   const viaModel = { keysViaModel: 0, refusedBecause: 'other' }
   const {
@@ -562,7 +550,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
   const {
     isClosing, whenCaretsLetGo, flushWaitingKeys, tellKeysDropped, replacingAction,
   } = useFastDocViewClosingKeys({
-    session, caretState, kindAt, blockElement, refusals: () => refusals(), ofSelected, replay, queuedWritings, letInputGo, editHere, follow, selectedNow, isEmptiedAt,
+    session, caretState, kindAt, blockElement, refusals: () => refusals(), ofSelected, replay, queuedWritings, letInputGo, editHere, follow, selectedNow, 
     modelRangeFor, caretMoves: () => caretMoves(), leftPlaces, run, continuingTyping, typedInModel, holdWord: (...all) => holdWord(...all), putWord, cutRange: (...all) => cutRange(...all),
   })
 
@@ -828,8 +816,6 @@ export function useFastDocViewEditor(options: EditorOptions) {
     insertLines, isOverCells, run, clipboardEnds: (...all) => clipboardEnds(...all), cutOffsets: (...all) => cutOffsets(...all), inTurn,
   })
 
-  // ---- Tables ----
-
   const {
     stepCell, insertTable, insertColumnAt, splitCell, applyTableCommand,
   } = useFastDocViewTableCommands({
@@ -893,7 +879,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     session, host, hostWindow, caretState, kindAt, blockElement, selectionPlaces, opensNow, isWholeDocument, opensOf, refusals: () => refusals(), unlessRefused, isNothing,
     ofSelected, isEmptyRange, copyEnds, checkRange, rangeOf, splices: () => splices(), sendTyping, takeBackTyping, takeBackDelete, drawnTextKnown,
     isSelectionOverRows, typeInPage, startPending: () => startPending(), replay, queue, movesPressed, editHere, waiting, structureInPage, deleteLookInPage, cells, placeCaret,
-    placesNow, isEmptiedAt, caretOf, caretMoves: () => caretMoves(), leftAt, leftPlaces, run, readInTurn, readFromDrawing, editsOver, isFollowed, isLostRange,
+    placesNow, caretMoves: () => caretMoves(), leftAt, leftPlaces, run, readInTurn, readFromDrawing, editsOver, isFollowed, 
     rangeInTurn: (...all) => rangeInTurn(...all), isSelectionToCome: (...all) => isSelectionToCome(...all), isLeftLost, replacingAction, windowPresses: () => windowPresses,
     givesFocusBack: (...all) => givesFocusBack(...all), selectTarget: (...all) => selectTarget(...all),
   })
@@ -903,9 +889,9 @@ export function useFastDocViewEditor(options: EditorOptions) {
   } = useFastDocViewMovesInTurn({
     options, fastDocument, host, hostWindow, caretState, kindAt, count, blockElement, elementShowing, selectionPlaces, documentEnd, placeOfEdge, elementOfHtml,
     textOfCaretBlock, sendTyping, textKnownHere, queue, placeCaretWhenDrawn, caretSoon, waiting, selectionMade, caretOutOfBodyMarkup, caretOutOfLabel, selectionRests,
-    inputs: () => inputs(), modelCaretFor, modelSelectionFor, modelRangeFor, inOrder, isBefore, caretMoves: () => caretMoves(), leftAt, leaveAt, leftPlaces, selectionIsDrawn,
+    inputs: () => inputs(), modelCaretFor, modelSelectionFor, modelRangeFor, caretMoves: () => caretMoves(), leftAt, leaveAt, leftPlaces, selectionIsDrawn,
     isSelectedBackward, run, isRtlAt, lockedAtCaret, caretStepHere, wordMoveHere, cellMoveHere, lineMoveHere, pageMoveHere, pageLines,
-    isSavedWord,
+    
   })
 
   const {
@@ -1090,8 +1076,6 @@ export function useFastDocViewEditor(options: EditorOptions) {
     return caretState.compositionStart?.drawnIn ?? null
   }
 
-  // ---- The formatting bar: run formatting / paragraph style over the selection (one edit each, drawn from the file after) ----
-
   /** Counts every mouse press in the window, the ribbon's too. */
   let windowPresses = 0
 
@@ -1099,7 +1083,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     drawingsOf, untilDrawn, restoreSelection, putSelectionBack, keepSelected, givesFocusBack, selectTarget, focusBackSoon, selectionBack, selectFromUndrawn, reselect,
   } = useFastDocViewSelectionBack({
     fastDocument, host, hostWindow, caretState, nextFrame, blockElement, selectionPlaces, isOfThisFile, selectVirtual, drawVirtual, selectDocument, viewSent,
-    placeCaretWhenDrawn, bringIn, waiting, selectionMade, placeCaret, sameRange, inOrder, caretMoves: () => caretMoves(), selectPlaces,
+    placeCaretWhenDrawn, bringIn, waiting, selectionMade, placeCaret, caretMoves: () => caretMoves(), selectPlaces,
   })
 
   const {
@@ -1129,7 +1113,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     untoldChange, settleChanges, readBesideLater, undoOrRedo,
   } = useFastDocViewUndo({
     options, caretState, kindAt, count, blockElement, selectionPlaces, textOfCaretBlock, rangeOf, othersEdits: () => othersEdits(), textKnownHere, viewSent, movesPressed,
-    editHere, waiting, running: () => running(), undrawnIn, modelCaretFor, caretMoves: () => caretMoves(), run, continuingTyping, isLostRange, sentFormats,
+    editHere, waiting, running: () => running(), undrawnIn, modelCaretFor, caretMoves: () => caretMoves(), run, continuingTyping, sentFormats,
   })
 
   session.attachEditor({ shapeOf, shownRange: () => fastDocument.shownRange?.() ?? options.pagesRange?.() ?? null, beforeRedraw: () => {

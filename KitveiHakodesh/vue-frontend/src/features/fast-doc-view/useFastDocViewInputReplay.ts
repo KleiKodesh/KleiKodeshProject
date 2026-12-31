@@ -8,6 +8,19 @@ import type { ClipboardWriting } from './fastDocViewClipboardWriting'
 import { onScopeDispose } from 'vue'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewInputReplayFunctions {
+  inTurn: (action: () => void, isForSelection?: boolean, onTaken?: () => void, at?: WaitingRange) => void
+  replay: FastDocViewInputReplay<FastDocViewReplayedInput>
+  rangeInTurn: () => [Place, Place] | null
+  queue: (input: FastDocViewReplayedInput, at?: WaitingRange | null) => void
+  isSelectionToCome: () => boolean
+  isLeftLost: () => boolean
+  queuedWritings: Set<ClipboardWriting>
+  letInputGo: (given: FastDocViewReplayedInput) => void
+  pressedAt: () => number | null
+}
+
 export function useFastDocViewInputReplay({
   host, hostWindow, caretState, selectionPlaces, opensNow, opensOf, isKeyRepeat, refusals, noteKeyLost, unlessRefused, isNothing, rangeOf, pendingInputs, movingInputs,
   tellInputsWait, landingPlace, waiting, enterAt, listFromMarker, isListItemKey, replace, replaceLines, insertLines, deleteBackward, deleteForward, follow, structureInPage,

@@ -7,6 +7,18 @@ import { domText } from '@/features/notebooks/notebookDomText'
 import { caretBox, drawnCaretBox } from './fastDocViewCaretLines'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewCaretLandingFunctions {
+  viewSent: () => number
+  bringIn: (index: number, offset?: number) => void
+  revealCaretLine: () => void
+  shownCaretBox: (node: Node, offset: number) => DOMRect | null
+  placeCaretWhenDrawn: (place: Place, text?: string, fromText?: string, sent?: number) => Promise<boolean>
+  caretSoon: (place: Place, sent?: number) => void
+  landingPlace: () => Place | null
+  caretRect: () => DOMRect | null
+}
+
 export function useFastDocViewCaretLanding({
   options, host, hostWindow, caretState, framesReleased, isDrawingStopped, nextFrame, blockElement, elementShowing, placeOf, leaveCaretUndrawn, isKeptOutOfWindow,
   caretOutOfWindow, drawnOffset, waiting, replay, caretPlace, selectionMade, forgetKept, caretChanges, caretMoves, pendingInputs, selectPlaces, readUntoldSelection,

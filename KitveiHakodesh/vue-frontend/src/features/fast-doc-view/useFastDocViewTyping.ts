@@ -4,7 +4,7 @@ import { type FastDocViewTextChange, textChangeBetween, textChangeBack } from '.
 import type { EditTurn, WaitingRange, TakeBack } from './fastDocViewEditorParts'
 import { editTrail } from './editTrail'
 import { domText, afterEmptyDrawnPart, drawnCharacterBeside, FIELD_CHARACTER, meetsLinkEdge, isOnMarksLine, placesAt, crossesCellParagraph, lineAround, moveIntoBreaksRun } from '@/features/notebooks/notebookDomText'
-import type { FastDocViewEditResult, FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditResult, FastDocViewEditAction, FastDocViewEditPlaces } from '@/webview-host/notebooksApi'
 import type { Place, TypingKind } from './fastDocViewCaretState'
 import { samePlace, sidesOfRange, isTextKind } from './fastDocViewPlaces'
 import { RefusedAsChanged, FastDocViewEditSkipped, FastDocViewDrawnEditTakenBack } from './fastDocViewEditing'
@@ -15,6 +15,31 @@ import { useDebounceFn } from '@vueuse/core'
 import { rootTypedInto } from './fastDocViewTypedRoots'
 import { BLOCK_ROW, rowBlock, isOverRows, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, MARK_LINE_CLASS } from './fastDocViewEditableParts'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
+
+/** What the other parts take of this one. */
+export interface FastDocViewTypingFunctions {
+  textKnownHere: (block: number) => string | undefined
+  sendTyping: (redraw?: boolean, turn?: EditTurn) => void
+  takeBackTyping: (was: string) => TakeBack
+  takeBackDelete: (from: string, to: string) => TakeBack
+  drawnTextKnown: (block: number) => string | null
+  isSelectionOverRows: () => boolean
+  typeInPage: (type: string, text: string, start: Place | null, end: Place | null) => boolean
+  takeBackSplit: TakeBack
+  takeBackJoin: ({ offset, places }: Place, next: string, between: number) => TakeBack
+  drawnEditFailed: (error: unknown, count?: number) => void
+  drawnParagraphText: (block: number) => string | null
+  lostTypingCaret: () => Place | null
+  browserTypesIn: (root: Element | null) => void
+  sentHolds: Set<{ block: number; }>
+  holdSent: (block: number, by: number) => void
+  releaseSent: (held: { block: number; }) => void
+  typedChange: ({ sentText, text, caret, over, sides }: NonNullable<{ block: number; sentText: string; text: string; kind: TypingKind; continuesUndoStep: boolean; opens: number; checkDrawn?: boolean; caret?: number; over?: { offset: number; length: number; pointIsStart?: true; }; sides?: FastDocViewEditPlaces; } | null>) => FastDocViewTextChange & { ofSelection?: true; pointIsStart?: true; }
+  sentInFlight: FastDocViewTypingInFlight
+  sentTyping: Map<number, number>
+  handOverTyping: () => { waited: WaitingRange; action: FastDocViewEditAction; }
+  typedRootDirty: () => void
+}
 
 export function useFastDocViewTyping({
   session, fastDocument, host, hostWindow, caretState, kindAt, blockElement, selectionPlaces, opensOf, noteRefused, noteKeyLost, redrawnRoots, pendingInputs, readsToAsk,

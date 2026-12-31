@@ -7,6 +7,19 @@ import { elementOfNode } from './fastDocViewEditorParts'
 import { editTrail } from './editTrail'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewCaretStepsFunctions {
+  kindDrawn: (block: number) => string | undefined
+  shownRoot: ({ block, offset, places }: Place, from?: HTMLElement | null) => HTMLElement | null
+  isRtlAt: (root: Element, node: Node) => boolean
+  caretRoot: () => HTMLElement | null
+  placeCaretFrom: (root: HTMLElement, { offset, places }: Place, extend: boolean) => void
+  stepTo: (place: () => Place | null, extend: boolean) => true
+  lockedAtCaret: () => Element | null
+  caretStepHere: (direction: "left" | "right", extend: boolean) => boolean
+  wordMoveHere: (direction: "left" | "right", extend: boolean) => boolean
+}
+
 export function useFastDocViewCaretSteps({
   options, host, hostWindow, caretState, kindAt, blockElement, placeOf, endOfDrawn, nextParagraph, previousParagraph, textKnownHere, revealCaretLine, bringIn,
   placeCaret, landWhenDrawn, cellMoveHere, wordStep,

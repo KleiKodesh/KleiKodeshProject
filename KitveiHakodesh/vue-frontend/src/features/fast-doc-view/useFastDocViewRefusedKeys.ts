@@ -5,6 +5,15 @@ import { useDebounceFn } from '@vueuse/core'
 import type { Place } from './fastDocViewCaretState'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewRefusedKeysFunctions {
+  refusals: () => number
+  unlessRefused: (work: () => Promise<Place | null>) => () => Promise<Place | null>
+  noteKeyLost: (isRepeat: boolean, count?: number) => void
+  noteRefused: () => void
+  deselect: () => void
+}
+
 export function useFastDocViewRefusedKeys({
   host, hostWindow, caretState, isKeyRepeat, tellKeysDropped,
 }: Pick<EditorFunctions,

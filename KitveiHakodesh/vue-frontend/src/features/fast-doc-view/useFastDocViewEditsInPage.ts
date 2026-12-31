@@ -8,6 +8,13 @@ import { FastDocViewDrawnEditTakenBack } from './fastDocViewEditing'
 import { drawWithoutLook } from './fastDocViewFormatDrawing'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewEditsInPageFunctions {
+  structureInPage: (type: string, start: Place | null, end: Place | null, sent?: number, text?: string, turn?: EditTurn) => boolean
+  deleteLookInPage: (start: Place, end: Place) => boolean
+  caretAfterDrawnEdit: (place: Place, sent?: number) => void
+}
+
 export function useFastDocViewEditsInPage({
   session, fastDocument, caretState, kindAt, count, blockElement, endOfDrawn, opensNow, opensOf, refusals, isNothing, ofSelected, nextParagraph, previousParagraph, viewSent,
   pendingInputs, readsToAsk, caretSoon, editHere, waiting, selectionMade, placeCaret, sendTyping, takeBackDelete, takeBackSplit, takeBackJoin, drawnEditFailed,

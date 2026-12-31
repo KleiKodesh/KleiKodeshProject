@@ -11,6 +11,23 @@ import { failureText, isRefusal, documentRefusal } from './fastDocViewRefusals'
 import { t } from '@/i18n'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewInputQueueFunctions {
+  follow: (start: Place, end?: Place) => readonly [Place, Place]
+  run: (work: () => Promise<Place | null>, keepsTyping?: boolean, at?: WaitingRange, opens?: number, sent?: number, moves?: number, made?: { isUndo?: boolean; isStanding?: boolean; over?: () => void }) => void
+  pendingInputs: () => number
+  inputs: () => Promise<void>
+  readInTurn: (work: (asked: () => void) => Promise<void>, at?: WaitingRange, over?: () => void) => void
+  readFromDrawing: (given: WaitingRange) => void
+  editsOver: (start: Place, end: Place) => void
+  isFollowed: () => boolean
+  asInput: (work: () => void, over: () => void) => void
+  running: () => RunningInput | null
+  readsToAsk: () => number
+  settleLost: (given: WaitingRange) => Promise<void>
+  tellInputsWait: () => void | undefined
+}
+
 export function useFastDocViewInputQueue({
   session, fastDocument, caretState, kindAt, count, blockElement, opensOf, noteRefused, deselect, isNothing, placeInFile, textAt, textOfCaretBlock, viewSent, movingInputs,
   placeCaretWhenDrawn, waiting, replay, caretPlace, selectionMade, sendTyping, forgetKept, placesNow, caretMoves, leftAt, leaveAt, movesPressed, selectionRests, isClosing,

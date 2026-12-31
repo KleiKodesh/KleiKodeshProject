@@ -9,6 +9,18 @@ import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { nextTick } from 'vue'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewUndrawnRowsFunctions {
+  undrawnIn: (node: Node) => UndrawnRow | undefined
+  typedInRow: (block: number, shown: string, change: FastDocViewTextChange) => void
+  rowOf: (node: Node) => HTMLElement | null
+  blockShownIn: (row: HTMLElement) => number
+  notRenumbered: () => FastDocViewSplice[]
+  inRows: (told: FastDocViewSplice, full: FastDocViewSplice) => (row: Element | null) => FastDocViewSplice
+  rowsNotDrawnYet: (splice: FastDocViewSplice, comes: (row: Element | null) => FastDocViewSplice | null, isDrawn: boolean) => void
+  drawnOffset: (place: Place, element: HTMLElement, text: string | undefined, tries: number) => number | null
+}
+
 export function useFastDocViewUndrawnRows({
   fastDocument, host, caretState, kindAt, blockElement, isDrawnAsFetched, htmlText, sentEdits, typedChange, textKnownHere, composedEdits,
 }: Pick<EditorFunctions,

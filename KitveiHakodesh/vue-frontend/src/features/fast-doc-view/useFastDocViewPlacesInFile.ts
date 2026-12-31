@@ -14,6 +14,28 @@ import { editRefusalReason, documentRefusal } from './fastDocViewRefusals'
 import { t } from '@/i18n'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewPlacesInFileFunctions {
+  isNothing: (start: Place, end: Place) => boolean
+  ofSelected: (start: Place, end: Place) => {}
+  nextParagraph: (block: number) => number
+  previousParagraph: (block: number) => number
+  checkEditable: (place: Place, isRangeEnd?: boolean) => Promise<number>
+  checkRange: (start: Place, end: Place, waited?: WaitingRange) => Promise<[Place, Place]>
+  textAt: (place: Place, keepsCodes?: boolean) => Promise<string>
+  formatRefusal: (error: unknown, message?: "refused" | "refusedTable" | "refusedInsertTable") => string | null
+  placeInFile: (place: Place, takesLook?: boolean) => Promise<Place>
+  isDrawnAsFetched: (block: number, drawn: string) => boolean
+  isEmptyRange: (start: Place, end: Place) => boolean
+  copyEnds: (start: Place, end: Place) => Promise<{ start: Place; end: Place; sides: FastDocViewSelectionSides; }>
+  documentEnd: () => Promise<Place>
+  placeOfEdge: (edge: Edge) => Promise<Place>
+  elementOfHtml: (html: string) => Element
+  textOfCaretBlock: (block: number) => Promise<string | undefined>
+  placeToFormat: (place: Place) => Promise<Place>
+  htmlText: (html: string) => string
+}
+
 export function useFastDocViewPlacesInFile({
   session, fastDocument, hostWindow, nextFrame, kindAt, count, blockElement, othersEdits, isBlockHeld,
 }: Pick<EditorFunctions,

@@ -1,5 +1,5 @@
 /** Lists while typing: the keys of a list item (Enter, Tab, Backspace at its start), and a marker typed as text that begins a list. */
-import type { Place } from './fastDocViewCaretState'
+import type { Place, CaretFormat } from './fastDocViewCaretState'
 import type { CapturedSelection, WaitingRange } from './fastDocViewEditorParts'
 import { RefusedAsChanged, RefusedEdit } from './fastDocViewEditing'
 import { showToast } from '@/composables/useToast'
@@ -8,6 +8,17 @@ import { whereItIs, samePlace } from './fastDocViewPlaces'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { UNLABELLED_ITEM_ATTRIBUTE, domText } from '@/features/notebooks/notebookDomText'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
+
+/** What the other parts take of this one. */
+export interface FastDocViewListsFunctions {
+  isListItem: (block: number) => Promise<boolean>
+  leaveList: (block: number) => Promise<Place>
+  isEmptySectionEnd: (root: Element) => boolean
+  isEmptyListItem: (block: number) => Promise<boolean>
+  listFromMarker: (at: Place) => Promise<Place>
+  enterAt: (at: Place, look?: CaretFormat | null) => Promise<Place>
+  isListItemKey: (type: string, at: Place) => boolean
+}
 
 export function useFastDocViewLists({
   session, fastDocument, hostWindow, caretState, nextFrame, kindAt, blockElement, opensNow, opensOf, previousParagraph, formatRefusal, rangeOf, textKnownHere,

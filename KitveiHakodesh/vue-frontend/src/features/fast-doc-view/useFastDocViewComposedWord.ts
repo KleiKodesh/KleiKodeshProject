@@ -7,6 +7,17 @@ import { RefusedEdit } from './fastDocViewEditing'
 import { type FastDocViewSplice, textChangeAt, followedRange, shownAfter, movedBlock, textChangesBetween } from './fastDocViewTextChange'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewComposedWordFunctions {
+  putWord: (word: ModelComposition, text: string, isEnded: boolean, typedAt: Place | null, put: (start: Place, end: Place, fields: TypedTextFields) => Promise<Place>) => Promise<Place | null>
+  wordEnded: (started: ModelComposition, text: string, wasAway?: boolean) => void
+  settleWord: (word: ModelComposition) => Promise<void>
+  endedUnknown: (text: string) => void
+  wordAtCaret: () => ModelComposition | undefined
+  composedEdits: () => { action: FastDocViewEditAction; moves: number; row?: Element; }[]
+  savedWordAfter: (word: ModelComposition & { places: [Place, Place]; }, splice: FastDocViewSplice) => () => void
+}
+
 export function useFastDocViewComposedWord({
   session, fastDocument, caretState, count, selectionPlaces, refusals, rangeOf, splices, viewSent, pendingInputs, replay, queue, caretSoon, sentEdits, waiting, replace,
   follow, running, sentHolds, holdSent, releaseSent, modelRangeFor, caretMoves, run, settleLost, continuingTyping, typedInModel, holdWord, isBlockHeld, caretFormatAt,

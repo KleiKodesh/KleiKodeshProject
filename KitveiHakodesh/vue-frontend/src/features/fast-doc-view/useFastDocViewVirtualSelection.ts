@@ -1,11 +1,24 @@
 /** The virtual selection (Ctrl+A, Ctrl+Shift+Home / End; CaretState.virtual): its ends, and the DOM selection drawn for it, where its rows are; and any two places selected in the drawing. */
 import type { Edge, Place, VirtualSelection } from './fastDocViewCaretState'
-import { shallowRef } from 'vue'
+import { shallowRef, type ShallowRef } from 'vue'
 import { elementOfNode, ROOT_SELECTOR, ALL_PLACES } from './fastDocViewEditorParts'
 import { BLOCK_ROW, rowTextRoot, rowBlock } from './fastDocViewEditableParts'
 import { domText } from '@/features/notebooks/notebookDomText'
 import { samePlace } from './fastDocViewPlaces'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
+
+/** What the other parts take of this one. */
+export interface FastDocViewVirtualSelectionFunctions {
+  selectPlaces: (start: Place, end: Place) => boolean
+  selectVirtual: (start: Edge, end: Edge, draw: (selection: Selection, root: HTMLElement) => void, opens?: number, isBackward?: boolean) => void
+  drawVirtual: (given: Pick<VirtualSelection, 'start' | 'end' | 'isBackward'>, selection: Selection, root: HTMLElement) => void
+  selectDocument: () => void
+  virtualShown: () => boolean
+  virtualEnds: ShallowRef<Place[], Place[]>
+  hasVirtualFallen: ({ shown }: VirtualSelection) => boolean
+  keepVirtual: (kept: VirtualSelection) => void
+  drawnSelection: () => { range: StaticRange; inside: Node[]; } | null
+}
 
 export function useFastDocViewVirtualSelection({
   host, hostWindow, caretState, blockElement, elementShowing, placeOf, opensOfPlaces, revealCaretLine, cells, selectionRests, placeCaret, sendTyping, modelCaretFor,
