@@ -575,12 +575,14 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await back(plain)
     }
     // a style of the user's own renamed, from its menu: the cells selected still, for the format after it and the keys that go on with them
-    const tile = where.locator('[data-test="ribbon-style"]').filter({ hasText: 'Mine' }).first()
+    // (from the whole gallery: in a window 1,000 wide, as the desktop app's, the ribbon's row has no room for its tile)
+    const more = where.locator('[data-test="ribbon-style-more"]:visible').first(), tile = where.locator('[data-test="ribbon-style-gallery-menu"] [data-style="Mine"]')
     const told = (edit) => page.waitForEvent('console', { predicate: (message) => message.text().includes(`views redrawn ${edit}:`), timeout: 10_000 })
     for (let time = 0; time < 3; time++) {
       const what = { style: 'renamed', time }
       count++
       await select(WAYS.forwards)
+      await more.click()
       await tile.click({ button: 'right' })
       await where.locator('.context-menu .context-menu-item').nth(1).click()
       await where.locator('[data-test="style-name"]').fill('Yours')
