@@ -177,13 +177,13 @@ export const lacking = (runs, wanted) => runs.map(({ text, rPr }) => [text, rPr,
 const toggleOn = (rPr, name) => new RegExp(`<w:${name}(?:\\s+w:val="(?:1|true|on)")?\\s*/>`).test(rPr)
 
 /**
- * Another window to leave the app's for (`take`: it has the focus then, and says how that went; `leave`: it is gone); null: none can be had here. On Linux another page of the browser. On Windows a page of WebView2 is no
+ * Another window to leave the app's for (`take`: it has the focus then; `isInFront`: the system says so; `leave`: it is gone); null: none can be had here. On Linux another page of the browser. On Windows a page of WebView2 is no
  * window on the screen and takes nothing from the app's: another program's own is (other-window.ps1), on the CI runner only, whose screen is nobody's.
  */
 async function otherWindow(page) {
   if (process.platform !== 'win32') {
     const other = await page.context().newPage().catch(() => null)
-    return other && { take: async () => { await other.bringToFront(); return '' }, leave: () => other.close() }
+    return other && { take: async () => { await other.bringToFront(); return { told: '', isInFront: false } }, leave: () => other.close() }
   }
   if (!process.env.CI) return null
   const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'other-window.ps1')
@@ -199,9 +199,9 @@ async function otherWindow(page) {
     if (!line.value?.startsWith(what)) { program.kill(); throw new Error(`the other window says "${line.value}", not "${what}": ${errors.slice(0, 400)}`) }
     return line.value
   }
-  await said('ready', 60_000)
+  const ready = await said('ready', 60_000)
   return {
-    take: async () => { program.stdin.write('take\n'); return `; the other window: ${await said('there', 5_000)}` },
+    take: async () => { program.stdin.write('take\n'); const there = await said('there', 5_000); return { told: ` (the app in front first: ${ready}; the other window: ${there})`, isInFront: /True$/.test(there.trim()) } },
     leave: async () => { program.stdin.end(); await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 5_000))]); program.kill() },
   }
 }
@@ -924,13 +924,17 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
         const Real = window.__realClipboardItem = window.ClipboardItem
         window.ClipboardItem = class extends Real { constructor(data) { super(Object.fromEntries(Object.entries(data).map(([type, blob]) => [type, Promise.resolve(blob).then((one) => new Promise((done) => setTimeout(() => done(one), 1500)))]))) } }
       })
+      let left = ''
       try {
         await page.keyboard.press('Control+c')
         await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false })
         const how = await other.take()
         // (told to the page a moment after the system has done it; the clipboard's answer is 1.5 s away)
         for (let i = 0; i < 20 && await page.evaluate(() => document.hasFocus()); i++) await page.waitForTimeout(25)
-        if (await page.evaluate(() => document.hasFocus())) throw new Error(`the window still has the focus${how}`)
+        // (another program's window in front is the proof itself: the browser in the app may not have been told)
+        const isTold = !await page.evaluate(() => document.hasFocus())
+        if (!isTold && !how.isInFront) throw new Error(`the window still has the focus${how.told}`)
+        left = `the window left before the answer${how.told}${isTold ? '' : ', the page not told of it'}`
         await page.waitForTimeout(2_500)
       } finally {
         await other.leave()
@@ -939,7 +943,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
         await page.evaluate(() => { window.ClipboardItem = window.__realClipboardItem })
       }
       await lettersCopied(page, waitFor, text2)
-      told.push('the window left before the answer')
+      told.push(left)
     } else told.push('the window left: not tried, this rig opens no other window')
     await page.keyboard.press('Control+z')
     await settle()
