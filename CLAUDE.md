@@ -117,15 +117,15 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 
 # Held to a standard, not matched tit for tat (user, 2026-12-31)
 
-- VS Code / Monaco, LibreOffice and Word are the standard we are held to. We do not have to match them tit for tat.
+- VS Code / Monaco, LibreOffice and Word are the standard we are held to. We do not have to match them tit for tat. What we do stays;
+  HOW we do it changes: use judgement and some flexibility, never a rule carried out rigidly where it no longer serves its purpose.
 - Rare cases are accounted for too. Impossible cases are ignored.
 - The priority, now and from now on: development is efficient, fast and easy, at the same quality as until now (user, 2026-12-31). Time is
   saved by small pieces, short tests side by side and modular code, never by dropping a check.
 - Development that comes to a halt is red-flagged and reported to the user: what is stuck, on what, since when.
 - No bug is tolerable if a user can ever encounter it, but fixing bugs must not stop proper development efficiency (user, 2026-12-31). One that a piece brings or makes worse is fixed before the piece
   lands. One that master already has does not hold the landing: it is written down with how to reproduce it, and fixed right after, before anything new.
-- Do not repeat (2026-12-31): a coordinator held "text beside objects" to within 16 ms a letter of master, and the attempts to get
-  there broke the layout in five test documents; and it kept listing commands a few ms over Monaco as bugs.
+- Do not repeat: a 16 ms a letter limit that broke the layout of five test documents; commands a few ms over Monaco listed as bugs.
 
 # A small change costs a small change (VITAL CANON, user 2026-12-23)
 
