@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, ref, shallowRef } from 'vue'
 import type { PinnedCommentaryGroup } from '../bookViewTypes'
+import type { ReaderSearchOptions } from '@/composables/useReaderSearchOptions'
 
 const api = vi.hoisted(() => ({ resolve: vi.fn(), open: vi.fn() }))
 vi.mock('@/webview-host/seforimApi', async (original) => {
@@ -34,6 +35,7 @@ function mount(start: { pinned?: number | null; line?: number | null; groups?: C
     readerPlace: () => ({ bookId: 1, lineId: 50 }),
     commentaries: { groups: shallowRef(start.groups ?? [listed(20), listed(30), listed(20, 'b')]), loaded: ref(true), ensure: async () => undefined },
     openingLineIds,
+    searchOptions: { read: (text: string) => ({ text, language: null }), version: ref(0) } as unknown as ReaderSearchOptions,
   }); return () => null } }).mount(document.createElement('div'))
   const draw = () => single.attachText({ scrollToLine, retainedLineRanges: () => [], onLinesTextEvicted: () => undefined })
   return { single, isOn, visible, pinned, line, scrollToLine, draw, openingLineIds }

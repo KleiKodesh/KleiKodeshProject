@@ -29,6 +29,8 @@ export function useCommentaryPanelFind(
   search: PanelSearch,
   scrollToMatch: (flatIndex: number, occurrence: number) => void,
   hostWindow: HostWindow,
+  /** Changes when the search options do. */
+  optionsVersion: () => number,
 ) {
   const visible = ref(false)
 
@@ -83,7 +85,7 @@ export function useCommentaryPanelFind(
       scrollToMatch(search.currentMatchFlatIndex.value, search.currentMatchOccurrence.value)
   }
 
-  watch(search.searchedText, () => { hasStepped = false })
+  watch([search.searchedText, optionsVersion], () => { hasStepped = false })
 
   watch(search.matchCount, (count) => {
     const owed = owedStep

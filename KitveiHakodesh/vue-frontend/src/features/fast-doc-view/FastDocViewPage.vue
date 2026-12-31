@@ -72,7 +72,7 @@ import { domPosition } from '@/features/notebooks/notebookDomText'
 import type { WindowedScrollerApi, WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { slotForSearchMode, type CommentarySlot, type SearchMode } from '@/components/readingSearchModes'
 import { useFastDocViewSearch, type FastDocViewMatch } from './useFastDocViewSearch'
-import { documentSearchLanguage } from '@/utils/searchLanguage'
+import { useReaderSearchOptions, type OpenedSearch } from '@/composables/useReaderSearchOptions'
 import { useFastDocViewSearchResults } from './useFastDocViewSearchResults'
 import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { useFastDocViewCopy } from './useFastDocViewCopy'
@@ -558,12 +558,15 @@ useContextMenuLongPress(scrollerElement, (event) => {
 const searchVisible = ref(false)
 // A folder search's hit opens with its query in the bar (fastDocViewPendingSearch): while the bar still holds that text, the search reads
 // the same query language (wildcards, fuzzy words, several words) the folder search did, and the text marks the words it matched.
-const openedSearch = ref<{ query: string; maxWordDistance: number; requireOrdered: boolean } | null>(null)
-/** How a query is read: the opened query by its own search's rules; in a reader, typed operators in the query language too. Null: as it stands. */
+const openedSearch = ref<OpenedSearch | null>(null)
+/** The reader's search options (the bar's dropdown), for the text and the notes. Editing mode has VS Code's find instead. */
+const searchOptions = useReaderSearchOptions({ opened: openedSearch, stateKey: tabId ? `${tabId}|${filePath}` : null })
+/** How a query is read: the opened query by its own search's rules; in a reader, typed operators and the search options in the query language too. Null: as it stands. */
 function searchLanguage(text: string) {
-  const opened = openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null
-  return isEditable ? opened : documentSearchLanguage(text, opened)
+  if (!isEditable) return searchOptions.read(text).language
+  return openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null
 }
+const readerSearchOptions = isEditable ? {} : { sentText: (text: string) => searchOptions.read(text).text, optionsVersion: () => searchOptions.version.value }
 /** Editing mode: the bar is VS Code's find and replace (useVsCodeFind) - but a notebook opened from a search result reads its query as that search did. */
 const usesVsCodeFind = computed(() => isEditable && !openedSearch.value)
 /** Editing mode's find / replace in the app's own syntax (made below, once the search and its shown state exist): the text search's step source. */
@@ -573,6 +576,7 @@ const search = useFastDocViewSearch({
   documentId: () => fastDocument.summary.value?.documentId,
   currentBlock: () => pagesView.value ? pagedView.value?.topBlock() ?? 0 : windowedScroller.value?.readFirstVisible(0)?.index ?? 0,
   language: searchLanguage,
+  ...readerSearchOptions,
   phrase: !isEditable,
   isIndexComplete: () => fastDocument.isIndexComplete.value,
   reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
@@ -590,6 +594,7 @@ const notesSearch = useFastDocViewSearch({
   currentBlock: () => notesPaneRef.value?.windowedScroller()?.readFirstVisible(0)?.index ?? 0,
   scope: 'notes',
   language: searchLanguage,
+  ...readerSearchOptions,
   phrase: !isEditable,
   isIndexComplete: () => fastDocument.isIndexComplete.value,
   reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
@@ -2730,6 +2735,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :mode="searchMode"
           :panel-placeholder="$t('fastDocView.searchNotesPlaceholder')"
           :query="activeSearch.query.value"
+          :search-options="isEditable ? undefined : searchOptions"
           @close="closeSearch"
           @mode-change="moveSearch"
           @query-change="activeSearch.query.value = $event"

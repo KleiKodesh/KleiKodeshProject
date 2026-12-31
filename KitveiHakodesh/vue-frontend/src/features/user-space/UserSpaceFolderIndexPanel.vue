@@ -45,11 +45,19 @@ function holderOf(folder: string): string {
     .reduce((a, b) => (b.length > a.length ? b : a), '')
 }
 
+/** Why no index was made: the picked folder has its own, or the innermost indexed folder around it holds it (that one is named). */
+function alreadyIndexedText(folder: string): string {
+  const holder = holderOf(folder)
+  return !holder || isSamePath(folder, holder)
+    ? t('userSpace.folderIndex.sameIndexed', { folder })
+    : t('userSpace.folderIndex.alreadyIndexed', { folder: holder })
+}
+
 async function addFolder(folder: string) {
   notice.value = null
   try {
     const added = await indexFolder(folder)
-    if (!added.created) notice.value = { message: t('userSpace.folderIndex.alreadyIndexed', { folder: added.folder }), severity: 'info' }
+    if (!added.created) notice.value = { message: alreadyIndexedText(added.folder), severity: 'info' }
   } catch (e) {
     logError(`folder indexes: add ${folder}`, e)
     notice.value = { message: t('userSpace.folderIndex.addFailed', { folder }), details: errorText(e), severity: 'error' }

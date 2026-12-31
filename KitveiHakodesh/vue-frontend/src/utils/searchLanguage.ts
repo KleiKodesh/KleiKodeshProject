@@ -26,12 +26,3 @@ export function hasSearchOperators(text: string): boolean {
 
 /** The query language's options for typed text in a book: the words in order, next to each other. */
 export const TYPED_SEARCH_LANGUAGE = { maxWordDistance: 0, requireOrdered: true } as const
-
-/**
- * The query language's options for a document's search text, or null when it is matched as it stands. `opened`: the options of the
- * library / folder search that opened the document with this very text, not edited since; its rules stay (else its hit may not match).
- */
-export function documentSearchLanguage<Language extends object>(text: string, opened: Language | null): Language | typeof TYPED_SEARCH_LANGUAGE | null {
-  if (opened) return needsSearchLanguage(text) ? opened : null
-  return hasSearchOperators(text) ? TYPED_SEARCH_LANGUAGE : null
-}

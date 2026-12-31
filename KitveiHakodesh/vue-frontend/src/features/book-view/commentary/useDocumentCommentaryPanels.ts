@@ -17,6 +17,7 @@ import { findBooksByName, getBookById } from '@/webview-host/seforimApi'
 import { logged } from '@/utils/errorLog'
 import { createCommentaryUserAnnotations } from './commentaryUserAnnotations'
 import { useStaticCommentaryFilterGroups, type CommentaryGroup } from './useCommentary'
+import { useReaderSearchOptions } from '@/composables/useReaderSearchOptions'
 import { useCommentaryPanelSlot, type CommentaryPanel, type CommentaryViewInstance } from './useCommentaryPanelSlot'
 import { createCommentarySyncRegistry } from '../useBookViewScrollSync'
 import { useBookViewCommentaryAnnotations } from '../useBookViewCommentaryAnnotations'
@@ -86,6 +87,7 @@ export function useDocumentCommentaryPanels(options: {
     selectedLineId: noLine,
     commentaryLineId: noLine,
     hasCommentaries: ref(false),
+    searchOptions: useReaderSearchOptions(),
     lines: () => ({ loadedCount: 0 }),
     getHighlightsForLine: (lineId: number) => annotations.getHighlightsForLine(lineId),
     getNotesForLine: (lineId: number) => annotations.getNotesForLine(lineId),

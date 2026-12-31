@@ -32,6 +32,10 @@ export interface FastDocViewSearchOptions {
   isIndexComplete?: () => boolean
   /** The query language's options for this query text (a folder search's hit opened with its query), or null for the plain substring search. */
   language?: (text: string) => FastDocViewSearchLanguage | null
+  /** The text sent with the query language (the search options' signs written on its words). Omitted: as typed. */
+  sentText?: (text: string) => string
+  /** Changes when the search options do (reactive): the query is searched again. */
+  optionsVersion?: () => number
   /** Plain text of several words: matched in order, next to each other, whatever punctuation is between (searchPhrase.ts). Omitted: literally as typed. */
   phrase?: boolean
   /** A failed step: reopens on a "source changed" error (true), else false - useFastDocViewDocument's reopenIfSourceChanged. */
@@ -52,6 +56,10 @@ export interface FastDocViewMatch {
   block: number
   occurrence: number
 }
+
+/** A search as the service got it: the same typed text under other options is another search. */
+export const searchKeyOf = (sentText: string, language: FastDocViewSearchLanguage | null | undefined) =>
+  JSON.stringify([sentText, language?.maxWordDistance ?? null, language?.requireOrdered ?? null])
 
 /**
  * In-document search over the windowed document, behaving like the book view's search
@@ -79,6 +87,8 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
    * results, so the marks never show the text being typed over the previous query's blocks. '' = no results.
    */
   const resultsQuery = ref('')
+  /** The search the shown results belong to (searchKeyOf); '' = no results. */
+  const resultsKey = ref('')
   const currentMatch = ref(0)
   const isSearching = ref(false)
   let generation = 0
@@ -95,11 +105,24 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
   const blocksPerStep = options.blocksPerStep ?? FAST_DOC_VIEW_SEARCH_BLOCKS_PER_STEP
 
   /** One bounded scan of this search's scope. */
-  const searchStep = (documentId: string, text: string, from: number, max: number) =>
-    options.stepper ? options.stepper(documentId, text, from, max)
-    : options.scope === 'notes'
-      ? options.api.searchNotes(documentId, text, false, from, max, options.language?.(text) ?? null, options.phrase)
-      : options.api.search(documentId, text, false, from, max, options.language?.(text) ?? null, options.phrase)
+  const searchStep = (documentId: string, text: string, from: number, max: number) => {
+    if (options.stepper) return options.stepper(documentId, text, from, max)
+    const { sentText, language } = readQuery(text)
+    return options.scope === 'notes'
+      ? options.api.searchNotes(documentId, sentText, false, from, max, language, options.phrase)
+      : options.api.search(documentId, sentText, false, from, max, language, options.phrase)
+  }
+
+  /** The typed text as the service gets it. */
+  function readQuery(text: string) {
+    const language = options.language?.(text) ?? null
+    return { sentText: language ? options.sentText?.(text) ?? text : text, language }
+  }
+  /** The key (searchKeyOf) a typed text is searched under now. */
+  function keyOfQuery(text: string) {
+    const { sentText, language } = readQuery(text)
+    return searchKeyOf(sentText, language)
+  }
 
   /** A step's matched words joined to those found so far; a new list is published only when a word was new. */
   function noteWords(step: FastDocViewSearchStep): FastDocViewSearchStep {
@@ -262,6 +285,7 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
     // The previous results stay shown (count, marks) until this run's first answer replaces them - no flicker to 0
     // while typing on; resultsQuery follows the results, never the typed text.
     let hasStarted = false
+    const runKey = text.trim() ? keyOfQuery(text) : ''
     const start = () => {
       if (hasStarted) return
       hasStarted = true
@@ -270,6 +294,7 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
       isLanguageSearch.value = false
       currentMatch.value = 0
       resultsQuery.value = text.trim() ? text : ''
+      resultsKey.value = runKey
     }
     if (!text.trim() || !documentId) {
       start()
@@ -444,12 +469,14 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
     markWords.value = []
     isLanguageSearch.value = false
     resultsQuery.value = ''
+    resultsKey.value = ''
     currentMatch.value = 0
     isSearching.value = false
     isNavigationArmed = false
   }
 
+  if (options.optionsVersion) watch(options.optionsVersion, () => { if (isActive() && query.value.trim()) void refresh() })
   if (options.isActive) watch(options.isActive, (active) => { if (active) void refresh(); else clear() })
 
-  return { query, resultsQuery, matches, markWords, isLanguageSearch, matchCount, currentMatch, currentMatchAsBlock, isSearching, step, select, onReaderScroll, clear, refresh, recount }
+  return { query, resultsQuery, resultsKey, keyOfQuery, matches, markWords, isLanguageSearch, matchCount, currentMatch, currentMatchAsBlock, isSearching, step, select, onReaderScroll, clear, refresh, recount }
 }

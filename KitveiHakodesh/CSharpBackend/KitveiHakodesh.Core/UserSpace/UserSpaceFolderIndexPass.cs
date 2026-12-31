@@ -44,8 +44,9 @@ internal static class UserSpaceFolderIndexPass
     /// leaves the index's writer open for them.</remarks>
     /// <param name="stillThere">False once the folder's drive (kept by identity) is gone: a listing cut short by an unplug must not
     /// read as files deleted.</param>
+    /// <param name="givesUpFiles">Called before files that belong to an indexed folder inside this one are taken out of this index.</param>
     internal static void Run(UserSpaceFolderIndexEntry entry, IReadOnlyList<string> skippedFolders, Action report, Func<string, bool> queuePdf, CancellationToken token,
-        Func<bool>? stillThere = null)
+        Func<bool>? stillThere = null, Action? givesUpFiles = null)
     {
         using BackgroundPriority background = BackgroundPriority.Enter();
         UserSpaceFolderIndexMeta meta = entry.Meta;
@@ -84,14 +85,24 @@ internal static class UserSpaceFolderIndexPass
             deleted = changes.Deleted;
             nextMarker = changes.Marker;
         }
+        // files of an indexed folder inside this one that this index took in as well (before the two were told apart): they go
+        bool InSkipped(string path) => skippedFolders.Any(s => UserSpaceFolderIndexPaths.IsSameOrUnder(path, s));
+        List<string> heldTwice = skippedFolders.Count > 0 ? stamps.Keys.Select(UserSpaceFolderIndexPaths.WindowsForm).Where(InSkipped).ToList() : new();
+        if (heldTwice.Count > 0) deleted = deleted.Union(heldTwice, StringComparer.OrdinalIgnoreCase).ToList();
         walkGate?.Dispose();   // listed: the reading of the files below is not a walk
         // unplugged while listing: the files not listed are not deleted; the next connect lists again
         if (stillThere is not null && !stillThere()) throw new OperationCanceledException("the folder's drive was disconnected");
+        if (heldTwice.Count > 0) givesUpFiles?.Invoke();
         lock (entry.State) { entry.State.FilesToCheck = candidates.Count + deleted.Count; entry.State.FilesChecked = 0; }
         report();
 
         var waitingPdfs = new HashSet<string>(meta.PdfsWaitingForText, StringComparer.OrdinalIgnoreCase);
         var failedFiles = new Dictionary<string, string>(meta.FailedFiles, StringComparer.OrdinalIgnoreCase);
+        if (skippedFolders.Count > 0)
+        {
+            waitingPdfs.RemoveWhere(InSkipped);
+            foreach (string path in failedFiles.Keys.Where(InSkipped).ToList()) failedFiles.Remove(path);
+        }
         bool completed = false;
         // counted as files go in and out, not listed: Documents() returns every document (per commit that grows quadratic)
         int documents = stamps.Count;
