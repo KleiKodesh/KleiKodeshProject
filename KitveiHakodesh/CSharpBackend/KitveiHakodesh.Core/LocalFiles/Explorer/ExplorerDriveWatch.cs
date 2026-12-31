@@ -135,10 +135,12 @@ public static class ExplorerDriveWatch
             if (RegisterClassExW(ref type) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "RegisterClassEx");
             IntPtr window = CreateWindowExW(0, name, "", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, type.Instance, IntPtr.Zero);
             if (window == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateWindowEx");
-            int hr = SHParseDisplayName(ThisPc, IntPtr.Zero, out thisPc, 0, IntPtr.Zero);
-            if (hr < 0) throw new Win32Exception(hr, "SHParseDisplayName");
-            var place = new NotifyEntry { Item = thisPc, Recursive = 1 };
-            if (SHChangeNotifyRegister(window, 2 /* SHCNRF_ShellLevel */, DriveEvents, WM_DRIVES, 1, ref place) == 0) throw new Win32Exception("SHChangeNotifyRegister failed");
+            // Without the shell's notices (the installed service has no shell) a drive is still let go before its removal.
+            if (SHParseDisplayName(ThisPc, IntPtr.Zero, out thisPc, 0, IntPtr.Zero) >= 0)
+            {
+                var place = new NotifyEntry { Item = thisPc, Recursive = 1 };
+                if (SHChangeNotifyRegister(window, 2 /* SHCNRF_ShellLevel */, DriveEvents, WM_DRIVES, 1, ref place) == 0) Console.Error.WriteLine("explorer drives: the shell gives no notices");
+            }
             made.TrySetResult(window);
             while (GetMessageW(out Message message, IntPtr.Zero, 0, 0) > 0) DispatchMessageW(ref message);
         }
