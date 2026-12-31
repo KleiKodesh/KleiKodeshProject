@@ -115,10 +115,11 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   do as the known app does, its source opened first. No app has the case: take the nearest, name it, and tell the user it is our choice.
 - What the user started is never dropped silently: it finishes, or the user is asked or told.
 
-# Held to a standard, not matched tit for tat (user, 2026-12-31)
+# Quality: held to a standard, not matched tit for tat (user, 2026-12-31)
 
-- VS Code / Monaco, LibreOffice and Word are the standard we are held to. We do not have to match them tit for tat. What we do stays;
-  HOW we do it changes: use judgement and some flexibility, never a rule carried out rigidly where it no longer serves its purpose.
+- Quality is defined by three things (user, 2026-12-31): **Monaco's standard of efficiency and speed; LibreOffice's layout; MS Office's
+  XML structure, with NO deviations.** Speed close to Monaco is enough; the XML is exact.
+- Otherwise not tit for tat: what we do stays, HOW we do it is with judgement and some flexibility, not a rule carried out rigidly.
 - Rare cases are accounted for too. Impossible cases are ignored.
 - The priority, now and from now on: development is efficient, fast and easy, at the same quality as until now (user, 2026-12-31). Time is
   saved by small pieces, short tests side by side and modular code, never by dropping a check.
