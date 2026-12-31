@@ -196,4 +196,35 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
       return isEditedThere ? 'both edited' : 'one read, one edited'
     })
   }, 170_000)
+  // REPRO (reviewer): letters typed before a picture that is alone in its paragraph, continuous view, 1.1 s apart: "ghi" comes out "hig"
+  for (const mark of [48, 11]) for (const isCaretByKeys of [true]) await check(`repro letters before a picture, mark ${mark}, caret by ${isCaretByKeys ? 'End, ArrowRight' : 'a click'}`, async () => {
+    const { writeDocxParts } = await import('./docx-files.mjs'), zlib = await import('node:zlib')
+    const crc = (data) => { let c = ~0; for (const b of data) { c ^= b; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1 } return ~c >>> 0 }
+    const chunk = (kind, data) => { const body = Buffer.concat([Buffer.from(kind), data]), size = Buffer.alloc(4), sum = Buffer.alloc(4); size.writeUInt32BE(data.length); sum.writeUInt32BE(crc(body)); return Buffer.concat([size, body, sum]) }
+    const sizes = Buffer.alloc(13); sizes.writeUInt32BE(96, 0); sizes.writeUInt32BE(96, 4); sizes.set([8, 2, 0, 0, 0], 8)
+    const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', sizes), chunk('IDAT', zlib.deflateSync(Buffer.alloc(96 * 289))), chunk('IEND', Buffer.alloc(0))])
+    const look = (size) => `<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="${size * 2}"/></w:rPr>`, rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    const paragraph = (content, size) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>${look(size)}</w:pPr>${content}</w:p>`, text = (letters) => paragraph(`<w:r>${look(11)}<w:t>${letters}</w:t></w:r>`, 11)
+    const picture = `<w:r>${look(11)}<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="1270000" cy="762000"/><wp:docPr id="1" name="p"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="p"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="762000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`
+    const file = path.join(root, `repro-${mark}-${isCaretByKeys}.docx`)
+    writeDocxParts(file, {
+      '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+      '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
+      'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/image" Target="media/p.png"/></Relationships>`, 'word/media/p.png': png,
+      'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="${rel}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>${text('alfa')}${paragraph(picture, mark)}${text('beta')}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>` })
+    await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
+    await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000); await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+    await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false)); await page.waitForTimeout(1500)
+    const caret = () => page.evaluate(() => { const s = getSelection(), n = s.anchorNode; return `${n?.nodeName}:${(n?.textContent ?? '').slice(0, 9)}@${s.anchorOffset}` }), seen = []
+    if (isCaretByKeys) { await page.locator('p:visible', { hasText: 'alfa' }).first().click({ position: { x: 4, y: 6 } }); await page.keyboard.press('End'); await page.keyboard.press('ArrowRight') }
+    else await page.locator('.word-picture:visible').first().click({ position: { x: 2, y: 40 } })
+    await page.waitForTimeout(300); seen.push(await caret())
+    for (const key of ['g', 'h', 'i']) { await page.keyboard.press(key); await page.waitForTimeout(50); const at = await caret(); await page.waitForTimeout(1100); seen.push(`${key} ${at} then ${await caret()}`) }
+    const now = await page.evaluate(() => [...document.querySelectorAll('.word-picture')].filter((one) => one.getClientRects().length).map((one) => one.closest('p').textContent.replace(/[\u200b\ufeff]/g, '')).join('/'))
+    console.log(`REPRO mark ${mark} keys ${isCaretByKeys}: "${now}" | ${seen.join(' | ')}`)
+    if (now !== 'ghi') throw new Error(`"${now}", wanted "ghi": ${seen.join(' | ')}`)
+    return now
+  }, 60_000)
+
 }
