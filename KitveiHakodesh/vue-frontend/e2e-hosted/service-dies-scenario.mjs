@@ -115,8 +115,9 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
     await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
     await waitFor('its text to edit', async () => { const now = await state(); return now?.isIndexComplete && now.editorIdle === true }, 60_000)
     const row = page.locator('[data-index="1"]:visible [data-fast-doc-view-text-root]').first()
-    await row.waitFor()
+    await waitFor('its text drawn', () => page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root]')].some((one) => one.offsetParent !== null)), 30_000)
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await row.waitFor({ timeout: 10_000 })
     await row.click({ position: { x: 3, y: 5 } })
     await page.keyboard.press('Home')
     for (let i = 0; i < at; i++) await page.keyboard.press('ArrowRight')
@@ -125,7 +126,7 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
     await page.evaluate((isMade) => {
       window.__told = []
       const real = window.fetch
-      window.__taken = null
+      window.__taken = window.__lose = null
       window.fetch = async (input, init) => {
         let isIt = false
         try { const body = new TextDecoder('latin1').decode(init?.body); isIt = window.__taken === null && body.includes('fastDocViewEdit') && !/flush|start|History/.test(body) } catch { /* no body */ }
