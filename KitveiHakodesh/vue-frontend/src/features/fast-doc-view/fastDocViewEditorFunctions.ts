@@ -2,10 +2,11 @@ import type { FastDocViewEditingSession, FastDocViewBeforeEdit } from './fastDoc
 import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat, TypedTextFields, CapturedSelection, EditorOptions, FastDocViewReplayedInput, EditTurn, LeftRange, ModelComposition } from './fastDocViewEditorParts'
 import type { HostWindow } from '@/composables/detachedWindow/hostWindow'
 import type { Place, CaretState, VirtualSelection, TypingKind, CaretFormat, Edge } from './fastDocViewCaretState'
-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewEditPlaces, FastDocViewPastedParagraph, FastDocViewSelectionSides } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewEditPlaces, FastDocViewPastedParagraph, FastDocViewSelectionSides, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import type { Ref, ShallowRef } from 'vue'
 import type { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import type { CellMove, CellStep, DrawnPosition } from './useFastDocViewCellSelection'
+import type { SentFormat } from './sentFormats'
 
 /**
  * What the editor's parts take of it and of each other (useFastDocViewEditor.ts makes them and hands each what it names): by the names they have where they are made, where they are described
@@ -151,4 +152,20 @@ export interface EditorFunctions {
   pageLines: () => number
   compositionStart: () => ModelComposition | null
   isSavedWord: (waited: WaitingRange) => waited is ModelComposition & { places: [Place, Place]; saved: string }
+  isOfThisFile: (target: CapturedSelection) => boolean
+  selectVirtual: (start: Edge, end: Edge, draw: (selection: Selection, root: HTMLElement) => void, opens?: number, isBackward?: boolean) => void
+  drawVirtual: (given: Pick<VirtualSelection, 'start' | 'end' | 'isBackward'>, selection: Selection, root: HTMLElement) => void
+  selectDocument: () => void
+  sameRange: (a: readonly [Place, Place], b: readonly [Place, Place]) => boolean
+  asInput: (work: () => void, over: () => void) => void
+  opensOfPlaces: (places: readonly Edge[]) => number
+  placeToFormat: (place: Place) => Promise<Place>
+  untilDrawn: (sent: SentFormat) => (isChanged: boolean) => void
+  putSelectionBack: (target: CapturedSelection, range: [Place, Place], actsBefore: number) => void
+  keepSelected: (range: readonly [Place, Place]) => void
+  focusBackSoon: (target: CapturedSelection) => void
+  reselect: (target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number, sent: number) => void
+  caretFormatVersion: Ref<number, number>
+  setCaretFormat: (target: CapturedSelection | null, format: FastDocViewRunFormat, clear: boolean, isSet?: () => void) => boolean
+  caretFormatHere: () => { format: FastDocViewRunFormat; clear: boolean; } | null
 }
