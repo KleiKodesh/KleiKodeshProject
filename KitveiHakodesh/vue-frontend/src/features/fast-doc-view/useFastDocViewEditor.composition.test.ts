@@ -3820,3 +3820,57 @@ describe('a click behind a word the file does not have yet', () => {
       expect(t.file()[1]).toBe(`EF${word(before)}945${word(behind)}`)
     })
 })
+
+it('a caret put with no press or key after a letter typed (a braille display): the row drawn again leaves it there, and the next letter goes there', async () => {
+  const t = setUp(['ABCD', 'EFGH'])
+  t.caretAt(1, 1)
+  typeAtCaret(t, '1')
+  t.caretAt(1, 4)
+  // (as the Pages view draws a page again: the caret's own node goes)
+  getSelection()!.removeAllRanges()
+  t.rootOf(1)!.replaceChildren(document.createTextNode('E1FGH'))
+  t.editor.keepCaret()
+  expect(t.caret()).toEqual({ block: 1, offset: 4 })
+  typeAtCaret(t, '2')
+  await t.idle()
+  expect(t.file()).toEqual(['ABCD', 'E1FG2H'])
+})
+
+describe('letters selected behind a letter the service puts in, then a press elsewhere before it is answered', () => {
+  const soon = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms))
+  /** The caret in EF|GH, whose text the page has not read: the letter goes by the service, and what is pressed after it waits. */
+  const pressed = async (keys: string[], command: (t: ReturnType<typeof setUp>) => void) => {
+    vi.mocked(showToast).mockClear()
+    const t = setUp(['ABCD', 'EFGH', 'IJKL'])
+    t.caretAt(1, 2)
+    t.forget(1)
+    let open!: () => void
+    t.state.editGate = new Promise((resolve) => { open = resolve })
+    t.send('insertText', 'x')
+    for (const key of keys) t.host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, shiftKey: true, bubbles: true, cancelable: true }))
+    command(t)
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    t.caretAt(0, 1)
+    window.dispatchEvent(new Event('pointerup'))
+    await soon()
+    open()
+    t.state.editGate = null
+    await t.idle()
+    return t
+  }
+  const cut = (t: ReturnType<typeof setUp>) => t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
+
+  it.each([
+    [['ArrowRight'], 'EFxH'], [['ArrowRight', 'ArrowRight'], 'EFx'], [['ArrowLeft'], 'EFGH'], [['ArrowLeft', 'ArrowLeft', 'ArrowRight'], 'EFGH'], [['ArrowRight', 'ArrowLeft', 'ArrowLeft'], 'EFGH'],
+  ])('Shift+%j and a cut: those letters go', async (keys, text) => {
+    const t = await pressed(keys, cut)
+    expect(t.file()).toEqual(['ABCD', text, 'IJKL'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('selected where only the drawn lines tell (Shift+End): a command and a cut are not made, and told', async () => {
+    const command = vi.fn(), t = await pressed(['End'], (one) => { cut(one); one.editor.commandInTurn(command) })
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(1), 2000)
+    expect([command.mock.calls.length, t.file()[1]]).toEqual([0, 'EFxGH'])
+  })
+})
