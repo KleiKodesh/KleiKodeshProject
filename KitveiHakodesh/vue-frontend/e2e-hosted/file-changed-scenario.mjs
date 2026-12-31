@@ -1,13 +1,19 @@
 /**
- * `file-changed` scenario of both rigs: a file open for editing, all of it saved, is written by another program while the caret stands in it; then two letters are typed. They go in the
- * paragraph the caret was in, wherever that is now, or in no paragraph and the user is told; never in another one (VS Code: a file read again comes as edits between the lines that are
+ * `file-changed` scenario of both rigs: a file open for editing is written by another program while the caret stands in it; then letters are typed, slowly and at once. They all go in the
+ * paragraph the caret was in, wherever that is now, or none does and the user is told that they were not written; never in another one. With unsaved edits the user is asked at Ctrl+S and takes
+ * the other program's version (VS Code: a file read again comes as edits between the lines that are
  * the same at its start and its end, modelService.ts updateModel, _computeEdits, and the cursor is tracked through them).
  */
+import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { readDocx, writeDocxParts } from './docx-files.mjs'
 
+const NOT_WRITTEN = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'i18n', 'locales', 'he', 'notebooks.json'), 'utf8')).changedMeanwhile
 const WAS = ['alfa', 'beta', 'gama one', 'delta two', 'same', 'same', 'zeta'], AT = 3
 /** `at`: the caret's paragraph and letters before it; `now`: the file after the other program; `right`: the file after Q and R; null: they are in no paragraph, and told. */
+/** What was done before, and the letters' time apart. `unsaved`: a letter typed in the first paragraph, not saved: asked at Ctrl+S, the file's version taken. */
+const WAYS = [{ name: '', gap: 700 }, { name: ', a letter typed and saved before', isTyped: true, gap: 700 }, { name: ', letters fast', gap: 120 }, { name: ', letters at once', gap: 0 }, { name: ', an edit not saved', isUnsaved: true, gap: 700 }]
 const CASES = [
   { name: 'a paragraph above', now: ['new', ...WAS], right: ['new', 'alfa', 'beta', 'gama one', 'delQRta two', 'same', 'same', 'zeta'] },
   { name: 'a paragraph above and one below', now: ['new', ...WAS, 'last'], right: null },
@@ -28,26 +34,36 @@ export async function runFileChanged({ page, check, waitFor, root, log }) {
   })
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
-  for (const [index, { name, at = AT, now, right }] of CASES.entries()) for (const typed of [false, true]) await check(`file changed: ${name}${typed ? ', a letter typed and saved before' : ''}`, async () => {
-    const file = path.join(root, `file-changed-${index}${typed ? 'b' : 'a'}.docx`)
+  for (const [index, { name, at = AT, now, right }] of CASES.entries()) for (const [way, { name: how, isTyped, isUnsaved, gap }] of WAYS.entries()) await check(`file changed: ${name}${how}`, async () => {
+    const file = path.join(root, `file-changed-${index}-${way}.docx`)
     write(file, WAS)
     await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
     await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000)
     await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
     await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
-    await waitFor('the messages of the check before gone', () => page.evaluate(() => !document.querySelector('.toast-text')), 15_000)
+    await waitFor('the messages of the check before gone', () => page.evaluate(() => { document.querySelector('.toast-text')?.click(); return !document.querySelector('.toast-text') }), 15_000)
     await page.evaluate(() => {
       window.__fastDocViewTest.setPagesView(false)
       window.__told = []
-      window.__toldBy ??= new MutationObserver((records) => { for (const { addedNodes } of records) for (const node of addedNodes) { const text = node.nodeType === Node.TEXT_NODE ? node.parentElement?.closest('.toast-text')?.textContent : (node.querySelector?.('.toast-text') ?? node.closest?.('.toast-text'))?.textContent; if (text) window.__told.push(text.trim()) } })
-      window.__toldBy.observe(document.body, { childList: true, subtree: true })
+      // (a message put in place of another one: its text alone changes)
+      window.__toldBy ??= new MutationObserver((records) => { for (const { type, target, addedNodes } of records) for (const node of type === 'characterData' ? [target] : addedNodes) {
+        const text = ((node.nodeType === Node.TEXT_NODE ? node.parentElement?.closest('.toast-text') : node.querySelector?.('.toast-text') ?? node.closest?.('.toast-text')))?.textContent
+        if (text) window.__told.push(text.trim())
+      } })
+      window.__toldBy.observe(document.body, { childList: true, subtree: true, characterData: true })
     })
     const roots = page.locator('[data-index]:visible [data-fast-doc-view-text-root]')
     await waitFor('the rows', async () => (await roots.count()) >= WAS.length, 30_000)
+    if (isUnsaved) {
+      await page.locator('[data-index="0"]:visible [data-fast-doc-view-text-root]').first().click({ position: { x: 3, y: 5 } })
+      await page.keyboard.press('Home')
+      await page.keyboard.press('x')
+      await waitFor('the letter in the edits', async () => (await state())?.editorIdle === true && !(await state()).unacknowledgedDraws, 20_000)
+    }
     await page.locator(`[data-index="${at}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 3, y: 5 } })
     await page.keyboard.press('Home')
     for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
-    if (typed) {      // (a letter typed and taken out again: the text as it was, the caret where typing left it)
+    if (isTyped) {      // (a letter typed and taken out again: the text as it was, the caret where typing left it)
       await page.keyboard.press('x')
       await page.keyboard.press('Backspace')
       await page.keyboard.press('Control+s')
@@ -56,17 +72,62 @@ export async function runFileChanged({ page, check, waitFor, root, log }) {
     await page.waitForTimeout(400)
     write(file, now)
     await page.waitForTimeout(400)
-    for (const key of right ? ['Q', 'R'] : ['Q', 'R', 'S']) { await page.keyboard.press(key); await page.waitForTimeout(700) }
+    if (isUnsaved) {
+      const asked = page.waitForEvent('dialog', { timeout: 20_000 })
+      await page.keyboard.press('Control+s')
+      await (await asked).dismiss()      // (the file's version is taken)
+      await waitFor('that version shown', async () => { const shown = await roots.allTextContents(); return JSON.stringify(shown) === JSON.stringify(now) && (await state())?.editorIdle === true }, 20_000)
+    }
+    const keys = right ? ['Q', 'R'] : ['Q', 'R', 'S']
+    for (const key of keys) { await page.keyboard.press(key); if (gap) await page.waitForTimeout(gap) }
     await waitFor('the edits made', async () => { const one = await state(); return one?.editorIdle === true && !one.editorPendingInputs && !one.unacknowledgedDraws }, 60_000)
     await page.keyboard.press('Control+s')
     await waitFor('the save', async () => (await state())?.isSaved === true, 20_000).catch(() => {})
     await page.waitForTimeout(500)
     const inFile = readDocx(file).paragraphs, shown = await roots.allTextContents(), told = await page.evaluate(() => window.__told)
     log(`${name}: file ${JSON.stringify(inFile)}, told ${JSON.stringify(told)}`)
-    // (Q was sent before the change was known: not made, if it is told; R was typed after it)
-    const wanted = !right ? now : told.length > 0 && !inFile.some((text) => text.includes('Q')) ? right.map((text) => text.replace('Q', '')) : right
+    const wanted = right ?? now
     if (JSON.stringify(inFile) !== JSON.stringify(wanted) || JSON.stringify(shown) !== JSON.stringify(wanted)) throw new Error(`wanted ${JSON.stringify(wanted)}, the file ${JSON.stringify(inFile)}, the page ${JSON.stringify(shown)}, told ${JSON.stringify(told)}`)
-    if (!right && told.length === 0) throw new Error('the letters are in no paragraph, and nothing was told')
-    return right ? inFile.find((text) => text.includes('R')) + (told.length ? `; told ${told.join(' / ')}` : '') : told.join(' / ')
+    if (told.includes(NOT_WRITTEN) !== !right) throw new Error(`the letters are ${right ? 'in the text' : 'in no paragraph'}, told ${JSON.stringify(told)}`)
+    return right ? inFile.find((text) => text.includes('R')) : 'none, told'
   }, 120_000)
+
+  // the paragraph's text comes slowly: what is typed before it is there waits, and Ctrl+S behind it
+  const BEHIND = [
+    { name: 'a letter', keys: ['Q'], right: ['Qdelta two'] }, { name: 'two letters', keys: ['Q', 'R'], right: ['QRdelta two'] }, { name: 'a letter, an arrow, a letter', keys: ['Q', 'ArrowRight', 'R'], right: ['QdRelta two'] },
+    { name: 'Enter and a letter', keys: ['Enter', 'Q'], right: ['', 'Qdelta two'] }, { name: 'a letter selected, bold', keys: ['Shift+ArrowRight', 'Control+b'], right: ['delta two'], isBold: true },
+  ]
+  await check('file changed: Ctrl+S behind keys that wait for the paragraph\'s text', async () => {
+    await page.evaluate(() => {
+      const real = window.fetch, asks = (body) => { try { return new TextDecoder('latin1').decode(body).includes('fastDocViewParagraphText') } catch { return false } }
+      window.fetch = async (input, init) => { if (window.__slowText && asks(init?.body)) { window.__asked++; await new Promise((go) => setTimeout(go, window.__slowText)) } return real(input, init) }
+    })
+    const wrong = []
+    for (const pages of [false, true]) for (const [index, { name, keys, right, isBold }] of BEHIND.entries()) {
+      const file = path.join(root, `file-saved-${pages ? 'pages' : 'flow'}-${index}.docx`)
+      write(file, WAS)
+      await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
+      await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000)
+      await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+      await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
+      await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), pages)
+      const row = page.locator('[data-fast-doc-view-text-root]:visible').filter({ hasText: 'delta two' }).first()
+      await row.waitFor()
+      await waitFor('the view still', async () => (await state())?.editorIdle === true, 20_000)
+      await page.waitForTimeout(400)
+      await page.evaluate(() => { window.__slowText = 600; window.__asked = 0 })
+      await row.click({ position: { x: 1, y: 6 } })
+      for (const key of keys) await page.keyboard.press(key)
+      await page.keyboard.press('Control+s')
+      let saved
+      await waitFor('the save', async () => { try { saved = readDocx(file) } catch { return false } return (await state())?.isSaved === true }, 15_000).catch(() => {})
+      const asked = await page.evaluate(() => { window.__slowText = 0; return window.__asked })
+      const wanted = WAS.flatMap((one) => one === 'delta two' ? right : one), what = `${pages ? 'Pages' : 'continuous'}, ${name}`
+      if (JSON.stringify(saved?.paragraphs) !== JSON.stringify(wanted)) wrong.push(`${what}: ${JSON.stringify(saved?.paragraphs)}`)
+      if (isBold && !/<w:b\/>/.test(saved?.documentXml ?? '')) wrong.push(`${what}: not bold`)
+      if (asked === 0) wrong.push(`${what}: no text was asked for, nothing waited`)
+    }
+    if (wrong.length) throw new Error(wrong.join('; '))
+    return `${2 * BEHIND.length} of them`
+  }, 170_000)
 }

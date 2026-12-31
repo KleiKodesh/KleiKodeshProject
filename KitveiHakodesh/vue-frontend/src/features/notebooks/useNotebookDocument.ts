@@ -28,8 +28,9 @@ import type { PagedEditReach } from '@fast-doc-view-paged'
 import { useDebounceFn } from '@vueuse/core'
 import { acquireSharedOpen, type FastDocViewCellsMoved, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { movedPairs, reachOf } from '@/features/fast-doc-view/fastDocViewEditReach'
-import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, FastDocViewDrawnEditTakenBack, type FastDocViewBeforeEdit } from '@/features/fast-doc-view/fastDocViewEditing'
-import { madeAs, replacedBy, stepChangeOf, textChangeOf, thingPutBy, type FastDocViewReplacedRange, type FastDocViewTextChanges } from '@/features/fast-doc-view/fastDocViewTextChange'
+import { paragraphNow, type ParagraphBefore, type ParagraphNow, type ParagraphsNow } from '@/features/fast-doc-view/fastDocViewReopened'
+import { FastDocViewEditSkipped, FastDocViewPlaceChanged, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, FastDocViewDrawnEditTakenBack, type FastDocViewBeforeEdit } from '@/features/fast-doc-view/fastDocViewEditing'
+import { caretAfterTextChanges, madeAs, replacedBy, stepChangeOf, textChangeOf, textChangesBetween, thingPutBy, type FastDocViewReplacedRange, type FastDocViewTextChanges } from '@/features/fast-doc-view/fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTiming, editTrail } from '@/features/fast-doc-view/editTrail'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -97,7 +98,9 @@ interface NotebookView {
   blocks: Ref<NotebookBlock[]>
   /** Sends typing the view drew and did not send yet, so a redraw does not wipe it. */
   beforeRedraw: () => void
-  opensAgain?: (opened: Promise<number>) => void
+  opensAgain?: (opened: Promise<ParagraphsNow>) => ParagraphBefore[]
+  /** The file was opened again, the one before being the `from`th opening: where the paragraphs the view asked for are (`shift`: how far on the text put in there goes, by the first), and how many more there are. */
+  again?: { from: number; paragraphs: Map<number, { was: ParagraphBefore; now: ParagraphNow | null; shift?: number }>; added: number }
   /** Everything typed sent, also what waits its turn in the view's editor. */
   flush: () => Promise<void>
   /** Inputs wait in the view's editor (FastDocViewEditorHooks.isBusy). */
@@ -446,7 +449,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       await fastDocViewEdit(summary.value.documentId, { action: 'revert' })
       hasUnsavedEdits.value = false
       fileStamp = null      // the same file, not the text it was
-      await openFile(path)
+      await openAgain(path)
     })
   }
 
@@ -537,6 +540,32 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       }
     }
   }
+  /**
+   * A file shown is opened again (another program wrote it, the service was started anew, the edits were given up). Its views are asked first for the paragraphs they stand in, and told where those are:
+   * the caret goes there, and so do the letters on their way (`placeNow`). VS Code: a file read again comes as edits, the cursors go through them (modelService.ts updateModel, _computeEdits).
+   */
+  async function openAgain(filePath: string): Promise<void> {
+    const from = opens, countBefore = copy?.summary.blockCount ?? 0
+    const asked = [...views].map((view) => {
+      let tell!: (now: ParagraphsNow) => void
+      const told = new Promise<ParagraphsNow>((resolve) => { tell = resolve })
+      return { view, tell, paragraphs: view.opensAgain?.(told) ?? [] }
+    })
+    let isOpen = false
+    try {
+      await openFile(filePath)
+      isOpen = true
+    } finally {
+      const id = summary.value?.documentId, count = copy?.summary.blockCount ?? 0
+      const textOf = (block: number) => fastDocViewParagraphText(id!, block).catch(() => fastDocViewParagraphText(id!, block, true)).catch(() => undefined)      // (one with a field in it: refused for typing)
+      for (const { view, tell, paragraphs } of asked) {
+        const found: NonNullable<NotebookView['again']>['paragraphs'] = new Map()
+        for (const was of paragraphs) if (!found.has(was.block)) found.set(was.block, { was, now: isOpen ? await paragraphNow(was, count, textOf) : null })
+        view.again = { from, paragraphs: found, added: count - countBefore }
+        tell(new Map([...found].map(([block, { now }]) => [block, now])))
+      }
+    }
+  }
   async function openCopyOf(filePath: string, isRetry = false): Promise<{ recovered: boolean }> {
     const previous = copy
     // a stale copy (changed on disk, service restarted): the open below must not attach to it
@@ -591,11 +620,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       else if (isFastDocViewSourceChangedError(error) && path) {
         // VS Code keeps the undo: the new text goes in as an edit (modelService.ts updateModel). Here the steps are of the old file's bytes
         const hadSteps = hasSteps
-        const opened = openFile(path)
-        const counted = opened.then(() => copy?.summary.blockCount ?? 0)
-        counted.catch(() => {})      // (told by who opens it: `opened`, below)
-        for (const view of views) view.opensAgain?.(counted)
-        await opened
+        await openAgain(path)
         if (hadSteps && !hasSteps) firstView()?.notify('undoDroppedReopened')
       } else throw error
       return { value: await call(summary.value!.documentId), reopened: true }
@@ -630,7 +655,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     }
     await fastDocViewEdit(id, { action: 'revert' })
     hasUnsavedEdits.value = false
-    await openFile(path!)
+    await openAgain(path!)
     return false
   }
 
@@ -800,19 +825,33 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   }
 
   /**
-   * The file was opened again since the edit was made (another program saved it): the edit goes in only where its paragraph reads as it did then, else its
-   * place would be in another text. VS Code opens a file changed on the disk again before a key can be typed on the old text, and moves the cursor by the
-   * difference (textFileEditorModelManager.ts onDidFilesChange, modelService.ts updateModel); here it is found out by the edit.
-   * Of an empty paragraph those beside it are compared too, as far as they are known. A text not known is no refusal where the same file was opened again.
+   * The file was opened again since the edit was made (another program saved it): the edit goes into its paragraph where that is now, else it is refused. VS Code opens a file changed on the
+   * disk again before a key can be typed on the old text, and moves the cursor by the difference (textFileEditorModelManager.ts onDidFilesChange, modelService.ts updateModel); here it is found
+   * out by the edit. In the caret's paragraph: where the view was told it is. In another: at its old number or the one moved by as many paragraphs as there are more, whichever reads as it did,
+   * one of them only; of an empty paragraph those beside it are compared too, as far as they are known. A text not known is no refusal where the same file was opened again.
    */
-  async function checkPlace(id: string, place: PlaceOfEdit): Promise<void> {
-    const refused = () => new FastDocViewTextChanged('The paragraph the edit was made in is another one in the file opened again.')
+  async function placeNow<T extends FastDocViewEditAction>(id: string, view: NotebookView, place: PlaceOfEdit, action: T): Promise<T> {
+    const refused = () => new FastDocViewPlaceChanged('The paragraph the edit was made in is not known in the file opened again.')
+    const { again } = view, own = again?.paragraphs.get(place.block)
+    if (!again || again.from !== place.opens || !('offset' in action)) throw refused()
+    if (own) {
+      if (!own.now) throw refused()
+      own.shift ??= caretAfterTextChanges(action.offset, textChangesBetween(own.was.inFile, own.now.text)) - action.offset
+      return { ...action, block: own.now.block, offset: action.offset + own.shift }
+    }
     if (place.text === undefined) {
       if (place.otherTexts !== otherTexts) throw refused()
-      return
+      return action
     }
-    for (const [block, text] of [[place.block, place.text] as const, ...place.beside])
-      if (block >= (copy?.summary.blockCount ?? 0) || await fastDocViewParagraphText(id, block) !== text) throw refused()
+    const count = copy?.summary.blockCount ?? 0, found: number[] = []
+    for (const added of new Set([0, again.added])) {
+      let isSame = true
+      for (const [block, text] of [[place.block, place.text] as const, ...place.beside])
+        isSame &&= block + added >= 0 && block + added < count && await fastDocViewParagraphText(id, block + added) === text
+      if (isSame) found.push(place.block + added)
+    }
+    if (found.length !== 1) throw refused()
+    return { ...action, block: found[0]! }
   }
 
   function editAtTurn(atTurn: () => FastDocViewEditAction | null): FastDocViewEditAction {
@@ -961,11 +1000,16 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // the copy gone (service restart) or Word saved the file: opened again / the user asked, then the edit is made on it
     editTrail('apply', () => ({ action, drawn: drawnAs?.text ?? null, cached: 'block' in action ? paragraphTexts.get(action.block) ?? null : null }))
     const sent = performance.now()
-    let isTried = false
+    let isTried = false, given = action
+    const lastGiven = last
     const { value: result, reopened } = await onOpenCopy(async (id) => {
-      if (place && place.opens !== opens) await checkPlace(id, place)
-      if (atTurn && isTried) action = editAtTurn(atTurn)
+      if (atTurn && isTried) given = action = editAtTurn(atTurn)
       isTried = true
+      if (place && place.opens !== opens) {
+        const moved = await placeNow(id, view, place, given)
+        if ('block' in moved && 'block' in given) last = lastGiven + moved.block - given.block
+        action = moved
+      }
       // drawn here already, or with more drawn after it (its numbers are not the file's): nothing to bring
       const shown = drawn || view.ahead > 0 ? null : view.shownRange?.()
       return shown ? fastDocViewEdit(id, action, shown) : fastDocViewEdit(id, action)
