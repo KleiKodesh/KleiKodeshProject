@@ -25,7 +25,7 @@ file or another handoff names them. Something found there: one line to the user,
 - A claim about a fault is verified before it is told (user, 2026-12-27: "maybe these words are actually twice in the document").
 - Data in the .docx as MS Word writes it (checked in real Word, both ways); commands, layout and display by LibreOffice's actual code; editing,
   rendering and speed by VS Code / Monaco. What the user sees is never invented: it follows a known app whose source was opened.
-- Everything instant, at or under Monaco, in both views, 50,000 paragraphs, key held down. A small change costs a small change.
+- Everything instant, close to Monaco (close enough is fine, not exactly the same: user, 2026-12-31), in both views, 50,000 paragraphs, key held down. A small change costs a small change.
 - Only work verified working goes to master; the notebook editor stays dev-gated until the user chooses to show it.
 - Bring no questions to the user (asked of a consultant agent instead), except: deleting others' work or branches, permissions, a release, showing
   the editor to users, a new cache in memory.

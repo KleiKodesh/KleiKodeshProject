@@ -21,6 +21,7 @@ import { runLargeReply } from './large-reply-scenario.mjs'
 import { runServiceDies } from './service-dies-scenario.mjs'
 import { runCellSelection } from './cell-selection-scenario.mjs'
 import { runHeaderFooter } from './header-footer-scenario.mjs'
+import { runFileWatch } from './file-watch-scenario.mjs'
 import { runNarrowColumn } from './narrow-column-scenario.mjs'
 import { runFileChanged } from './file-changed-scenario.mjs'
 import { runKeysInTurn } from './keys-in-turn-scenario.mjs'
@@ -44,6 +45,7 @@ export const EDITOR_SCENARIOS = {
   'large-reply': runLargeReply,
   'service-dies': runServiceDies,
   'narrow-column': runNarrowColumn,
+  'file-watch': runFileWatch,
   'header-footer': runHeaderFooter,
   'cell-selection': runCellSelection,
   'keys-in-turn': runKeysInTurn,

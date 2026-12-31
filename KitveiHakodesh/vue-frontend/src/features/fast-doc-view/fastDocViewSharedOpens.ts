@@ -37,6 +37,9 @@ interface SharedOpen {
   retired: boolean
   /** What the holder that edits the copy said by `tellsChanges`; none edits it: nothing to wait for. */
   changesTold: () => Promise<void>
+  /** That holder; it has left the copy. */
+  editor?: SharedOpenHandle
+  isLeftByEditor?: boolean
 }
 
 /**
@@ -74,8 +77,8 @@ export interface SharedOpenHandle {
   onReplaced(listener: (summary: FastDocViewSummary) => void): () => void
   /** Another holder changed the copy's content (an edit, a journal replayed). Returns the unsubscribe. */
   onContentChanged(listener: (change: FastDocViewContentChange) => void): () => void
-  /** Another holder found the copy stale (`retire`): this holder opens the file again. Returns the unsubscribe. */
-  onRetired(listener: () => void): () => void
+  /** Another holder found the copy stale (`retire`): this holder opens the file again. `isByEditor`: it was the one who edits the copy, or nobody does; else that one is still on it. Returns the unsubscribe. */
+  onRetired(listener: (isByEditor: boolean) => void): () => void
   /** This holder changed the copy's content: kept in its summary (the block count) and told to every other holder. */
   noteContentChanged(change: FastDocViewContentChange): void
   /** This holder edits the copy: `changesTold` resolves once every change asked for by then was made and told, or has failed. */
@@ -88,7 +91,7 @@ export interface SharedOpenHandle {
   noteHeadingCount(count: number): void
   /** A save opened the saved file again: the copy is that one now, under `summary.documentId`; every other holder is told. */
   replace(summary: FastDocViewSummary): void
-  /** The copy is stale: the next open of its file opens a fresh one; every other holder is told. */
+  /** The copy is stale: the next open of its file opens a fresh one; every other holder is told, again when another holder found it first and the one who edits it leaves it now. */
   retire(): void
   /** Lets go (once; later calls do nothing). The last holder closes the copy in the service. */
   release(): Promise<void>
@@ -142,7 +145,7 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
   private released = false
   private readonly listeners = new Set<(summary: FastDocViewSummary) => void>()
   private readonly contentListeners = new Set<(change: FastDocViewContentChange) => void>()
-  private readonly retiredListeners = new Set<() => void>()
+  private readonly retiredListeners = new Set<(isByEditor: boolean) => void>()
 
   constructor(private readonly api: FastDocViewApi, private readonly entry: SharedOpen) {}
 
@@ -159,7 +162,7 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
     return () => this.contentListeners.delete(listener)
   }
 
-  onRetired(listener: () => void): () => void {
+  onRetired(listener: (isByEditor: boolean) => void): () => void {
     this.retiredListeners.add(listener)
     return () => this.retiredListeners.delete(listener)
   }
@@ -175,8 +178,8 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
   }
 
   /** Told by the registry: another holder found the copy stale. */
-  tellRetired(): void {
-    for (const listener of [...this.retiredListeners]) listener()
+  tellRetired(isByEditor: boolean): void {
+    for (const listener of [...this.retiredListeners]) listener(isByEditor)
   }
 
   noteContentChanged(change: FastDocViewContentChange): void {
@@ -188,7 +191,9 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
   }
 
   tellsChanges(changesTold: () => Promise<void>): void {
-    if (!this.released) this.entry.changesTold = changesTold
+    if (this.released) return
+    this.entry.changesTold = changesTold
+    this.entry.editor = this
   }
 
   changesTold(): Promise<void> {
@@ -216,11 +221,13 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
   }
 
   retire(): void {
-    if (this.released || this.entry.retired) return
+    const { editor, retired, isLeftByEditor } = this.entry, isByEditor = !editor || editor === this
+    if (this.released || (retired && (editor !== this || isLeftByEditor))) return
     this.entry.retired = true
+    this.entry.isLeftByEditor = isByEditor
     const registry = registryOf(this.api)
     if (registry.byKey.get(this.entry.key) === this.entry) registry.byKey.delete(this.entry.key)
-    for (const other of [...this.entry.handles]) if (other !== this) other.tellRetired()
+    for (const other of [...this.entry.handles]) if (other !== this) other.tellRetired(isByEditor)
   }
 
   release(): Promise<void> {

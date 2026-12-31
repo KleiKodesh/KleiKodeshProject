@@ -45,6 +45,7 @@ SELFTESTS = [
     ('--fastdocview-renumber-selftest', [], 'ALL PASSED'),
     ('--fastdocview-refusal-selftest', [], 'ALL PASSED'),
     ('--fastdocview-stop-selftest', [], 'ALL PASSED'),
+    ('--fastdocview-file-watch-selftest', [], 'ALL PASSED'),
     # The file explorer page: the real Windows context menu read and run
     ('--shell-menu-selftest', [], 'shell menu selftest: PASS'),
     ('--explorer-listing-selftest', [], 'explorer listing selftest: PASS'),
