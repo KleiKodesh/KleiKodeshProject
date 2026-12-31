@@ -12,6 +12,7 @@ const LINE = 'שורה אחת', FEW = ['>', '>', '>']
  * `text`: the paragraph, P a picture and S a symbol. `at`: letters before the caret. `keys`: > and < an arrow forward and back in the text, with + Shift held; ime:xy a word composed letter by letter;
  * press:3:2 the mouse in cell 3 (the paragraph: 0) behind its second letter. `right`: the paragraphs after it.
  * `isBrowsersCopy`: pressed slowly the copy is the browser's, which writes the looks another way than the service: the looks are not compared.
+ * `isByMouse`: the caret is put by a press at its letter.
  * `cells`: the text is a table's, rows by /, cells by |; `at`: cell, letters.
  */
 const CASES = [
@@ -50,6 +51,10 @@ const CASES = [
   { name: 'a press and a letter behind bold', text: LINE, at: 4, keys: ['+>', '+>', 'Control+b', 'press:0:2', 'y'], right: ['שוyרה אחת'] },
   { name: 'cells: a press and a letter behind undo', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 4], keys: ['x', 'Control+z', 'press:3:2', 'y'] },
   { name: 'cells: a press and a letter behind the undo of Delete', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 4], keys: ['Shift+ArrowDown', 'Delete', 'Control+z', 'press:3:2', 'y'] },
+  { name: 'a letter, two selected and cut, a press', isByMouse: true, text: LINE, at: 3, keys: ['ק', '+>', '+>', 'Control+x', 'press:0:1', 'צ'], right: ['שצורקאחת'] },
+  { name: 'a letter, one copied, a press, pasted', isByMouse: true, text: LINE, at: 3, keys: ['ק', '+>', 'Control+c', 'press:0:1', 'Control+v'], right: ['שהורקה אחת'], isBrowsersCopy: true },
+  { name: 'a letter, one copied, an arrow, a copy of nothing, pasted', isByMouse: true, text: LINE, at: 1, keys: ['ק', '+>', 'Control+c', '>', 'Control+c', 'Control+v'], right: ['שקוורה אחת'], isBrowsersCopy: true },
+  { name: 'a letter, two selected, bold, a press', isByMouse: true, text: LINE, at: 1, keys: ['ק', '+>', '+>', 'Control+b', 'press:0:1', 'צ'], right: ['שצקורה אחת'] },
   { name: 'cells: an arrow and cut behind italic', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [1, 0], keys: ['Shift+ArrowDown', 'Control+i', 'ArrowLeft', 'Control+x'] },
   { name: 'cells: an arrow and bold behind centred', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 4], keys: ['Shift+ArrowDown', 'Control+e', 'ArrowLeft', 'Control+b'] },
   { name: 'cells: letters and bold', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 4], keys: ['Shift+ArrowDown', 'x', 'y', 'Control+b'] },
@@ -57,7 +62,7 @@ const CASES = [
   { name: 'cells: Delete, a size and letters', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 3], keys: ['Shift+ArrowDown', 'Shift+ArrowUp', 'Delete', 'Control+Shift+Period', 'p', 'q'] },
 ]
 /** The time between the keys (null: each once the one before it is answered). A script puts the caret in every other one, a press and arrows in the rest. */
-const WAYS = [['slow', null], ['held', 0], ['held, 300 ms', 300], ['0 ms', 0], ['5 ms', 5], ['10 ms', 10], ['15 ms', 15], ['20 ms', 20], ['30 ms', 30]]
+const WAYS = [['slow', null], ['held', 0], ['held, 300 ms', 300], ['0 ms', 0], ['5 ms', 5], ['10 ms', 10], ['15 ms', 15], ['20 ms', 20], ['30 ms', 30], ['answered late, 0 ms', 0], ['answered late, 10 ms', 10]]
 const VIEWS = ['continuous', 'Pages']
 /** Each case, view and way has three blocks of its own: a paragraph, the case's, a paragraph. */
 const blockOf = (one, view, way) => ((one * VIEWS.length + view) * WAYS.length + way) * 3 + 1
@@ -123,6 +128,8 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
   const keyboard = await page.context().newCDPSession(page)
   const press = async (key, isRtl, spots) => {
     if (key.startsWith('press:')) { const { x, y } = spots[key]; return page.mouse.click(x, y) }
+    // (a key press of the keyboard's own: Playwright's puts a letter in that no key gave)
+    if (/^[א-ת]$/.test(key)) { for (const type of ['keyDown', 'keyUp']) await keyboard.send('Input.dispatchKeyEvent', { type, key, ...(type === 'keyDown' && { text: key }) }); return }
     if (key.startsWith('ime:')) {
       const word = key.slice(4)
       for (let to = 1; to <= word.length; to++) await keyboard.send('Input.imeSetComposition', { text: word.slice(0, to), selectionStart: to, selectionEnd: to })
@@ -131,8 +138,19 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
     const arrow = { '>': isRtl ? 'ArrowLeft' : 'ArrowRight', '<': isRtl ? 'ArrowRight' : 'ArrowLeft' }[key.at(-1)]
     return page.keyboard.press(!arrow ? key : key.length > 1 ? `Shift+${arrow}` : arrow)
   }
+  /** Where the mouse goes for press:cell:letters. */
+  const spotsOf = (block, keys) => page.evaluate(({ block, keys }) => Object.fromEntries(keys.filter((key) => key.startsWith('press:')).map((key) => {
+    const [, cell, letters] = key.split(':').map(Number), row = window.__keysRig.row(block), range = document.createRange()
+    const texts = document.createTreeWalker(row.querySelectorAll('td')[cell] ?? row, NodeFilter.SHOW_TEXT)
+    let node = texts.nextNode()
+    while (!node.data.trim()) node = texts.nextNode()
+    range.setStart(node, letters - 1)
+    range.setEnd(node, letters)
+    const box = range.getBoundingClientRect(), isRtl = getComputedStyle(node.parentElement).direction === 'rtl'
+    return [key, { x: isRtl ? box.left + 1 : box.right - 1, y: box.top + box.height / 2 }]
+  })), { block, keys })
   /** The keys of `one` pressed in the block, and what is there then: the paragraphs' drawings from the service, their text, and what is selected. */
-  async function pressed({ text = '', cells, at, keys }, block, [way, pause], isByScript) {
+  async function pressed({ text = '', cells, at, keys, isByMouse }, block, [way, pause], isByScript) {
     await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), block)
     await waitFor('the paragraph on the screen', () => page.evaluate((block) => !!window.__keysRig.row(block)?.getClientRects().length, block), 10_000, 20)
     await frames()
@@ -159,8 +177,11 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
       range.selectNodeContents(node)
       const box = range.getBoundingClientRect()
       return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
-    }, { block, cell: cells ? at[0] : null, before, isByScript })
-    if (!isByScript) {
+    }, { block, cell: cells ? at[0] : null, before, isByScript: isByScript && !isByMouse })
+    if (isByMouse) {
+      const key = `press:0:${before}`
+      await press(key, isRtl, await spotsOf(block, [key]))
+    } else if (!isByScript) {
       await page.mouse.click(spot.x, spot.y)
       await page.keyboard.press('Home')
       await frames()
@@ -171,16 +192,11 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
     await page.evaluate(() => navigator.clipboard.writeText('of before'))
     const count = (await state()).blockCount
     if (way.startsWith('held')) await page.evaluate(() => { window.__fdvEditGate = new Promise((go) => { window.__keysAnswer = go }) })
-    const spots = await page.evaluate(({ block, keys }) => Object.fromEntries(keys.filter((key) => key.startsWith('press:')).map((key) => {
-      const [, cell, letters] = key.split(':').map(Number), row = window.__keysRig.row(block), range = document.createRange()
-      const texts = document.createTreeWalker(row.querySelectorAll('td')[cell] ?? row, NodeFilter.SHOW_TEXT)
-      let node = texts.nextNode()
-      while (!node.data.trim()) node = texts.nextNode()
-      range.setStart(node, letters - 1)
-      range.setEnd(node, letters)
-      const box = range.getBoundingClientRect(), isRtl = getComputedStyle(node.parentElement).direction === 'rtl'
-      return [key, { x: isRtl ? box.left + 1 : box.right - 1, y: box.top + box.height / 2 }]
-    })), { block, keys })
+    const spots = await spotsOf(block, keys)
+    if (way.startsWith('answered late')) await page.evaluate(() => {
+      const real = window.__keysFetch ??= window.fetch.bind(window)
+      window.fetch = async (...asked) => { const answer = await real(...asked); if (String(asked[0]).includes('fastDocViewEdit')) await new Promise((go) => setTimeout(go, 300)); return answer }
+    })
     for (const key of keys) {
       await press(key, isRtl, spots)
       if (pause) await page.waitForTimeout(pause)
@@ -188,8 +204,9 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
     }
     if (way.startsWith('held')) await page.evaluate(() => { window.__fdvEditGate = undefined; window.__keysAnswer() })
     await idle()
-    await page.waitForTimeout(80)
+    await page.waitForTimeout(way.startsWith('answered late') ? 900 : 80)      // (a letter the page drew is on its way with nothing waiting)
     await idle()
+    if (way.startsWith('answered late')) await page.evaluate(() => { window.fetch = window.__keysFetch })
     return page.evaluate(async ({ block, was, isCells }) => {
       const rig = window.__keysRig, hook = window.__fastDocViewTest, texts = [], html = []
       const end = block + 2 + hook.state().blockCount - was
