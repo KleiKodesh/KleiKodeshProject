@@ -90,7 +90,7 @@ if (flag('--replace-speed') && !replaceSpeed) throw new Error('--replace-speed n
 const heldEnter = flag('--held-enter')
 // --semantic [--query <text>]: search by meaning as a new user meets it (semantic-scenario.mjs; the workflow lays out the library)
 const semantic = flag('--semantic')
-// --command-speed <flow|pages>-<start|middle|end> --monaco <results.json>: every small command timed beside Monaco's (command-speed-scenario.mjs)
+// --command-speed <flow|pages>-<start|middle|end>[-1|-2] --monaco <results.json>: every small command timed beside Monaco's (command-speed-scenario.mjs)
 const commandSpeed = option('--command-speed', null)
 const noFileLaunch = !!commandSpeed || semantic || !!editorScenario || heldEnter || !!replaceSpeed || fileEditing || userspace || !!pdfGlyphDir
 // --require-all: a check that could not run here (NOT-CHECKED) fails the run (CI: every check must run)
