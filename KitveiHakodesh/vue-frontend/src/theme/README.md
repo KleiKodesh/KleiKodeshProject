@@ -12,13 +12,15 @@ The five `--reading-*` properties (`--reading-bg-primary`, `--reading-bg-seconda
 
 **themeStore.ts** — active theme preset and reading background. The only way to read or change the theme from a component or composable.
 
-State: `themePreset` ref (default `'default-light'`) and `readingBackground` ref (default `'default'`). Both are persisted together under a single localStorage key (`KEYS.SETTINGS_THEME`) as `{ themePreset, readingBackground }`.
+State: `themePreset` (what this page shows, default `'default-light'`), `darkMode` (`'light'` | `'dark'` | `'host'`) and `readingBackground` (default `'default'`), persisted together under one localStorage key (`KEYS.SETTINGS_THEME`).
 
-`init()`: loads from localStorage, then checks `window.__webviewIsDark` injected by C# — if the host dark mode setting disagrees with the stored theme, it calls `toggleThemeMode()` to reconcile them.
+Following the host (`followHost`): the page is dark when its host is, Windows for the desktop app and Word for its side pane (`webview-host/hostTheme.ts`). Both share the stored choice and may show different sides of it, so the shown preset is computed from the stored one and never written back. Picking a theme of the side the host is not on ends the following.
+
+`init()`: loads from localStorage, applies, and sends the theme to the host.
 
 `apply()`: calls `applyTheme(themePreset.value)` which sets `--*-custom` CSS properties on `document.documentElement` and adds or removes the `.dark` class. If `readingBackground !== 'default'`, it also sets the five `--reading-*` custom properties.
 
-`toggleDarkMode()`: flips dark/light by swapping the preset via `toggleThemeMode()` from `themes.ts`.
+`setDarkMode(mode)` / `cycleDarkMode()`: light, dark, as the host; the preset is swapped via `toggleThemeMode()` from `themes.ts`.
 
 Watcher: any change to `themePreset` or `readingBackground` → persist to localStorage → `apply()` → call `setTheme(isDark)` on the C# bridge to update the WinForms title bar.
 
@@ -28,7 +30,7 @@ Watcher: any change to `themePreset` or `readingBackground` → persist to local
 
 **ThemePicker.vue** — custom theme-selection dropdown (not a native `<select>`). Reads `themePreset` from `themeStore` via `storeToRefs`. Renders a grid: rows are theme families, columns are Light and Dark variants. Each cell shows a mini swatch (background, accent, text). Theme family/variant data is grouped from `themes.json` at component initialization. The dropdown is teleported to `<body>` with `position: fixed` and opens up or down based on available space (max-height 320px). Uses `useDropdownClose` with `ignore: [boxRef]`; the toggle is handled manually by checking `isOpen` in the `toggle()` function rather than passing a `toggleButton` option.
 
-**ThemeToggle.vue** — light/dark toggle button in the title bar. Calls `themeStore.toggleDarkMode()`. Also used in the calendar widget's header (a widget window has no title bar). The `Ctrl+Shift+L` keyboard shortcut in `AppTitleBar.vue` calls the same method; the calendar page listens for it in its own widget window.
+**ThemeToggle.vue** — three-state button in the title bar (light, dark, as the host), showing the state it is in (`darkModeLook.ts`). Calls `themeStore.cycleDarkMode()`. Also used in the calendar widget's header (a widget window has no title bar). The `Ctrl+Shift+L` keyboard shortcut in `AppTitleBar.vue` calls the same method; the calendar page listens for it in its own widget window.
 
 **themeTypes.ts** — TypeScript types for theme presets and theme objects. Import types from here.
 
@@ -38,6 +40,6 @@ Watcher: any change to `themePreset` or `readingBackground` → persist to local
 
 ## Dark Mode Toggle Flow
 
-`ThemeToggle.vue` (or `Ctrl+Shift+L` in `AppTitleBar.vue`) → `themeStore.toggleDarkMode()` → `toggleThemeMode(themePreset)` in `themes.ts` → swaps the preset (e.g. `'vscode-dark'` ↔ `'vscode-light'`) → the watcher in `themeStore` fires → `apply()` sets `--*-custom` properties on `:root` and adds/removes the `.dark` class on `document.documentElement` → CSS variables cascade throughout the app → `setTheme(isDark)` notifies C# to update the WinForms title bar (applied host-side via DarkNet in `AppViewerTheme.cs`).
+`ThemeToggle.vue` (or `Ctrl+Shift+L` in `AppTitleBar.vue`) → `themeStore.cycleDarkMode()` → `toggleThemeMode(chosenPreset)` in `themes.ts` → swaps the preset (e.g. `'vscode-dark'` ↔ `'vscode-light'`) → the watcher in `themeStore` fires → `apply()` sets `--*-custom` properties on `:root` and adds/removes the `.dark` class on `document.documentElement` → CSS variables cascade throughout the app → `setTheme(isDark)` notifies C# to update the WinForms title bar (applied host-side via DarkNet in `AppViewerTheme.cs`).
 
 There is no internal event bus for theme changes — propagation inside the app is purely the CSS-variable cascade off `document.documentElement`.

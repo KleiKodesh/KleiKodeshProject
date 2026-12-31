@@ -403,7 +403,7 @@ namespace KitveiHakodeshLib.AppWindow
             }
             else
             {
-                _isDark = _theme == FluentChromeTabsTheme.Dark || (_theme == FluentChromeTabsTheme.Auto && IsSystemDark());
+                _isDark = _theme == FluentChromeTabsTheme.Dark || (_theme == FluentChromeTabsTheme.Auto && KitveiHakodesh.Core.Settings.AppSettingsRegistry.WindowsIsDark());
                 _palette = _isDark ? Palette.Dark : Palette.Light;
             }
 
@@ -416,20 +416,6 @@ namespace KitveiHakodeshLib.AppWindow
             }
 
             Invalidate();
-        }
-
-        private static bool IsSystemDark()
-        {
-            try
-            {
-                object value = Registry.GetValue(
-                    @"HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
-                return value is int && (int) value == 0;
-            }
-            catch
-            {
-                return false;
-            }
         }
 
         private void ApplyDwmDarkMode()

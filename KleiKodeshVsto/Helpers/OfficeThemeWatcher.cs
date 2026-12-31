@@ -21,6 +21,8 @@ public static class OfficeThemeWatcher
     /// <summary>The task panes' background and text colours now (empty until a pane is attached).</summary>
     public static Color BackColor => _theme.BackColor;
     public static Color ForeColor => _theme.ForeColor;
+    /// <summary>The panes are dark in the Office theme on now (read fresh, also before a pane is attached).</summary>
+    public static bool IsDark => OfficePaneChrome.Fluent.IsDark(ReadCurrentTheme().BackColor);
     /// <summary>Reads the colours again (Office repainted in another colour) and applies them to every pane.</summary>
     public static void Refresh()
     {
@@ -146,6 +148,8 @@ public static class OfficeThemeWatcher
             return;
 
         UpdateThemeSafe(ReadCurrentTheme());
+        SystemEvents.UserPreferenceChanged -= OnWindowsSettingsChanged;
+        SystemEvents.UserPreferenceChanged += OnWindowsSettingsChanged;
 
         string version = GetOfficeVersionKey();
         if (version == null) return;
@@ -174,8 +178,15 @@ public static class OfficeThemeWatcher
         });
     }
 
+    // Office on "Use system setting": a Windows light/dark switch changes Office's theme, not its registry value.
+    private static void OnWindowsSettingsChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == UserPreferenceCategory.General && ReadSavedThemeCode() == OfficeThemeCode.System) UpdateThemeSafe(ReadCurrentTheme());
+    }
+
     private static void StopWatcher()
     {
+        SystemEvents.UserPreferenceChanged -= OnWindowsSettingsChanged;
         if (!_watcherRunning)
             return;
 
@@ -272,6 +283,9 @@ public static class OfficeThemeWatcher
     public static bool Painted(Color back)
     {
         if (back.IsEmpty) return false;
+        // Windows just switched and Office has not repainted yet: the old theme's colour must not be kept as the new one's.
+        if (ReadSavedThemeCode() == OfficeThemeCode.System
+            && OfficePaneChrome.Fluent.IsDark(back) != KitveiHakodesh.Core.Settings.AppSettingsRegistry.WindowsIsDark()) return false;
         var code = ReadThemeCode();
         lock (_painted)
         {
@@ -311,7 +325,15 @@ public static class OfficeThemeWatcher
         }
     }
 
+    /// <summary>The theme Office shows: with "Use system setting", Black on a dark Windows and Colorful on a light one.</summary>
     private static OfficeThemeCode ReadThemeCode()
+    {
+        var code = ReadSavedThemeCode();
+        if (code != OfficeThemeCode.System) return code;
+        return KitveiHakodesh.Core.Settings.AppSettingsRegistry.WindowsIsDark() ? OfficeThemeCode.Black : OfficeThemeCode.Colorful;
+    }
+
+    private static OfficeThemeCode ReadSavedThemeCode()
     {
         string version = GetOfficeVersionKey();
         if (version == null) return OfficeThemeCode.Colorful;
@@ -338,7 +360,7 @@ public static class OfficeThemeWatcher
     }
 
     /* ================= SUPPORT TYPES ================= */
-    private enum OfficeThemeCode { Colorful = 0, DarkGray = 3, Black = 4, White = 5 }
+    private enum OfficeThemeCode { Colorful = 0, DarkGray = 3, Black = 4, White = 5, System = 6 }
 
     private sealed class OfficeTheme : INotifyPropertyChanged
     {

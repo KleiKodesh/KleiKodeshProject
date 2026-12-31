@@ -292,7 +292,7 @@ export function useAppTitleBarShortcuts(options: {
         options.toggleSplit()
         return true
       case 'view.theme':
-        themeStore.toggleDarkMode()
+        themeStore.cycleDarkMode()
         return true
       // The nav menu as a dropdown, or docked as the rail: two presentations of one menu.
       case 'nav.mainMenu':

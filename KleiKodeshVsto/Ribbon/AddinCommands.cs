@@ -319,9 +319,13 @@ namespace KleiKodesh.Ribbon
             AddinUiLanguage.Apply();
             return TaskPaneManager.Show("KitveiHakodesh", () =>
             {
+                // "Match Word" in the app's settings: dark or light as the panes are (OfficeThemeWatcher), also when it changes.
+                KitveiHakodesh.Core.Settings.AppSettingsRegistry.HostIsDark = () => OfficeThemeWatcher.IsDark;
                 // WindowId "word": the pane shares the desktop app's browser profile, so it keeps its tabs under
                 // its own storage keys - never the app's first window's (window '' = the plain keys).
                 var viewer = new KitveiHakodeshLib.AppViewer(inWord: true) { WindowId = "word" };
+                OfficeThemeWatcher.Changed += viewer.NotifyHostThemeChanged;
+                viewer.Disposed += (s, e) => OfficeThemeWatcher.Changed -= viewer.NotifyHostThemeChanged;
                 viewer.RequestFullscreenWindow = () => OfficePaneChrome.SidePanes.PopOutFullScreen(viewer);
                 return viewer;
             }, AddinText.Label("KitveiHakodesh"));

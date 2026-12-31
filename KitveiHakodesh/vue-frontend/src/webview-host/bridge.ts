@@ -1551,6 +1551,7 @@ export async function getWordSynonyms(word: string): Promise<string[]> {
  * strip derives its full palette from it so it matches the Vue theme exactly.
  * accentColor drives the active-tab indicator in the native tab-list dropdown.
  * uiLanguage ('he' | 'en') switches the native chrome's direction (RTL/LTR) and texts.
+ * followHost: the user chose to match the host's theme, so the host starts its own chrome in that.
  * Fire-and-forget — no meaningful return value.
  */
 export function setTheme(
@@ -1560,10 +1561,12 @@ export function setTheme(
   borderColor?: string,
   uiLanguage?: string,
   backgroundColor?: string,
+  followHost = false,
 ): void {
   if (typeof window.__webviewAction !== 'function') return
   action('setTheme', {
     isDark,
+    followHost,
     ...(backgroundColor ? { backgroundColor } : {}),
     ...(uiLanguage ? { uiLanguage } : {}),
     ...(chromeColor ? { chromeColor } : {}),

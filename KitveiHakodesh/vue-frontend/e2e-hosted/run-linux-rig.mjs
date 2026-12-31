@@ -277,7 +277,7 @@ function bridgeScript() {
       postMessage({ id, action }) { setTimeout(() => listeners.dispatchEvent(new MessageEvent('message', { data: errors[action] ? { id, error: errors[action] } : { id } })), 0) },
     }
   }
-  return `if (window === window.top) {\n(${host})();\n${script}\nwindow.__webviewIsVsto = false; window.__webviewIsDark = false;\n}`
+  return `if (window === window.top) {\n(${host})();\n${script}\nwindow.__webviewIsVsto = false; window.__webviewHostIsDark = false;\n}`
 }
 
 /** Playwright's own browser, or the one this machine came with; CHROMIUM names another. */

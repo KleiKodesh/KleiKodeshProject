@@ -465,7 +465,7 @@
     "openWorkspaces": "Open workspaces",
     "renameWorkspaceInList": "Rename workspace (in list)",
     "deleteWorkspaceInList": "Delete workspace (in list)",
-    "toggleTheme": "Toggle theme",
+    "toggleTheme": "Light, dark or automatic mode",
     "quickNavigation": "Quick navigation",
     "bookCatalog": "Book catalog",
     "search": "Search",
