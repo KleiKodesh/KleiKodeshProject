@@ -638,6 +638,17 @@ it('a copy that waits behind a caret still landing: a paste pressed behind it is
   expect([await next, t.editor.clipboardToCome(), t.written]).toEqual([{ text: 'copied', html: '' }, null, ['copied']])
 })
 
+it('two copies one behind the other, the second of nothing: the first is on the clipboard, and what a paste behind both takes', async () => {
+  const t = setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
+  t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
+  t.host.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))
+  t.editor.caretTo({ block: 0, offset: 1 })
+  t.host.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))
+  const coming = t.editor.clipboardToCome()
+  await t.settled()
+  expect([await coming, t.written]).toEqual([{ text: 'copied', html: '' }, ['copied']])
+})
+
 it('the file read again, as after the service ended: the caret stays in its paragraph, where its text is now', async () => {
   const t = setUp(['<p>one</p>', '<p>two more</p>'], ['one', 'new two more'])
   t.select(t.at(1, 'two', 5), t.at(1, 'two', 5))

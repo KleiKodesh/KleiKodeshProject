@@ -104,9 +104,9 @@ interface UntoldChange { splice: FastDocViewSplice; was: string[] | null; others
 type CapturedCut = CapturedSelection & { isChanged?: true; acts?: number; presses?: number; moves?: number; /** What it puts on the clipboard, told to a paste behind it. */ copy?: ComingCopy }
 /**
  * A copy or a cut asked for and not on the clipboard yet: `content` is what it puts there, null when it puts nothing. A paste pressed behind it takes that (VS Code: the copy writes in
- * the key's own event, clipboard.ts registerExecCommandImpl, so the paste after it finds it there).
+ * the key's own event, clipboard.ts registerExecCommandImpl, so the paste after it finds it there). `browserCopies`: counted when it was pressed.
  */
-interface ComingCopy { content: Promise<FastDocViewCopied | null>; isWritten: (content: FastDocViewCopied | null) => void }
+interface ComingCopy { browserCopies: number; content: Promise<FastDocViewCopied | null>; isWritten: (content: FastDocViewCopied | null) => void }
 
 /** What an empty paragraph may show. */
 const EMPTY_PARAGRAPH_PARTS = `.list-marker, .te-label, .${PAGE_MARK_LINE_CLASS}, .${GHOST_TEXT_CLASS}`
@@ -4709,10 +4709,13 @@ export function useFastDocViewEditor(options: {
 
   /** The copy or cut pressed last, till it is on the clipboard. */
   let comingCopy: ComingCopy | null = null
+  /** Copies the browser made itself, in their key: what was copied before is not written over them. */
+  let browserCopies = 0
   function copyComes(): ComingCopy {
     let settle!: ComingCopy['isWritten']
-    const content = new Promise<FastDocViewCopied | null>((resolve) => { settle = resolve })
-    const copy: ComingCopy = { content, isWritten: (written) => { settle(written); if (comingCopy === copy) comingCopy = null } }
+    const before = comingCopy?.content      // (this one copies nothing: the one before it is what the clipboard has)
+    const content = new Promise<FastDocViewCopied | null>((resolve) => { settle = resolve }).then((written) => written ?? before ?? null)
+    const copy: ComingCopy = { browserCopies, content, isWritten: (written) => { settle(written); if (comingCopy === copy) comingCopy = null } }
     return comingCopy = copy
   }
 
@@ -4943,9 +4946,9 @@ export function useFastDocViewEditor(options: {
     ])
     return () => writeClipboard(text, html, copy)
   }
-  /** Not over what was copied after it. */
+  /** Not over what the browser copied after it. */
   async function writeClipboard(text: string, html: string, copy: ComingCopy): Promise<void> {
-    if (comingCopy === copy) await putOnClipboard(text, html)
+    if (copy.browserCopies === browserCopies) await putOnClipboard(text, html)
     copy.isWritten({ text, html })
   }
   function putOnClipboard(text: string, html: string): Promise<void> {
@@ -5011,7 +5014,7 @@ export function useFastDocViewEditor(options: {
     // a copy over paragraphs, or over a page's edge, is the service's too (text and HTML, as VS Code's copy handles the event
     // itself): the drawn text of one paragraph on one page stays the browser's
     if (isBrowsersToCopy(cut)) {
-      if (selectionPlaces(false)) comingCopy = null      // (on the clipboard with this event)
+      if (selectionPlaces(false) && !hostWindow.getSelection()!.isCollapsed) { browserCopies++; comingCopy = null }      // (on the clipboard with this event)
       return
     }
     event.preventDefault()
