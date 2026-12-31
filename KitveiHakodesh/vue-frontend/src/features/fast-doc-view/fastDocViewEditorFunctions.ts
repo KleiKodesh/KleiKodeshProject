@@ -10,6 +10,7 @@ import type { SentFormat, SentPlace, PendingFormat } from './sentFormats'
 import type { ClipboardWriting } from './fastDocViewClipboardWriting'
 import type { FastDocViewTextChange, FastDocViewSplice } from './fastDocViewTextChange'
 import type { FastDocViewTypingInFlight } from './fastDocViewTypingInFlight'
+import type { TextWithThings } from './fastDocViewTextWithThings'
 
 /**
  * What the editor's parts take of it and of each other (useFastDocViewEditor.ts makes them and hands each what it names): by the names they have where they are made, where they are described
@@ -252,4 +253,37 @@ export interface EditorFunctions {
   landedSelection: () => [Place, Place] | null
   formatsAhead: Set<DrawnFormat>
   untoldChange: (made: RunningInput, splice: FastDocViewSplice) => UntoldChange
+  isEmptyListItem: (block: number) => Promise<boolean>
+  listFromMarker: (at: Place) => Promise<Place>
+  deleteCharacter: (at: Place, backward: boolean, atEdge?: () => Promise<Place>) => Promise<Place>
+  wordEdge: (text: string, offset: number, backward: boolean) => number
+  deleteBeside: <T>(caret: Place, side: keyof CaretSides, work: (at: Place) => Promise<T>) => Promise<T | Place>
+  deleteBefore: (at: Place) => Promise<Place>
+  deleteAfter: (at: Place) => Promise<Place>
+  textWithThingsOf: (block: number, text: string, offset: number) => TextWithThings
+  isKeyRepeat: () => boolean
+  tellKeysDropped: (count: number) => void
+  movingInputs: Set<{ moves: number; }>
+  tellInputsWait: () => void | undefined
+  enterAt: (at: Place, look?: CaretFormat | null) => Promise<Place>
+  isListItemKey: (type: string, at: Place) => boolean
+  deleteBackward: (caret: Place) => Promise<Place>
+  deleteForward: (caret: Place) => Promise<Place>
+  noteUntoldMove: () => void
+  keptSelected: (selected: VirtualSelection | null, keyWork: () => Promise<Place | null>) => () => Promise<Place | null>
+  undoOrRedo: (redo: boolean, steps?: number, sent?: number, word?: ModelComposition | null) => void
+  deleteWordAt: (caret: Place, backward: boolean) => Promise<Place | null>
+  deselect: () => void
+  forgetKept: () => void
+  isClosing: () => boolean
+  whenCaretsLetGo: () => Promise<void>
+  forgetDropped: () => void
+  settleChanges: ({ changes, caret }: RunningInput) => Promise<void>
+  readBesideLater: (made: RunningInput) => Promise<void>
+  framesReleased: () => Promise<void>
+  isDrawingStopped: () => boolean
+  leaveCaretUndrawn: (place: Place) => void
+  drawnOffset: (place: Place, element: HTMLElement, text: string | undefined, tries: number) => number | null
+  caretChanges: () => number
+  readUntoldSelection: () => void
 }
