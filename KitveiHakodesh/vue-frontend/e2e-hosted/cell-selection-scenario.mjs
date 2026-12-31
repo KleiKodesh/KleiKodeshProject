@@ -1236,7 +1236,10 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       for (const key of keys) { await page.keyboard.press(KEYS[key]); await page.waitForTimeout(150) }
       await takenIs(page, OVER, wanted, { from: text, keys: keys.join(' ') }, wrong)
     }
-    // a drag from the tall cell, on the one page, over the page's edge to the row under it on the next
+    // a drag from the tall cell, on the one page, over the page's edge to the row under it on the next (in a window that shows both, wherever the page ends in it)
+    const size = page.viewportSize()
+    await page.setViewportSize({ width: size.width, height: 1800 })
+    await page.waitForTimeout(200)
     await page.evaluate((block) => window.__cells.caret(block, 'after', 1), first + 2)
     await waitFor('the row on the next page', async () => { await page.evaluate((args) => window.__cells.bringTo(...args), [first + 1, 'oe']); return page.evaluate((args) => window.__cells.isShown(...args), [first + 1, 'oe']) }, 10_000, 50)
     await page.evaluate((args) => window.__cells.bringTo(...args), [first + 1, 'oe', true])      // (near the window's edge a drag scrolls)
@@ -1255,6 +1258,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
     }
     await page.mouse.up()
     if (await page.evaluate((args) => window.__cells.partsOf(...args), [first + 1, TALL[0]]) < 2) throw new Error('the tall cell is on one page')
+    await page.setViewportSize(size)
     finish(wrong, 8)
   })
   await check('cell selection: the Pages view, the mouse', () => runDrags(page))
@@ -1344,6 +1348,51 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
     })
     await page.evaluate(([second, name]) => { const { tabStore } = window.__khTest; tabStore.closeTab(second); tabStore.activeTabId = tabStore.tabs.find((one) => one.title === name).id }, [second, path.basename(file)])
     await waitFor('one window again', () => page.evaluate(() => window.__khTest.allHostWindows().length === 1), 30_000)
+  })
+  await check('cell selection: a table without lines, clicks and letters in its empty cells', async () => {
+    const wrong = [], own = path.join(root, 'cell-selection-empty.docx'), CELLS = [[0, 1], [1, 0], [1, 1], [1, 2], [2, 2]]
+    writeDocument(own, paragraphXml('before') + tableXml('va||vc/||/vg|vh|') + paragraphXml('after'))
+    await open(own, 'va')
+    const cellBox = (row, column) => page.evaluate(([row, column]) => {
+      const root = [...document.querySelectorAll('[data-index="1"] [data-fast-doc-view-text-root], .paged-block[data-block="1"][data-fast-doc-view-text-root]')].find((one) => one.getBoundingClientRect().width > 0)
+      const cell = root?.querySelectorAll('tr')[row].children[column], box = cell?.getBoundingClientRect()
+      return box && { left: box.left, top: box.top, width: box.width, height: box.height, text: cell.textContent, line: getComputedStyle(cell).borderTopWidth }
+    }, [row, column])
+    const place = () => page.evaluate(() => {
+      const node = getSelection().focusNode, cell = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('td')
+      return cell ? `${[...cell.closest('table').rows].indexOf(cell.parentElement)},${cell.cellIndex}` : 'in no cell'
+    })
+    for (const inPages of [false, true]) {
+      await view(inPages)
+      await waitFor('the table', async () => (await cellBox(0, 0))?.text === 'va', 20_000)
+      for (const [row, column] of CELLS) for (const [where, x] of [['its middle', 0.5], ['its left edge', 0.02], ['its right edge', 0.98]]) {
+        const box = await cellBox(row, column), what = { inPages, cell: `${row},${column}`, where }
+        if (box.line !== '0px' || box.height < 10) wrong.push({ ...what, box })
+        await page.mouse.click(box.left + box.width * x, box.top + box.height / 2)
+        await page.waitForTimeout(60)
+        const at = await place()
+        if (at !== what.cell) { wrong.push({ ...what, caret: at }); continue }
+        await page.keyboard.type('q')
+        let text = ''
+        for (let tries = 0; tries < 60 && text !== 'q'; tries++) { text = (await cellBox(row, column)).text; await page.waitForTimeout(25) }
+        if (text !== 'q') wrong.push({ ...what, typed: text })
+        await page.keyboard.press('Control+z')
+        for (let tries = 0; tries < 60 && text !== ''; tries++) { text = (await cellBox(row, column)).text; await page.waitForTimeout(25) }
+        if (text !== '') wrong.push({ ...what, afterUndo: text })
+      }
+      // over three empty cells, by the mouse
+      const from = await cellBox(1, 0), to = await cellBox(1, 2)
+      await page.mouse.move(from.left + from.width / 2, from.top + from.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(to.left + to.width / 2, to.top + to.height / 2, { steps: 8 })
+      await page.mouse.up()
+      await page.waitForTimeout(80)
+      let taken = 0
+      for (let tries = 0; tries < 40 && taken !== 3; tries++) { taken = await page.evaluate(() => document.querySelectorAll('.fdv-selected-cell').length); await page.waitForTimeout(25) }
+      if (taken !== 3) wrong.push({ inPages, drag: 'over three empty cells', taken })
+    }
+    await view(false)
+    finish(wrong, 2 * CELLS.length * 3 + 2)
   })
   await check('cell selection: a window of its own', async () => {
     await page.evaluate((name) => { const { tabStore } = window.__khTest; const tab = tabStore.tabs.find((one) => one.title === name); tabStore.moveTabToWindow(tab.id, null) }, path.basename(file))
