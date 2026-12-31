@@ -84,8 +84,9 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
     if (isReadFirst && now !== WAS) await waitFor('the new text by itself', async () => JSON.stringify(await roots.allTextContents()) === JSON.stringify(now) && (await state())?.editorIdle === true, 20_000)
     if (isUnsaved) {
       const asked = page.waitForEvent('dialog', { timeout: 20_000 })
-      await page.keyboard.press('Control+s')
+      const pressed = page.keyboard.press('Control+s')      // (not awaited first: the question may be up before the key's end, and holds the page)
       await (await asked).dismiss()      // (the file's version is taken)
+      await pressed
       await waitFor('that version shown', async () => { const shown = await roots.allTextContents(); return JSON.stringify(shown) === JSON.stringify(now) && (await state())?.editorIdle === true }, 20_000)
     }
     const keys = right ? ['Q', 'R'] : ['Q', 'R', 'S']
