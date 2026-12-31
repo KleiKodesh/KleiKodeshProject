@@ -66,6 +66,7 @@
   <ItemGroup>
     <!-- The app-root rule (the app never writes outside its own folder), shared with Core. -->
     <Compile Include="..\..\KitveiHakodesh.Core\Common\AppRootFolder.cs" Link="Common\AppRootFolder.cs" />
+    <Compile Include="..\..\KitveiHakodesh.Core\Common\LogFileCap.cs" Link="Common\LogFileCap.cs" />
   </ItemGroup>
 
 </Project>

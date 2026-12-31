@@ -49,6 +49,7 @@ namespace KitveiHakodesh.Core.Common
                     File.AppendAllText(
                         _logPath,
                         DateTime.Now.ToString("HH:mm:ss.fff") + "  " + message + Environment.NewLine);
+                    LogFileCap.Apply(_logPath);
                 }
             }
             catch (Exception)
