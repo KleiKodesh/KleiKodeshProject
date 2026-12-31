@@ -1,6 +1,6 @@
 # Notebook editor: handoff to another user on another computer (2026-12-31)
 
-Everything is on GitHub. The old account's sessions, machines and scheduled task cannot be reached and need nothing: no run of ours is going, nothing is unpushed.
+Everything is on GitHub. The old account's sessions, machines and scheduled task cannot be reached and need nothing: no run of ours is going, and all code is pushed (only the reviewers' test scripts may be missing, see below).
 **The work is PAUSED (user, 2026-12-29). Go on only when the user says so.**
 
 ## Start (the user does 1-3)
@@ -43,7 +43,8 @@ the Pages view of a computer without the Hebrew dictionary keeps some 28 MB for 
 4. **Text beside objects**: FDV wip/text-beside bb10c8c8 (version 55). Its docs/handoff-text-beside/HANDOFF.md (delete before landing) has the open list. Next: one decision which sections end on the page, Chromium 131, the reviewer, the long runs.
 5. **Row spans**: FDV wip/row-spans e58ec20f (version 56, on page-ends). A last mend touches ordinary tables: all its runs again (scripts/row-spans/README.md; the scripts were not run since
    their paths became settings), then the reviewer.
-Reviewers' cases and harnesses: app wip/review-harness-editing, FDV wip/review-harness-pages.
+Reviewers' test scripts: app wip/review-harness-editing, FDV wip/review-harness-pages. On 2026-12-31 these two were NOT pushed yet (they waited for the user's approval);
+if a branch is missing, write the scripts again from the cases in docs/NOTEBOOK-CONTINUE.md. No code of the editor is in them.
 
 ## Waits for the user's word (do not start)
 Content controls (FDV wip/body-control f02e9583, docs/body-control/HANDOFF.md there; journal 21, take the next free number), moving text and cells by dragging as
