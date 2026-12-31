@@ -105,6 +105,9 @@ selection, once the row shows the edit.
 Known, a piece of its own: strikethrough, super / subscript, grow / shrink and change case read the browser's own selection (useFastDocViewFormatting.ts `runLooksNow`, `growFont`, `changeCase`,
 `cycleCase`). With a note opened while they waited that selection is the note's: the format goes to the text, but the toggle's direction, the size counted from or the word at a caret can be wrong.
 
+Open bug, older than this (the reviewer's probe, 2 of 9 rounds, on master too): an undo's caret is put twice, as the page is drawn (`keepCaret`) and again some milliseconds later (`placeCaretWhenDrawn`). A caret put
+between the two with no press or key (as in the table's row above) is lost, and a paste goes to the undo's. VS Code sets the undo's caret in the undo's own call (cursor.ts `onModelContentChanged`, `resultingSelection`).
+
 Seen while this was made, not mended (2026-12-29 to 31): a letter typed over several paragraphs and the letters after it are two undo steps, one in VS Code (LibreOffice not read); the styles gallery keeps the old name of a
 style renamed, until the document is read again (useFastDocViewStyles.ts refreshes on a whole change only); behind an undo over five paragraphs a table's cells are marked for some 8 ms.
 
