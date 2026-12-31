@@ -17,8 +17,6 @@ const LINE = 'שורה אחת', FEW = ['>', '>', '>']
 /**
  * `text`: the paragraph, P a picture and S a symbol. `at`: letters before the caret. `keys`: > and < an arrow forward and back in the text, with + Shift held; ime:xy a word composed letter by letter;
  * set:1:3 a script selects from letter 1 to 3, no press or key told (touch handles, a screen reader); press:3:2 the mouse in cell 3 (the paragraph: 0) behind its second letter. `right`: the paragraphs after it.
- * `asWithout`: the paragraphs are to be what these keys leave, with no edit to wait for: Chromium's Ctrl+Right goes over the space too on Windows, and stops before it elsewhere
- * (editing_behavior.h ShouldSkipSpaceWhenMovingRight, selection_modifier.cc NextWordPositionForPlatform).
  * `isBrowsersCopy`: pressed slowly the copy is the browser's, which writes the looks another way than the service: the looks are not compared.
  * `isUntold`: slowly only. Which letters a script's selection is at depends on whether the row shows the letter before it yet, and VS Code takes none within 100 ms of a selection of
  * its own (textAreaEditContextInput.ts _installSelectionChangeListener).
@@ -48,7 +46,7 @@ const CASES = [
   { name: 'paste behind bold and an arrow', text: LINE, at: 1, keys: ['+>', '+>', 'Control+c', 'Control+b', '>', 'Control+v', 'x'], right: ['שורורxה אחת'] },
   { name: 'justified and a letter behind bold and an arrow', text: LINE, at: 1, keys: ['+>', 'Control+b', '>', 'Control+j', 'x'], right: ['שוxרה אחת'] },
   { name: 'to the line end with Shift, behind bold', text: LINE, at: 1, keys: ['+>', 'Control+b', 'Shift+End', 'x'], right: ['שx'] },
-  { name: 'a word on, behind bold', text: LINE, at: 1, keys: ['+>', 'Control+b', 'Control+ArrowLeft', 'x'], asWithout: ['+>', 'Control+ArrowLeft', 'x'] },
+  { name: 'a word on, behind bold', text: LINE, at: 1, keys: ['+>', 'Control+b', 'Control+ArrowLeft', 'x'], right: ['שורהx אחת'] },
   { name: 'Tab behind bold and an arrow', text: LINE, at: 1, keys: ['+>', 'Control+b', '>', 'Tab', 'x'], right: ['שו\txרה אחת'] },
   { name: 'undo behind bold and a letter', text: LINE, at: 4, keys: ['x', 'Control+b', 'y', 'Control+z', 'z'] },
   { name: 'undo behind Delete over what is bold', text: LINE, at: 1, keys: ['+>', '+>', 'Control+b', 'Delete', 'Control+z', 'x'], right: ['שxה אחת'] },
@@ -270,14 +268,8 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
         await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), isPages)
         await waitFor(`the ${VIEWS[view]} view`, async () => { const now = await page.evaluate(() => window.__fastDocViewTest.pagesState()); return isPages ? (now?.mountedPages ?? 0) > 0 : now === null }, 30_000, 20)
         const wrong = [], made = {}
-        let without = null
-        if (one.asWithout) {      // (in the first block, then taken back)
-          const block = blockOf(index, view, 0)
-          without = (await pressed({ ...one, keys: one.asWithout }, block, WAYS[0], false)).texts
-          for (let i = 0; i < 4 && await page.evaluate((block) => window.__keysRig.shown(window.__keysRig.row(block)), block) !== one.text; i++) { await page.keyboard.press('Control+z'); await idle(); await frames() }
-        }
         for (const [w, way] of [...WAYS.entries()].reverse()) if (!one.isUntold || way[0] === 'slow') made[way[0]] = await pressed(one, blockOf(index, view, w), way, (index + w) % 2 === 1)
-        const { slow } = made, asked = without?.join(' / ') ?? (one.right ? ['לפני', ...one.right, 'אחרי'].join(' / ') : null)
+        const { slow } = made, asked = one.right ? ['לפני', ...one.right, 'אחרי'].join(' / ') : null
         if (asked && slow.texts.join(' / ') !== asked) wrong.push(`slow: ${slow.texts.join(' / ')}, not ${asked}`)
         for (const [way, is] of Object.entries(made)) {
           if (way !== 'slow') for (const part of one.isBrowsersCopy ? ['texts', 'selected'] : one.isMovedUnderMouse ? ['texts', 'html'] : ['texts', 'html', 'selected']) {

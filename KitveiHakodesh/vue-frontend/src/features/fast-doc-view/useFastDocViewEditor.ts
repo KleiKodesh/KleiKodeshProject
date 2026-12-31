@@ -5755,13 +5755,14 @@ export function useFastDocViewEditor(options: {
 
   /**
    * A word move now (nothing queued) from the drawn caret or the selection's moving end (VS Code wordOperations.ts
-   * MoveWordCommand: from the position; `extend` moves the position alone); false when the browser's move is kept.
+   * MoveWordCommand: from the position, also with something selected; `extend` moves the position alone). Its own word ends on every platform (the browser's Ctrl+Right goes over the space on
+   * Windows: Chromium's editing_behavior.h ShouldSkipSpaceWhenMovingRight). False when the browser's move is kept.
    */
   function wordMoveHere(direction: 'left' | 'right', extend: boolean): boolean {
     const selection = hostWindow.getSelection()
     const root = caretRoot()
     const at = root && placeOf(selection!.focusNode!, selection!.focusOffset)
-    if (!at || (!extend && !selection!.isCollapsed)) return false
+    if (!at) return false
     // the drawn caret's text is the model's here (typing drawn and buffered included)
     // (a paragraph not read yet: as it is drawn)
     const drawnText = (block: number) => { const drawn = kindDrawn(block) === 'paragraph' ? blockElement(block) : null; return drawn ? domText(drawn) : undefined }

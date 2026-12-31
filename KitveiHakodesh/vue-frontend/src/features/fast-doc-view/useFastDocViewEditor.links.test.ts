@@ -745,6 +745,17 @@ it('a copy over paragraphs, a click, a copy at the bare caret, a paste: the firs
   expect([await coming, t.written]).toEqual([COPIED, ['copied']])
 })
 
+describe('Ctrl+Left / Right with letters selected', () => {
+  it.each([['ArrowRight', [4, 5], 7], ['ArrowRight', [5, 4], 7], ['ArrowLeft', [5, 6], 4], ['ArrowLeft', [9, 5], 4]] as const)('%s, %j selected: the word\'s own edge from the end that moves, not the browser\'s step', (key, [from, to], caret) => {
+    const t = setUp(['<p>one two three</p>'], ['one two three'])
+    t.select(t.at(0, 'one', from), t.at(0, 'one', to))
+    const event = new KeyboardEvent('keydown', { key, code: key, ctrlKey: true, bubbles: true, cancelable: true })
+    t.host.dispatchEvent(event)
+    const { anchorOffset, isCollapsed } = getSelection()!
+    expect([event.defaultPrevented, isCollapsed, anchorOffset]).toEqual([true, true, caret])
+  })
+})
+
 describe('Ctrl+S behind a letter that waits', () => {
   it('its paragraph\'s text not known yet: the save comes after the letter', async () => {
     const t = setUp(['<p>one</p>'], ['one'])
