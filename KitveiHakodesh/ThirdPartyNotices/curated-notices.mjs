@@ -301,10 +301,10 @@ export const curatedGroups = [
       },
       {
         name: 'PDFium',
-        use: 'Text, page images and outlines of PDF files (pdfium.dll, prebuilt by LlamaIndex from Google\'s PDFium)',
+        use: 'Text, page images and outlines of PDF files (pdfium.dll, built from Google\'s PDFium with changes by LlamaIndex and by us)',
         copyright: 'Copyright 2014 The PDFium Authors; build: Copyright 2014-2025 Benoit Blanchon, LlamaIndex',
         license: 'BSD 3-Clause / Apache 2.0 (PDFium), MIT (build); bundled components: see its ThirdPartyNotices',
-        url: 'https://github.com/run-llama/pdfium-binaries',
+        url: 'https://github.com/KleiKodesh/pdfium-binaries',
         files: [L + 'pdfium-binaries-LICENSE.txt', L + 'pdfium-ThirdPartyNotices.txt'],
       },
       {

@@ -115,7 +115,7 @@
   </ItemGroup>
 
   <!-- PDFium, win-x64, for PDF page text (the folder indexes and their snippets, PdfText/PdfiumTextExtractor.cs), page images
-       and outlines: LlamaIndex's prebuilt DLL, committed (Pdfium\README.md: source, version, why, how to update).
+       and outlines: our build of LlamaIndex's fork, committed (Pdfium\README.md: source, version, why, how to update).
        Lands beside the exe as pdfium.dll. -->
   <ItemGroup>
     <Content Include="Pdfium\pdfium.dll" Link="pdfium.dll">

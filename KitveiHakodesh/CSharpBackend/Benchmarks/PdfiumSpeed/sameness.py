@@ -1,13 +1,17 @@
 """sameness.py DRIVER OLD.dll NEW.dll WORK FOLDER...: every page of every PDF, old against new: text, character boxes, drawing.
-The one difference expected (Pdfium/README.md): lines without a Hebrew letter in a PDF marked right to left. Anything else fails.
+The differences expected (Pdfium/README.md): lines without a Hebrew letter in a PDF marked right to left, and the same words in another
+order in lines with Hebrew letters (counted, and how many of them are the old line turned around), where a punctuation mark may go to the
+word on its other side. Anything else fails: a letter, digit or Hebrew word more, less or different.
 Then damaged and password-protected copies: both must end alike. Text is never printed."""
 import collections
 import concurrent.futures as cf
 import glob
 import os
 import random
+import re
 import subprocess
 import sys
+import unicodedata
 
 from pypdf import PdfReader, PdfWriter
 
@@ -46,6 +50,18 @@ def expected(a, b):
     x, y = (t.decode("utf-16-le", "replace").split("\r\n") for t in (a, b))
     return len(x) == len(y) and all(p == q or not any(map(LETTER, p + q)) for p, q in zip(x, y))
 
+def reordered(a, b, r2l):
+    """Lines of the same words in another order: (all, of them turned around whole, with punctuation moved); None when anything else differs."""
+    x, y = (t.decode("utf-16-le", "replace").rstrip("\0").split("\r\n") for t in (a, b))   # the last page text ends with a NUL
+    hebrew = lambda s: sorted(re.findall("[\u05d0-\u05ea]+", s))
+    # PDFium writes the sign \u00ae as R beside right-to-left words and as it is beside others
+    letters = lambda s: sorted(c for c in unicodedata.normalize("NFKC", s.replace("\u00ae", "R")) if c.isalnum())
+    # in a file marked right to left the lines without a Hebrew letter are the other expected difference
+    lines = [(p, q) for p, q in zip(x, y) if p != q and not (r2l and not any(map(LETTER, p + q)))]
+    if len(x) != len(y) or not all(any(map(LETTER, p)) and hebrew(p) == hebrew(q) and letters(p) == letters(q) for p, q in lines):
+        return None
+    return len(lines), sum(p.split() == q.split()[::-1] for p, q in lines), sum(sorted(p.split()) != sorted(q.split()) for p, q in lines)
+
 def one(job):
     n, pdf = job
     (ca, a), (cb, b) = dump(old, pdf, f"{n}a"), dump(new, pdf, f"{n}b")
@@ -72,6 +88,11 @@ def one(job):
         if p[1] != q[1] or p[2] != q[2]:
             if r2l and expected(p[1], q[1]):
                 c["expected text fix, pages"] += 1
+            elif p[1] != q[1] and (lines := reordered(p[1], q[1], r2l)):
+                c["words in order, pages"] += 1
+                c["words in order, lines"] += lines[0]
+                c["of them turned around whole"] += lines[1]
+                c["of them with punctuation moved"] += lines[2]
             else:
                 c["UNEXPECTED text or boxes, pages"] += 1
                 why = f"page {i + 1}: text {'same' if p[1] == q[1] else 'differs'}, boxes {'same' if p[2] == q[2] else 'differ'}, marked {r2l}"

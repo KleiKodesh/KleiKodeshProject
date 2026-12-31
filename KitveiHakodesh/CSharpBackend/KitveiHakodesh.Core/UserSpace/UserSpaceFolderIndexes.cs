@@ -1266,14 +1266,18 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                 continue;
             HashSet<string> pending;
             lock (entry.State) pending = new HashSet<string>(entry.Meta.PdfsWaitingForText, StringComparer.OrdinalIgnoreCase);
-            foreach (string path in pending)
-                if (UserSpaceFolderIndexPaths.IsSameOrUnder(path, folder)) result.TextPending.Add(External(path, volumes));
             foreach (UserDocumentInfo document in entry.Engine.Documents())
             {
-                if (document.Lines > 0) continue;
                 string path = UserSpaceFolderIndexPaths.WindowsForm(document.Path);
+                if (document.Lines > 0)
+                {
+                    pending.Remove(path);   // waits to be read again, and is searched by the text it has until then
+                    continue;
+                }
                 if (!pending.Contains(path) && UserSpaceFolderIndexPaths.IsSameOrUnder(path, folder)) result.NoText.Add(External(path, volumes));
             }
+            foreach (string path in pending)
+                if (UserSpaceFolderIndexPaths.IsSameOrUnder(path, folder)) result.TextPending.Add(External(path, volumes));
         }
         return result;
     }

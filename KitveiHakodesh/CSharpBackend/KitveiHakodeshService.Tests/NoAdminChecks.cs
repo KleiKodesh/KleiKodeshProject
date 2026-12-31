@@ -166,6 +166,7 @@ internal static class NoAdminChecks
         RunUserSpaceMovedInAndFailed(Path.GetFullPath(scratch));
         RunUserSpaceOldLayoutCheck(Path.GetFullPath(scratch));
         RunUserSpaceTextVersionCheck(Path.GetFullPath(scratch));
+        RunPdfWordOrderCheck(Path.GetFullPath(scratch));
         RunUserSpaceChangedFileCheck(Path.GetFullPath(scratch));
         RunFingerprintCheck(Path.GetFullPath(scratch));
         RunFormatUpgradeCheck(Path.GetFullPath(scratch));
@@ -439,6 +440,108 @@ internal static class NoAdminChecks
         title = Find("titleword");
         Check(after == (3, "afterword") && title == (1, "titleword"), $"user space: hits open the right block after an index title, and the title is found ({after}, {title})");
         Check(Pass() == (0, 0), "user space: the next pass has nothing to read");
+    }
+
+    /// <summary>A PDF line whose Hebrew words are shown from right to left, the letters inside each word from left to right (OCR text
+    /// layers): read in order, so a phrase is found (Pdfium/README.md). A folder index that read its PDFs before that reads them again
+    /// once; until then what it holds of an unchanged PDF stays, a changed one's goes. Catches: words in reverse order, PDFs never read
+    /// again or at every pass, all PDFs gone from the search while they are read again.</summary>
+    private static void RunPdfWordOrderCheck(string scratch)
+    {
+        string folder = Path.Combine(scratch, "pdf-word-order"), indexDir = Path.Combine(scratch, "pdf-word-order-index");
+        foreach (string d in new[] { folder, indexDir }) { if (Directory.Exists(d)) Directory.Delete(d, true); Directory.CreateDirectory(d); }
+        string pdf = Path.Combine(folder, "order.pdf"), other = Path.Combine(folder, "other.txt");
+        // Courier (every letter 600 wide), its codes A.. read as the letters from alef on; the first word at the right
+        string[] words = ["\u05D0\u05D7\u05D3", "\u05E9\u05E0\u05D9\u05DD", "\u05E9\u05DC\u05D5\u05E9", "\u05D0\u05E8\u05D1\u05E2"];
+        static string Shown(string word) => new(word.Reverse().Select(c => (char)('A' + c - '\u05D0')).ToArray());
+        var line = new System.Text.StringBuilder();
+        for (int i = 0; i < words.Length; i++)
+            line.Append(i == 0 ? "" : $" {(words[i - 1].Length + 1 + words[i].Length + 1) * 600} ").Append($"({Shown(words[i])} )");
+        // a mostly English line, whose words PDFium leaves as they are shown: its two Hebrew words, right to left too, stay in order
+        string mixed = $"(the book was ) -{(words[1].Length + 1) * 600} ({Shown(words[0])} ) {(words[0].Length + 1 + words[1].Length + 1) * 600} ({Shown(words[1])} )";
+        string content = $"BT /F 12 Tf 400 700 Td [{line}] TJ -300 -100 Td [{mixed}] TJ ET";
+        const string map = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /X def /CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange "
+            + "3 beginbfrange <20> <20> <0020> <41> <5B> <05D0> <61> <7A> <0061> endbfrange endcmap end end";
+        string[] objects = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>",
+            $"<</Length {content.Length}>>stream\n{content}\nendstream", "<</Type/Font/Subtype/Type1/BaseFont/Courier/ToUnicode 6 0 R>>",
+            $"<</Length {map.Length}>>stream\n{map}\nendstream"];
+        var file = new System.Text.StringBuilder("%PDF-1.4\n");
+        var offsets = new List<int>();
+        for (int i = 0; i < objects.Length; i++) { offsets.Add(file.Length); file.Append($"{i + 1} 0 obj\n{objects[i]}\nendobj\n"); }
+        int xref = file.Length;
+        file.Append($"xref\n0 {objects.Length + 1}\n0000000000 65535 f \n").Append(string.Concat(offsets.Select(o => $"{o:D10} 00000 n \n")))
+            .Append($"trailer<</Size {objects.Length + 1}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF");
+        File.WriteAllText(pdf, file.ToString(), System.Text.Encoding.Latin1);
+        File.WriteAllText(other, "plain words");
+        var old = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        foreach (string path in new[] { pdf, other }) { File.SetCreationTimeUtc(path, old); File.SetLastWriteTimeUtc(path, old); }
+
+        string shown = Path.Combine(indexDir, "order.pdf");   // a copy: a PDF read here stays open a while, and the one below is locked
+        File.Copy(pdf, shown);
+        string[] text = (global::KitveiHakodesh.Core.PdfText.PdfiumTextExtractor.ExtractPages(shown, [1])[0] ?? "").Split("\r\n", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        static string Codes(string s) => string.Join(" ", s.Select(c => ((int)c).ToString("X4")));
+        Check(text.Length == 2 && text[0] == string.Join(" ", words), $"pdf: Hebrew words shown from right to left keep their order ({text.Length} lines: {Codes(text.FirstOrDefault() ?? "")})");
+        Check(text.Length == 2 && text[1] == $"the book was {words[0]} {words[1]}", $"pdf: so do two of them in a mostly English line ({Codes(text.LastOrDefault() ?? "")})");
+        int Count(string query) => global::KitveiHakodesh.Core.PdfText.PdfDocumentSearch.Search(shown, query, false, 0, 1, false, 0, false).HitCounts.Sum();
+        Check(Count($"{words[1]} {words[2]}") == 1 && Count($"{words[2]} {words[1]}") == 0, "pdf: a phrase is found as it reads, not reversed");
+
+        global::KitveiHakodesh.Search.NativeAbi.UseMessagePack();
+        using var engine = global::KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch.UserSpaceIndex.Create(Path.Combine(indexDir, "engine"));
+        var meta = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexMeta { Folder = folder };
+        var entry = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexEntry(folder, indexDir, engine, meta);
+        int Pass()
+        {
+            global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPass.Run(entry, Array.Empty<string>(), () => { }, _ => true, CancellationToken.None);
+            entry.CloseWriter();   // the app's PDF thread closes it after the pass
+            lock (entry.State) return entry.State.FilesToCheck;
+        }
+        string enginePath = global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPaths.EngineForm(pdf);
+        void Put(string stamp)   // the PDF's text, as the app's PDF thread puts it
+        {
+            using var writer = engine.OpenWriter(0, threads: 1, lowPriority: true);
+            writer.PutDocument(enginePath, stamp, new[] { new global::KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch.UserDocumentLine("words", 0, 0) }.ToList(), storeText: false);
+            writer.Commit();
+            meta.PdfsWaitingForText.Clear();
+        }
+        bool IsHeld() => engine.Documents().Any(d => d.Path == enginePath);
+        bool IsChanged() => new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexSearch.OpenDocuments(new[] { entry }).IsFileChanged(pdf);
+
+        // the app's PDF thread, over what waits
+        void ReadWaiting()
+        {
+            using var thread = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPdfText(() => { });
+            thread.QueueWaiting(entry);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (thread.IsBusy && clock.Elapsed < TimeSpan.FromSeconds(30)) Thread.Sleep(20);
+        }
+        int Documents() { lock (entry.State) return entry.State.Documents; }
+        long Lines() => engine.Documents().Single(d => d.Path == enginePath).Lines;
+        string olderStamp = $"{new FileInfo(pdf).Length}:{old.Ticks}";   // as the version before left it
+
+        Pass();
+        Put(olderStamp);
+        meta.Marker!.PdfTextVersion = 0;
+        int read = Pass();
+        Check(read == 1 && meta.PdfsWaitingForText.Count == 1, $"user space: after the update only the PDF is read again ({read} files)");
+        Check(IsHeld() && !IsChanged() && Documents() == 2, $"user space: until then what the index holds of it is found, counted ({Documents()}) and not marked as changed");
+        read = Pass();
+        Check(read == 0, $"user space: a pass meanwhile does not look at the waiting PDF again ({read} files)");
+        using (new FileStream(pdf, FileMode.Open, FileAccess.Read, FileShare.None)) ReadWaiting();
+        Check(IsHeld() && Lines() == 1 && Documents() == 2 && meta.PdfsWaitingForText.Count == 0, $"user space: a PDF locked just then keeps the text it has ({Documents()} documents)");
+        read = Pass();
+        Check(read == 0, $"user space: and is not tried again at every pass ({read} files)");
+        meta.Marker!.PdfTextVersion = 0;
+        Pass();
+        ReadWaiting();
+        Check(engine.Documents().Single(d => d.Path == enginePath).Stamp == global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPass.StampOf(new FileInfo(pdf))
+            && Documents() == 2 && meta.PdfsWaitingForText.Count == 0, $"user space: read again, its new text takes the old one's place ({Documents()} documents)");
+        read = Pass();
+        Check(read == 0 && meta.PdfsWaitingForText.Count == 0, $"user space: read once, the PDF is not read again ({read} files)");
+        File.AppendAllText(pdf, "\n");
+        Check(IsChanged(), "user space: a PDF that did change counts as changed");
+        Pass();
+        Check(!IsHeld() && meta.PdfsWaitingForText.Count == 1, "user space: and its old pages go at once");
     }
 
     /// <summary>A search's hit in a file changed since it was indexed is marked so and gets no text; a hit in another file keeps its

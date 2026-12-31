@@ -525,11 +525,12 @@ internal static class UserSpaceFolderIndexSearch
         public bool IsFileChanged(string path)
         {
             UserSpaceFolderIndexEntry? owner = entries.Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(path, e.Folder)).MaxBy(e => e.Folder.Length);
-            return owner is not null && !IsAsIndexed(owner, path) && (File.Exists(path) || Directory.Exists(owner.Folder));
+            return owner is not null && !IsAsIndexed(owner, path, orOlderPdfText: true) && (File.Exists(path) || Directory.Exists(owner.Folder));
         }
 
         /// <summary>True when the file on disk is the one the index read (same stamp as its last pass).</summary>
-        private bool IsAsIndexed(UserSpaceFolderIndexEntry owner, string path)
+        /// <param name="orOlderPdfText">Also a PDF that did not change but waits to be read again (<see cref="UserSpaceFolderIndexPass.IsPdfOfOlderText"/>).</param>
+        private bool IsAsIndexed(UserSpaceFolderIndexEntry owner, string path, bool orOlderPdfText = false)
         {
             Dictionary<string, string>? stamps;
             lock (_stamps)
@@ -543,7 +544,7 @@ internal static class UserSpaceFolderIndexSearch
             }
             var file = new FileInfo(path);
             return file.Exists && stamps.TryGetValue(UserSpaceFolderIndexPaths.EngineForm(path), out string? stamp)
-                && stamp == UserSpaceFolderIndexPass.StampOf(file);
+                && (stamp == UserSpaceFolderIndexPass.StampOf(file) || orOlderPdfText && UserSpaceFolderIndexPass.IsPdfOfOlderText(file, stamp));
         }
 
         /// <summary>Closes every document, each once its read in progress ends; later reads get null.</summary>

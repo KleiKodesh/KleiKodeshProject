@@ -29,6 +29,8 @@ public sealed class UserSpaceFolderChangeMarker
     /// <summary>FastDocView's text version the files were read with (<see cref="WordDocumentIndexing.TextVersion"/>; 0 in markers stored
     /// before): the files a newer one reads differently - other block numbers, more text - count as changed in the next scan.</summary>
     public int TextVersion { get; set; }
+    /// <summary>The same for PDFs (<see cref="PdfText.PdfiumTextExtractor.TextVersion"/>).</summary>
+    public int PdfTextVersion { get; set; }
 }
 
 /// <summary>What changed under the folders since a marker, and the marker to scan from next time.</summary>
@@ -56,9 +58,16 @@ public static class UserSpaceFolderChangeScan
     /// <summary>Clock and file-time granularity: a file written just before the marker's time is read again rather than missed.</summary>
     private static readonly long SlackTicks = TimeSpan.FromSeconds(2).Ticks;
 
+    private static UserSpaceFolderChangeMarker NewMarker() => new()
+    {
+        UtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        TextVersion = WordDocumentIndexing.TextVersion,
+        PdfTextVersion = PdfText.PdfiumTextExtractor.TextVersion,
+    };
+
     public static UserSpaceFolderChangeMarker Capture(IReadOnlyList<string> folders)
     {
-        var marker = new UserSpaceFolderChangeMarker { UtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), TextVersion = WordDocumentIndexing.TextVersion };
+        UserSpaceFolderChangeMarker marker = NewMarker();
         IReadOnlyList<LocalVolume> volumes = LocalVolumeWatcher.Volumes;
         foreach (string drive in DevicesOf(folders, volumes))
         {
@@ -77,8 +86,10 @@ public static class UserSpaceFolderChangeScan
         Func<string, bool>? isScannedFile = null, Func<string, FileInfo, bool>? differsFromStored = null)
     {
         isScannedFile ??= FastDocViewFileTypes.IsSupported;
-        var next = new UserSpaceFolderChangeMarker { UtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), TextVersion = WordDocumentIndexing.TextVersion };
-        bool IsReadDifferently(string path) => WordDocumentIndexing.TextVersionOf(path) > marker.TextVersion;
+        UserSpaceFolderChangeMarker next = NewMarker();
+        bool arePdfsReadDifferently = marker.PdfTextVersion < PdfText.PdfiumTextExtractor.TextVersion && isScannedFile("a.pdf");
+        bool IsReadDifferently(string path) => WordDocumentIndexing.TextVersionOf(path) > marker.TextVersion
+            || arePdfsReadDifferently && UserSpaceFolderIndexPass.IsPdf(path);
         var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var fullFolders = folders.Where(f => !string.IsNullOrWhiteSpace(f) && Path.IsPathRooted(f)).Select(f => Path.GetFullPath(f).TrimEnd('\\', '/')).ToList();
@@ -125,7 +136,7 @@ public static class UserSpaceFolderChangeScan
         }
 
         // also the ones without hits: a text read only now may hold the words
-        if (marker.TextVersion < WordDocumentIndexing.TextVersion)
+        if (marker.TextVersion < WordDocumentIndexing.TextVersion || arePdfsReadDifferently)
             foreach (string path in UserSpaceFolderTextSearch.ListFiles(folders, skipped, token, isListedFile: path => isScannedFile(path) && IsReadDifferently(path)))
                 changed.Add(path);
 

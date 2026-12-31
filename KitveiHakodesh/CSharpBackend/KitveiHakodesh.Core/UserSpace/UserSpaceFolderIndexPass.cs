@@ -1,6 +1,7 @@
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.FastDocView;
 using KitveiHakodesh.Core.LocalFiles;
+using KitveiHakodesh.Core.PdfText;
 using global::FastDocView;
 using KitveiHakodesh.Search;
 using KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch;
@@ -28,12 +29,29 @@ internal static class UserSpaceFolderIndexPass
 
     internal static bool IsPdf(string path) => string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Size and write time: what tells a changed file (the engine keeps it per document). With FastDocView's text version of the
-    /// file's type once that is not 0 (<see cref="WordDocumentIndexing.TextVersionOf"/>): the hits are kept by block number, and a file read
-    /// with other blocks now is indexed again. The other types' stamps stay as they were, so nothing else of the folder is.</summary>
-    internal static string StampOf(FileInfo file) => file.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":"
-        + file.LastWriteTimeUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture)
-        + (WordDocumentIndexing.TextVersionOf(file.Name) is > 0 and var version ? ":" + version.ToString(System.Globalization.CultureInfo.InvariantCulture) : "");
+    /// <summary>Size and write time: what tells a changed file (the engine keeps it per document). With the text version of the
+    /// file's type once that is not 0 (FastDocView's <see cref="WordDocumentIndexing.TextVersionOf"/>, <see cref="PdfiumTextExtractor.TextVersion"/>):
+    /// the hits are kept by block number, and a file read with other blocks or words now is indexed again. The other types' stamps stay
+    /// as they were, so nothing else of the folder is.</summary>
+    internal static string StampOf(FileInfo file) => FileStampOf(file)
+        + ((IsPdf(file.Name) ? PdfiumTextExtractor.TextVersion : WordDocumentIndexing.TextVersionOf(file.Name)) is > 0 and var version
+            ? ":" + version.ToString(System.Globalization.CultureInfo.InvariantCulture) : "");
+
+    private static string FileStampOf(FileInfo file) => file.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":"
+        + file.LastWriteTimeUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>A PDF indexed under <paramref name="stamp"/> that has not changed since, only its text was read by an older
+    /// <see cref="PdfiumTextExtractor.TextVersion"/>: what the index holds of it stays searchable until it is read again.</summary>
+    internal static bool IsPdfOfOlderText(FileInfo file, string stamp)
+    {
+        if (!IsPdf(file.Name) || stamp == StampOf(file)) return false;
+        string own = FileStampOf(file);
+        return stamp == own || stamp.StartsWith(own + ":", StringComparison.Ordinal);
+    }
+
+    /// <summary>The same by the stamp alone (the file is not looked at): the index holds this PDF's text as an older version read it.</summary>
+    internal static bool HasOlderPdfText(string path, string stamp) =>
+        IsPdf(path) && !(stamp.Split(':') is [_, _, var version] && version == PdfiumTextExtractor.TextVersion.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
     /// <param name="skippedFolders">Indexed folders inside this one: their files are in their own index.</param>
     /// <param name="report">Called after each file and on each phase change.</param>
@@ -77,10 +95,16 @@ internal static class UserSpaceFolderIndexPass
             UserSpaceFolderChanges changes = UserSpaceFolderChangeScan.Scan(folders, skippedFolders, meta.Marker,
                 stamps.Keys.Select(UserSpaceFolderIndexPaths.WindowsForm).ToList(), token, IsIndexedFile,
                 // listed by file times: a file the index does not hold is new to it even with old times (moved or renamed in
-                // keeps its times); a PDF waiting for its text has no document yet and is already queued
-                (path, info) => stamps.TryGetValue(UserSpaceFolderIndexPaths.EngineForm(path), out string? stored)
-                    ? stored != StampOf(info)
-                    : !IsWaitingPdf(entry, path) && !(meta.FailedFiles.TryGetValue(path, out string? failedStamp) && failedStamp == StampOf(info)));
+                // keeps its times); a PDF waiting for its text has no document yet, or one of its older text, and is already queued
+                (path, info) =>
+                {
+                    if (stamps.TryGetValue(UserSpaceFolderIndexPaths.EngineForm(path), out string? stored))
+                    {
+                        if (stored == StampOf(info)) return false;
+                        if (!IsPdfOfOlderText(info, stored)) return true;
+                    }
+                    return !IsWaitingPdf(entry, path) && !(meta.FailedFiles.TryGetValue(path, out string? failedStamp) && failedStamp == StampOf(info));
+                });
             candidates = changes.Changed;
             deleted = changes.Deleted;
             nextMarker = changes.Marker;
@@ -174,9 +198,10 @@ internal static class UserSpaceFolderIndexPass
                         toRead = Look(path, stamps);
                         if (toRead is not null && IsPdf(path))
                         {
-                            // the old pages are dropped at once (they no longer match the file); the background extraction puts
-                            // the new ones, and counts the PDF then
-                            if (!toRead.IsNew)
+                            // a changed PDF's old pages are dropped at once (they no longer match the file); those of one only read
+                            // differently now stay until the new ones replace them. The background extraction puts the new ones,
+                            // and counts the PDF then
+                            if (!toRead.IsNew && !IsPdfOfOlderText(new FileInfo(path), stamps[toRead.EnginePath]))
                             {
                                 entry.Writer().DeleteDocuments(new[] { toRead.EnginePath });
                                 documents--;

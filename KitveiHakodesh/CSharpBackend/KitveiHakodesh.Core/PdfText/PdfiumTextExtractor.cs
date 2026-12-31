@@ -12,6 +12,10 @@ public static class PdfiumTextExtractor
     internal static readonly object Gate = new();
     private static bool _initialised;
 
+    /// <summary>Raised when PDFium comes to read pages differently (Pdfium/README.md): the folder indexes then read their PDFs again,
+    /// once. 1: Hebrew words shown from right to left keep their order.</summary>
+    public const int TextVersion = 1;
+
     /// <summary>
     /// Every page's text of the PDF at <paramref name="path"/> ([i] = page i + 1, null for a page PDFium could not read), for a
     /// folder index. FAST: the file is read only where PDFium needs it (never whole into memory: a 100 MB scan costs the few

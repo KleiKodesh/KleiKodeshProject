@@ -62,6 +62,9 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
     private readonly ConcurrentDictionary<UserSpaceFolderIndexEntry, byte> _passing = new();
     /// <summary>A due batch waits while its index's pass runs, up to this many PDFs (their page texts in memory); then it waits for the gate.</summary>
     private const int MaxPdfsWaitingForPass = BatchMaxPdfs * 4;
+    /// <summary>Per index with PDFs being put: those it still holds with the text of an older <see cref="PdfiumTextExtractor.TextVersion"/>
+    /// (Windows form). Listed once, at the first batch; dropped when the index's work runs dry.</summary>
+    private readonly ConcurrentDictionary<UserSpaceFolderIndexEntry, HashSet<string>> _olderTexts = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Action _notifyStatus;
     private readonly object _gate = new();
@@ -282,6 +285,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
                     if (!_shutdown.IsCancellationRequested)
                     {
                         FlushQuietly(entry, _shutdown.Token);
+                        _olderTexts.TryRemove(entry, out _);
                         // once per change: only when something was committed since the last merge
                         FinishIndex(entry);
                     }
@@ -326,7 +330,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         }
         else
         {
-            HandledErrorLog.Report($"Folder index {entry.Folder}: PDFium could not read {path} (indexed without text until the file changes)",
+            HandledErrorLog.Report($"Folder index {entry.Folder}: PDFium could not read {path} (until the file changes: without text, or with the text it had)",
                 failure ?? new InvalidDataException("no result"));
         }
         Put(entry, path, read.Stamp, lines, failure: pages is null ? $"{path}\n{failure?.ToString() ?? "no result"}" : null);
@@ -403,27 +407,37 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
             if (entry.IsRemoved) return;
             List<BatchItem> live = items.Where(item => IsStillWaiting(entry, item.Path)).ToList();
             if (live.Count == 0) return;
-            try
+            HashSet<string> older = _olderTexts.GetOrAdd(entry, e => e.Engine.Documents()
+                .Where(d => UserSpaceFolderIndexPass.HasOlderPdfText(d.Path, d.Stamp))
+                .Select(d => UserSpaceFolderIndexPaths.WindowsForm(d.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase));
+            // a PDF that did not change but cannot be read now (locked, say) keeps the text it has, and is read again once it changes
+            List<BatchItem> put = live.Where(item => item.Failure is null || !older.Contains(item.Path)).ToList();
+            if (put.Count > 0)
             {
-                UserSpaceWriter writer = entry.Writer();
-                foreach (BatchItem item in live)
-                    writer.PutDocument(UserSpaceFolderIndexPaths.EngineForm(item.Path), item.Stamp, item.Lines, storeText: false);
-                writer.Commit();
+                try
+                {
+                    UserSpaceWriter writer = entry.Writer();
+                    foreach (BatchItem item in put)
+                        writer.PutDocument(UserSpaceFolderIndexPaths.EngineForm(item.Path), item.Stamp, item.Lines, storeText: false);
+                    writer.Commit();
+                }
+                catch
+                {
+                    entry.CloseWriter();   // drops what was put: the batch is put again whole
+                    throw;
+                }
+                entry.NeedsMerge = true;
             }
-            catch
-            {
-                entry.CloseWriter();   // drops what was put: the batch is put again whole
-                throw;
-            }
-            entry.NeedsMerge = true;
+            foreach (BatchItem item in live.Except(put)) entry.Meta.FailedFiles[item.Path] = item.Stamp;
             if (entry.IsHeld) entry.CloseWriter();   // PDFs read when the pause came are put, but nothing merges
             lock (entry.State)
             {
                 foreach (BatchItem item in live) entry.Meta.PdfsWaitingForText.Remove(item.Path);
                 entry.State.PdfsWaitingForText = entry.Meta.PdfsWaitingForText.Count;
                 // counted, not listed: Documents() walks every document of the index (per batch that grows quadratic); the pass
-                // deleted a changed PDF's old document, and the merge after the queue counts them exactly
-                entry.State.Documents += live.Count;
+                // deleted a changed PDF's old document, one of an older text was replaced here, and the merge after the queue counts
+                // them exactly
+                entry.State.Documents += put.Count(item => !older.Remove(item.Path));
                 foreach (BatchItem item in live)
                 {
                     if (item.Failure is null) continue;

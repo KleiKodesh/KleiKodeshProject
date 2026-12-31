@@ -1,6 +1,7 @@
 """measure_index.py BENCH_OLD BENCH_NEW PDF_DIR WORK ROUNDS [full]: the app's own indexing (PdfIndexBench: folder pass, helper processes, engine,
 merge) with the old and the new pdfium.dll, turn by turn. Time, processor time and most memory of all its processes together
-(a Windows job object): reserved (committed) and in RAM (working sets, 20 looks a second). Prints a Markdown report; the index (documents, search hits) must be the same."""
+(a Windows job object): reserved (committed) and in RAM (working sets, 20 looks a second). Prints a Markdown report; the index
+must be the same: its documents, and its search hits but for 5 in 1,000 (punctuation goes to another word, Pdfium/README.md)."""
 import ctypes
 import ctypes.wintypes as w
 import glob
@@ -76,7 +77,8 @@ def run(build, part):
         sys.exit(f"{build} {part} failed: {p.returncode}")
     r = {m[1]: float(m[2]) / 1000 for m in re.finditer(r"^RESULT \S+ (\S+) (\d+) ms", out, re.M)}
     r.update(cpu=(a.user + a.kernel) / 1e7, memory=e.jpeak / 1048576, ram=ram[0], processes=a.processes,
-             index=re.findall(r"^DIGEST \S+ index (\w+)", out, re.M)[-1], out=out)
+             index=re.findall(r"^DIGEST \S+ index (\w+)", out, re.M)[-1], out=out,
+             found=tuple(map(int, re.findall(r" index: (\d+) documents, (\d+) hits", out)[-1])))
     return r
 
 files = glob.glob(os.path.join(pdfs, "*.pdf"))
@@ -105,6 +107,8 @@ print("\nWhere the time goes, one PDF at a time, one run, s\n\n| | old | new |\n
 for key in ("pdfium.open", "pdfium.load_page", "pdfium.text_load_page", "pdfium.get_text", "pdfium.close", "stage.extract", "stage.lines", "stage.put", "stage.commit", "stage.merge", "stage.fm", "stage.total"):
     print(f"| {key} | {stages['old'][key]:.1f} | {stages['new'][key]:.1f} |")
 digests = {b: {r["index"] for r in got[b]} | {stages[b]["index"]} for b in got}
-same = digests["old"] == digests["new"] and len(digests["old"]) == 1
-print(f"\nIndex (documents, search hits): {'the same with both' if same else 'DIFFERS'}" + ("; paused, stopped and gone on with: passed with both" if full else ""))
+steady = all(len(d) == 1 for d in digests.values())
+(files_old, hits_old), (files_new, hits_new) = stages["old"]["found"], stages["new"]["found"]
+same = steady and files_old == files_new and abs(hits_old - hits_new) * 200 <= hits_old
+print(f"\nIndex (documents, search hits): {'the same with both' if digests['old'] == digests['new'] else 'as expected' if same else 'DIFFERS'}, {files_old} / {files_new} documents, {hits_old:,} / {hits_new:,} hits" + ("; paused, stopped and gone on with: passed with both" if full else ""))
 sys.exit(0 if same else 1)
