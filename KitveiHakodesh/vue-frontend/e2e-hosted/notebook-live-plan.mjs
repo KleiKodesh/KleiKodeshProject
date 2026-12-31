@@ -53,6 +53,8 @@ const SCENARIOS = {
   'header-footer': { before: 'monaco-held-enter.mjs $monaco "$env:RUNNER_TEMP/monaco-typed.json" typed', rig: '--header-footer --monaco "$env:RUNNER_TEMP/monaco-typed.json"', minutes: 15 },
   // a table's cells selected by keys (LibreOffice's own answers) and mouse, both views and a second window
   'cell-selection': { rig: '--cell-selection', minutes: 15 },
+  // eight documents shown, each waiting for its file to change: an ordinary call does not wait for them
+  'watch-limit': { rig: '--watch-limit', minutes: 10 },
   // keys pressed while an edit waits act on what the keys before them left: the same text, looks and caret slowly, held back and 0-30 ms apart, both views
   'keys-in-turn': { rig: '--keys-in-turn', minutes: 25 },
   // another program writes the open file while the caret stands in it: typing goes on in the same paragraph, or in none and it is told

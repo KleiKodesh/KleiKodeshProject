@@ -25,6 +25,7 @@ import { runFileWatch } from './file-watch-scenario.mjs'
 import { runNarrowColumn } from './narrow-column-scenario.mjs'
 import { runFileChanged } from './file-changed-scenario.mjs'
 import { runKeysInTurn } from './keys-in-turn-scenario.mjs'
+import { runWatchLimit } from './watch-limit-scenario.mjs'
 
 /** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` for a window of its own (`connector` below, windows-of-app.mjs); on Linux also `localFileHost` (run-linux-rig.mjs). */
 export const EDITOR_SCENARIOS = {
@@ -49,6 +50,7 @@ export const EDITOR_SCENARIOS = {
   'header-footer': runHeaderFooter,
   'cell-selection': runCellSelection,
   'keys-in-turn': runKeysInTurn,
+  'watch-limit': runWatchLimit,
   'file-changed': runFileChanged,
 }
 
