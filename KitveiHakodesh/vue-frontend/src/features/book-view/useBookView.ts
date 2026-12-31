@@ -20,6 +20,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
  * - useCommentaryPanelSlot        — everything one commentary panel owns
  */
 import { useTabFindBar } from '@/composables/useTabFindBar'
+import { useReaderSearchOptions } from '@/composables/useReaderSearchOptions'
 import { createCommentaryUserAnnotations } from './commentary/commentaryUserAnnotations'
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, inject, nextTick } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -267,7 +268,16 @@ export function useBookView(
   watch(commentaryLineId, (id) => { if (id != null) placeLineId.value = id })
   const hostLine = computed(() => (bookId != null && placeLineId.value != null ? { bookId, lineId: placeLineId.value } : null))
 
+  /** The library search that opened the book, kept per tab in the store until the reader edits its query. */
+  const openedSearch = shallowRef(bookViewStore.getOpenedLibrarySearch(tabId))
+  watch(openedSearch, (opened) => bookViewStore.setOpenedLibrarySearch(tabId, opened), { flush: 'sync' })
+  const searchStateKey = `${tabId}|${bookId}`
+  const searchOptions = useReaderSearchOptions({ opened: openedSearch, stateKey: searchStateKey })
+  // The commentary panels never read the opened search, so a panel's own bar must not show or change it.
+  const panelSearchOptions = useReaderSearchOptions({ stateKey: searchStateKey, ownPerWord: searchOptions.ownPerWord })
+
   const sharedCommentaryDeps = {
+    searchOptions: panelSearchOptions,
     hostPlace: () => null,
     hostLine: () => hostLine.value,
     topLine: () => {
@@ -522,10 +532,8 @@ export function useBookView(
     activeVersionId: () => activeVersionId.value,
     lineCount: () => lines.value.length,
     currentLineIndex: () => currentFullLineIndex.value,
-    openedSearchLanguage: (text) => {
-      const opened = bookViewStore.getOpenedLibrarySearch(tabId)
-      return opened?.query === text.trim() ? opened : null
-    },
+    readQuery: (text) => searchOptions.read(text),
+    optionsVersion: () => searchOptions.version.value,
   })
 
   const searchPanel = useBookViewSearchPanel(
@@ -547,7 +555,8 @@ export function useBookView(
     userScrollTick,
     (slot) => panels[slot].detachment.isDetached.value,
     // Any edit, or moving the search to another panel, ends the opened library search's rules for good.
-    () => bookViewStore.setOpenedLibrarySearch(tabId, null),
+    () => { openedSearch.value = null },
+    () => searchOptions.version.value,
   )
 
   // In-session search query: restore the last query for this tab (kept in the
@@ -562,7 +571,7 @@ export function useBookView(
   if (openedSearchQuery) {
     contentSearch.query.value = openedSearchQuery
     bookViewStore.setSearchQuery(tabId, openedSearchQuery)
-    bookViewStore.setOpenedLibrarySearch(tabId, { query: openedSearchQuery, ...openedSearchLanguage })
+    openedSearch.value = { query: openedSearchQuery, ...openedSearchLanguage }
     searchPanel.searchMode.value = 'content'
     searchPanel.searchVisible.value = true
     searchPanel.setShownWithoutFocus(openedSearchKeepsFocus)
@@ -960,6 +969,7 @@ export function useBookView(
     // UI state
     selectedLineId,
     searchMode: searchPanel.searchMode,
+    searchOptions,
     activeTocEntryId,
     restoredTocState,
     activeAltTocEntryId,

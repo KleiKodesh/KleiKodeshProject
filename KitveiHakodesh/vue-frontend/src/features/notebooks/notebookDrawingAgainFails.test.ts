@@ -71,7 +71,7 @@ async function openedEditor(filePath = 'C:/again.docx') {
   await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath })
   const session = {
     filePath, edit: notebook.edit, drawLocally: notebook.drawLocally, paragraphText: notebook.paragraphText, knownText: notebook.knownText,
-    save: notebook.save, noteTyped: notebook.noteTyped, isLocked: () => false, reloadAll: notebook.reloadAll, recoverCopy: notebook.recover, selectionText: notebook.selectionText,
+    save: notebook.save, noteTyped: notebook.noteTyped, isLocked: () => false, reloadAll: notebook.reloadAll, recoverCopy: notebook.recover, selectionCopy: notebook.selectionCopy,
     paragraphLooks: notebook.paragraphLooks, quickStyles: notebook.quickStyles, editHistory: notebook.editHistory, settled: notebook.settled,
     attachEditor: notebook.attachDrawer,
   } as unknown as FastDocViewEditingSession

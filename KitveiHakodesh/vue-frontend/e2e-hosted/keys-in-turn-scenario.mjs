@@ -222,7 +222,7 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
     }
     if (way.startsWith('held')) await page.evaluate(() => { window.__fdvEditGate = undefined; window.__keysAnswer() })
     await idle()
-    await page.waitForTimeout(way.startsWith('answered late') ? 900 : 80)      // (a letter the page drew is on its way with nothing waiting)
+    await page.waitForTimeout(way.startsWith('answered late') ? 900 : 180)      // (a letter the page drew is sent 100 ms after the last one, with nothing waiting: useFastDocViewEditor.ts sendTypingSoon)
     await idle()
     if (way.startsWith('answered late')) await page.evaluate(() => { window.fetch = window.__keysFetch })
     const read = () => page.evaluate(async ({ block, was, isCells }) => {

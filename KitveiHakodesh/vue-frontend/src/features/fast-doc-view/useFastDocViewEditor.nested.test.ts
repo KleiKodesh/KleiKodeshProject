@@ -11,6 +11,8 @@ vi.mock('@/features/notebooks/notebookDomText', async (original) => {
   return { ...real, readDrawing: readDrawing.mockImplementation(real.readDrawing) }
 })
 
+import { COPIED, installTestClipboard } from './testClipboard'
+import type { FastDocViewBeforeEdit } from './fastDocViewEditing'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 
 /*
@@ -32,16 +34,16 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
   host.innerHTML = html.map((one, index) => `<div data-index="${index}"><div data-fast-doc-view-text-root>${one}</div></div>`).join('')
   document.body.append(host)
   const written: string[] = []
-  const clipboard = { writeText: vi.fn(async (text: string) => { written.push(text) }), write: vi.fn() }
-  Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: clipboard })
+  const clipboard = installTestClipboard(async (text) => { written.push(text) })
   const edits: Record<string, unknown>[] = []
   let refuses = false
   const others: (() => void)[] = []
   let spliced: (first: number, oldLast: number, newLast: number, own: boolean) => void = () => {}, whole: (own: boolean) => void = () => {}
   const session = {
     filePath: 'x.docx',
-    edit: vi.fn(async (action: Record<string, unknown>, _drawn?: unknown, _madeBy?: unknown, atTurn?: () => Record<string, unknown> | null) => {
+    edit: vi.fn(async (action: Record<string, unknown>, _drawn?: unknown, _madeBy?: unknown, atTurn?: () => Record<string, unknown> | null, beforeEdit?: FastDocViewBeforeEdit) => {
       others.splice(0).forEach((edit) => edit())      // edits queued before this one, another window's
+      if (beforeEdit) await beforeEdit((atTurn ? atTurn() : action) as never, session.selectionCopy)
       if (atTurn) { const now = atTurn(); if (!now) throw new Error('changed'); action = now }
       if (refuses && action.action !== 'undo') throw new Error('refused')
       edits.push(action)
@@ -50,7 +52,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     drawLocally: vi.fn(),
     paragraphText: vi.fn(async (block: number) => texts[block] ?? ''),
     knownText: (block: number): string | undefined => texts[block],
-    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(async (..._range: unknown[]) => 'copied'), noteText: vi.fn(),
+    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(async (..._range: unknown[]) => COPIED), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(),
     attachEditor: () => {},
   }
@@ -101,18 +103,6 @@ const input = (t: ReturnType<typeof setUp>, inputType: string, data: string | nu
   t.host.dispatchEvent(new InputEvent('input', { inputType, data, bubbles: true }))
 }
 type Editor = ReturnType<typeof setUp>
-/** The browser's own commands, as Chromium makes a script's: no beforeinput, the input event alone. Those asked for, in order. */
-function browserCommands(t: Editor): string[] {
-  const asked: string[] = []
-  Object.defineProperty(InputEvent.prototype, 'getTargetRanges', { configurable: true, value: () => [] })
-  document.execCommand = (name) => {
-    asked.push(name)
-    if (name !== 'delete') return true
-    getSelection()!.getRangeAt(0).deleteContents()
-    return t.host.dispatchEvent(new InputEvent('input', { inputType: 'deleteContentBackward', bubbles: true }))
-  }
-  return asked
-}
 const COMMANDS: Record<string, (t: Editor) => unknown> = {
   type: (t) => input(t, 'insertText', 'x'),
   backspace: (t) => input(t, 'deleteContentBackward'),
@@ -122,7 +112,7 @@ const COMMANDS: Record<string, (t: Editor) => unknown> = {
   paste: (t) => t.editor.pasteText('one\ntwo'),
   bold: (t) => t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true }),
   clear: (t) => t.editor.clearFormatting(t.editor.captureFormatTarget(), true),
-  cut: (t) => { browserCommands(t); t.editor.cutSelection() },
+  cut: (t) => t.editor.cutSelection(),
   note: (t) => t.editor.insertNote(() => {}, 'footnote'),
   table: (t) => t.editor.insertTable(2, 2),
   style: (t) => t.editor.applyParagraphStyle(t.editor.captureFormatTarget(), 'heading1'),
@@ -166,15 +156,19 @@ describe('an edit in a paragraph the file counts otherwise than it is drawn', ()
     it(`plain, ${command}`, async () => {
       expect((await run(['<p>ab cd</p>', '<p>next</p>'], [FILE, 'next'], (t) => t.select(t.at(0, 'cd', 1), t.at(0, 'cd', 2)), command)).length).toBeGreaterThan(0)
     })
-  it('plain, the menu\'s cut: copied by the browser and drawn in the press, one edit after it', async () => {
+  it('plain, a cut inside the paragraph: drawn at the press, made once the clipboard holds it, one edit', async () => {
     const t = setUp(['<p>ab cd</p>', '<p>next</p>'], [FILE, 'next'])
+    let written!: () => void
+    t.clipboard.writeText.mockImplementation(() => new Promise<void>((go) => { written = go }))
     t.select(t.at(0, 'cd', 0), t.at(0, 'cd', 2))
     await t.settled()
-    const asked = browserCommands(t)
     t.editor.cutSelection()
-    expect([asked[0], t.host.querySelector('p')!.textContent, t.edits.length]).toEqual(['copy', 'ab ', 0])
+    expect(t.host.querySelector('p')!.textContent).toBe('ab ')
     await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS)
-    expect(t.edits).toMatchObject([{ action: 'text', block: 0, length: 2, text: '' }])
+    expect([t.clipboard.writeText.mock.calls, t.edits]).toEqual([[[COPIED.text]], []])
+    written()
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS)
+    expect(t.edits).toMatchObject([{ action: 'text', block: 0, offset: 3, length: 2, text: '', ofSelection: true }])
   })
   it('a cut is an undo step of its own: neither a letter before it nor one after it joins it', async () => {
     const t = setUp(['<p>ab cd</p>', '<p>next</p>'], [FILE, 'next'])
@@ -182,7 +176,7 @@ describe('an edit in a paragraph the file counts otherwise than it is drawn', ()
     await t.settled()
     input(t, 'insertText', 'x')
     t.select(t.at(0, 'cd', 0), t.at(0, 'cd', 2))
-    input(t, 'deleteByCut')
+    t.editor.cutSelection()
     t.select(t.at(0, 'x', 1), t.at(0, 'x', 1))      // (the caret stands there: jsdom leaves it between nodes)
     input(t, 'deleteContentBackward')
     await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS)

@@ -479,6 +479,121 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
     finish(wrong, edits.length)
   }
 
+  /**
+   * What is selected dragged and dropped on another place. Letters of one paragraph go there (VS Code dragAndDropCommand.ts), taken back by two undos: the delete and the insert are
+   * two edits. Cells: the drag does not begin, nothing changes.
+   */
+  async function runMoves(where) {
+    const wrong = [], RIGHT = 'Shift+ArrowRight'
+    const moves = [
+      ['a word of the text before, into the text after', 'before', 1, [RIGHT, RIGHT], ['after', 2], ['bore', SQUARE, 'afefter']],
+      ['letters further on in their own text', 'after', 0, [RIGHT, RIGHT], ['after', 4], ['before', SQUARE, 'teafr']],
+      ['letters of a cell, into another', 'abcd', 1, [RIGHT, RIGHT], ['qrst', 2], ['before', 'ad|efgh|ijkl/mnop|qrbcst|uvwx/yzab|cdef|ghij', 'after']],
+      ['four cells, into a cell', 'abcd', 1, [KEYS.right, KEYS.down], ['ghij', 2], null],
+      ['four cells, into the text after', 'abcd', 1, [KEYS.right, KEYS.down], ['after', 2], null],
+      ['one whole cell, into a cell', 'qrst', 1, [KEYS.down, KEYS.up], ['ghij', 2], null],
+    ]
+    for (const [name, from, letter, keys, [to, at], wanted] of moves) {
+      const first = await show(where, SQUARE), blockOfText = (one) => first + (one === 'before' ? 0 : one === 'after' ? 2 : 1)
+      const read = () => where.evaluate((first) => { const { text } = window.__cells.body(first, 3); return text }, first)
+      const comes = async (text) => { let got; for (let tries = 0; tries < 60; tries++) { got = await read(); if (got === text) return got; await page.waitForTimeout(25) } return got }
+      const before = await read(), after = wanted ? `${wanted[0]} {${wanted[1]}} ${wanted[2]}` : before
+      await where.evaluate((args) => window.__cells.caret(...args), [blockOfText(from), from, letter])
+      await page.waitForTimeout(40)
+      for (const key of keys) { await where.keyboard.press(key); await page.waitForTimeout(40) }
+      const start = await where.evaluate((args) => window.__cells.letter(...args), [blockOfText(from), from, letter]), end = await where.evaluate((args) => window.__cells.letter(...args), [blockOfText(to), to, at])
+      await where.mouse.move(start.x + 3, start.y)
+      await where.mouse.down()
+      await where.mouse.move(start.x + 12, start.y + 4, { steps: 4 })
+      await where.mouse.move(end.x, end.y, { steps: 8 })
+      await page.waitForTimeout(60)
+      await where.mouse.up()
+      if (!wanted) await page.waitForTimeout(400)
+      const got = await comes(after)
+      if (got !== after) wrong.push({ drag: name, wanted: after, got })
+      if (got !== before) {
+        await where.keyboard.press('Control+z')
+        await page.waitForTimeout(200)
+        await where.keyboard.press('Control+z')
+        const back = await comes(before)
+        if (back !== before) wrong.push({ drag: name, when: 'taken back', wanted: before, got: back })
+      }
+    }
+    finish(wrong, moves.length)
+  }
+  /** Drags that would lose something: they do not begin, or a refused drop leaves the text where it was. In a document of its own. */
+  async function runMovesWithoutLoss() {
+    const own = path.join(root, 'cell-selection-moves.docx'), run = (text) => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`
+    const two = `<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>${paragraphXml('upper')}${paragraphXml('lower')}</w:tc></w:tr></w:tbl>`
+    writeDocument(own, paragraphXml('first text') + paragraphXml('second text')
+      + `<w:p><w:bookmarkStart w:id="1" w:name="mark"/>${run('linked ')}<w:bookmarkEnd w:id="1"/><w:hyperlink w:anchor="mark">${run('jump')}</w:hyperlink>${run(' and more')}</w:p>`
+      + `<w:p>${run('field ')}<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> REF mark </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${run('shown')}<w:r><w:fldChar w:fldCharType="end"/></w:r>${run(' behind')}</w:p>`
+      + two + `<w:sdt><w:sdtPr><w:id w:val="7"/><w:lock w:val="contentLocked"/></w:sdtPr><w:sdtContent>${paragraphXml('locked text')}</w:sdtContent></w:sdt>` + paragraphXml('last text') + '<w:p/>')
+    await open(own, 'first text')
+    const wrong = [], whole = () => page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root]')].filter((one) => one.getClientRects().length).map((one) => [...one.querySelectorAll('p')].map((p) => p.textContent).join('+')).join('/'))
+    /** The letter `offset` of the paragraph whose text begins with `text`, on the screen; or it selected from there to letter `to` of another. */
+    const spot = (text, offset, to) => page.evaluate(([text, offset, to]) => {
+      const place = (text, offset) => {
+        const paragraph = [...document.querySelectorAll('[data-fast-doc-view-text-root] p')].find((one) => one.getClientRects().length && one.textContent.startsWith(text)), walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT)
+        for (let node = walker.nextNode(); node; offset -= node.length, node = walker.nextNode()) if (offset < node.length) return [node, offset]
+      }
+      const at = place(text, offset), range = document.createRange()
+      if (to) { at[0].parentElement.closest('[contenteditable="true"]').focus({ preventScroll: true }); getSelection().setBaseAndExtent(...at, ...place(...to)) }
+      range.setStart(...at); range.setEnd(at[0], at[1] + 1)
+      const box = range.getBoundingClientRect()
+      return { x: box.left, y: (box.top + box.bottom) / 2 }
+    }, [text, offset, to])
+    const before = await whole(), change = (from, to) => before.replace(from, to)
+    const moves = [
+      ['over two paragraphs', ['first', 2, ['second', 3]], ['last', 2], before],
+      ['two paragraphs of a cell', ['upper', 2, ['lower', 3]], ['last', 2], before],
+      ['with a link in it', ['linked', 2, ['linked', 14]], ['last', 2], before],
+      ['letters of a link', ['linked', 8, ['linked', 10]], ['last', 2], before],
+      ['with a field in it', ['field', 2, ['field', 14]], ['last', 2], before],
+      ['into a locked paragraph', ['first', 1, ['first', 4]], ['locked', 3], before],
+      ['out of a locked paragraph', ['locked', 1, ['locked', 4]], ['last', 2], before],
+      ['on itself', ['first', 1, ['first', 9]], ['first', 6], before],
+      ['with Ctrl: a copy', ['first', 1, ['first', 4]], ['last', 2], change('last', 'lairsst'), 1, 'Control'],
+      ['into the text before', ['last', 0, ['last', 3]], ['first', 5], change('first text', 'firstlas text').replace('last text', 't text'), 2],
+    ]
+    const act = async (name, [text, offset, to], end, wanted, steps = 0, key = null) => {
+      const start = await spot(text, offset, to)
+      await page.waitForTimeout(60)
+      await page.mouse.move(start.x + 3, start.y)
+      await page.mouse.down()
+      await page.mouse.move(start.x + 12, start.y + 4, { steps: 4 })
+      if (key) await page.keyboard.down(key)
+      await page.mouse.move(end.x, end.y, { steps: 8 })
+      await page.waitForTimeout(60)
+      await page.mouse.up()
+      if (key) await page.keyboard.up(key)
+      let got
+      for (let tries = 0; tries < (steps ? 60 : 16); tries++) { got = await whole(); if (steps && got === wanted) break; await page.waitForTimeout(30) }
+      if (got !== wanted) wrong.push({ drag: name, wanted, got })
+      for (let i = 0; i < 4 && (await whole()) !== before; i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(250); if (i >= steps) wrong.push({ drag: name, why: 'more undo steps', got: await whole() }) }
+      if ((await whole()) !== before) wrong.push({ drag: name, when: 'taken back', wanted: before, got: await whole() })
+    }
+    for (const [name, from, to, ...rest] of moves) await act(name, from, await spot(...to), ...rest)
+    const banner = page.locator('.service-banner-close:visible').first()
+    if (await banner.count()) await banner.click()
+    await page.keyboard.press('Control+f')
+    const box = page.locator('[data-test="find-input"]:visible').first(), { x, y, width, height } = await box.boundingBox()
+    const spotOfBox = { x: x + width / 2, y: y + height / 2 }
+    // (what lies over it, a message of the app's on a machine without a library, would take the drop)
+    const over = await page.evaluate(({ x, y }) => { const top = document.elementFromPoint(x, y); return top?.matches('[data-test="find-input"]') ? null : top?.closest('[class]')?.outerHTML.slice(0, 300) ?? 'nothing' }, spotOfBox)
+    if (over) wrong.push({ drag: 'into the find box', why: 'something lies over the box', over })
+    await box.fill('')
+    await act('into the find box', ['first', 1, ['first', 4]], spotOfBox, before)
+    const received = await box.inputValue()
+    if (received !== 'irs') wrong.push({ drag: 'into the find box', why: 'the box did not get the letters', received })
+    await act('with Ctrl, after a drag to the find box: that text stays', ['second', 1, ['second', 4]], await spot('last', 2), change('last', 'laecost'), 1, 'Control')
+    await page.locator('[data-test="find-close"]').first().click()
+    finish(wrong, moves.length + 2)
+    await page.evaluate((names) => { window.__firstHook = window.__fastDocViewTest; const { tabStore } = window.__khTest, [first, own] = names.map((name) => tabStore.tabs.find((one) => one.title === name).id); tabStore.activeTabId = first; tabStore.closeTab(own) }, [file, own].map((one) => path.basename(one)))
+    await waitFor('the first document again', () => page.evaluate(() => window.__fastDocViewTest !== window.__firstHook && !!document.querySelector('[data-fast-doc-view-text-root]')), 60_000)
+    await waitFor('its text to edit', async () => { const now = await state(); return now?.isIndexComplete === true && now.editorIdle === true }, 60_000)
+  }
+
   /** Copies pasted in the same document, and the clipboard of other programs. What goes where: LibreOffice's answers in test-data/cell-selection/libreoffice-pasted-cells.txt. */
   async function runPastes(where) {
     const wrong = [], word = (cells) => `<html xmlns:o="urn:schemas-microsoft-com:office:office"><body lang=EN-US><!--StartFragment--><div align=right><table class=MsoTableGrid dir=rtl border=1>${cells}</table></div><p class=MsoNormal><o:p>&nbsp;</o:p></p><!--EndFragment--></body></html>`
@@ -1039,6 +1154,8 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   await check('cell selection: the document open for editing', async () => { await open(file, 'abcd'); await page.evaluate(installTools) })
   await check('cell selection: the keys take the cells LibreOffice takes', () => runKeys(page))
   await check('cell selection: the mouse', () => runDrags(page))
+  await check('cell selection: what is selected, dragged to another place', () => runMoves(page))
+  await check('cell selection: drags that would lose something', () => runMovesWithoutLoss())
   await check('cell selection: edits and formats over cells, taken back and made again', () => runEdits(page))
   await check('cell selection: find and Replace All in the cells', () => runFind(page))
   await check('cell selection: find in the cells, over formats made on them', () => runFindOverFormats(page))
@@ -1140,6 +1257,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
     finish(wrong, 8)
   })
   await check('cell selection: the Pages view, the mouse', () => runDrags(page))
+  await check('cell selection: the Pages view, what is selected, dragged to another place', () => runMoves(page))
   await check('cell selection: find and Replace All in cells of equal text while another window changes the table', async () => {
     const equal = path.join(root, 'cell-selection-equal.docx')
     writeDocument(equal, paragraphXml('top') + tableXml('f|f|f/f|f|f/f|f|f') + tableXml('f|f|f/f|f|f/f|f|f') + paragraphXml('mid f') + tableXml('f|{f|f/f|f}|f/[v]f|f|f/[^]|f|f') + paragraphXml('end f') + tableXml('f|f|f/f||f') + '<w:p/>')

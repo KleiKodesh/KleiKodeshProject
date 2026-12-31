@@ -95,6 +95,17 @@ export function categoryCheckStates(
   return states
 }
 
+/** The boxes as shown: a folder's box also counts the folders inside it that have a top row of their own (`innerRows`, by folder id). */
+export function withInnerRows(states: ReadonlyMap<number, CategoryCheckState>, innerRows: ReadonlyMap<number, readonly CategoryNode[]>): Map<number, CategoryCheckState> {
+  const shown = new Map(states)
+  for (const [id, rows] of innerRows) {
+    const all = [id, ...rows.map((row) => row.id)].flatMap((folder) => states.get(folder) ?? [])
+    const checked = all.every((s) => s.checked)
+    shown.set(id, { checked, indet: !checked && all.some((s) => s.checked || s.indet) })
+  }
+  return shown
+}
+
 /** The categories with results - what "expand all" opens after a search. */
 export function expandableCategoryRowIds(rows: readonly FilterTreeRow[], totals: ReadonlyMap<number, number>): number[] {
   return rows

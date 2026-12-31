@@ -129,6 +129,7 @@ const find = useCommentaryPanelFind(
   props.panel.search,
   (flatIndex, occurrence) => view.value?.scrollToFlatIndex(flatIndex, occurrence),
   useHostWindow(),
+  () => props.panel.searchOptions.version.value,
 )
 const searchActive = computed(() => (hasOwnFind.value ? find.visible.value : props.searchActive))
 
@@ -238,6 +239,7 @@ defineExpose({ view })
         :open-commentary-slots="[panel.slot]"
         :mode="searchModeForSlot(panel.slot)"
         :query="panel.search.query.value"
+        :search-options="panel.searchOptions"
         @close="find.close()"
         @query-change="find.onQueryChange"
         @next="find.next()"

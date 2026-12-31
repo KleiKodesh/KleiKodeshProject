@@ -1,3 +1,4 @@
+import type { OpenedSearch } from '@/composables/useReaderSearchOptions'
 import { defineStore } from 'pinia'
 import { ref, shallowReactive, shallowRef, computed, watch, nextTick } from 'vue'
 import { useTabStore } from './tabStore'
@@ -111,11 +112,7 @@ interface CloseQuestion { tabTitles: string[]; tabIds: string[]; proceed: () => 
 export interface RunningReplace { over: Promise<void>; stop: () => void }
 
 /** A library search's query as it opened a book, with that search's rules. */
-export interface OpenedLibrarySearch {
-  query: string
-  maxWordDistance: number
-  requireOrdered: boolean
-}
+export type OpenedLibrarySearch = OpenedSearch
 
 /** A replace not over this long after something waits for it is asked about. */
 const REPLACE_ASKED_AFTER_MS = 1000

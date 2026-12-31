@@ -1,7 +1,7 @@
 import { ref, watch } from 'vue'
-import { useFastDocViewSearch } from '@/features/fast-doc-view/useFastDocViewSearch'
-import type { FastDocViewApi, FastDocViewSearchLanguage } from '@/webview-host/fastDocViewApi'
-import { documentSearchLanguage } from '@/utils/searchLanguage'
+import { searchKeyOf, useFastDocViewSearch } from '@/features/fast-doc-view/useFastDocViewSearch'
+import type { FastDocViewApi } from '@/webview-host/fastDocViewApi'
+import type { ReaderSearchOptions } from '@/composables/useReaderSearchOptions'
 import { findPhraseInPdfText, searchPhraseWords } from '@/utils/searchPhrase'
 import { logged } from '@/utils/errorLog'
 import { pdfDocumentSearchApi, type PdfMatchedWord } from './pdfDocumentSearch'
@@ -23,8 +23,8 @@ export interface PdfMatchMarks {
 export interface PdfDocumentSearchOptions {
   /** The PDF's file on disk (the service reads it); null: no search (nothing to read). */
   filePath: () => string | null
-  /** The folder search's options when this text is the query it opened the PDF with, unedited; else null. */
-  openedSearchLanguage: (text: string) => FastDocViewSearchLanguage | null
+  /** The bar's search options, and the rules of the folder search that opened the PDF. */
+  searchOptions: ReaderSearchOptions
 }
 
 /** A page's words and their letters, split and compared exactly as the service does (Core PdfDocumentSearch PageWord / LettersOf). */
@@ -39,7 +39,7 @@ const lettersOf = (word: string) => word.normalize('NFKD').replace(/[^\p{L}\p{Nd
  */
 export function usePdfDocumentSearch(pdf: PdfScroller, options: PdfDocumentSearchOptions) {
   const marks = pdf.findController as unknown as PdfMatchMarks
-  /** A query-language search's matches by query text and page, as the service found them (the shown query's, and a newer one's running). */
+  /** A query-language search's matches by search (searchKeyOf) and page, as the service found them (the shown query's, and a newer one's running). */
   const matchesOf = new Map<string, Map<number, PdfMatchedWord[][]>>()
   /** Per page of the search shown: each match's first mark (a match of several words has a mark per word). */
   const firstMarks = new Map<number, number[]>()
@@ -50,8 +50,9 @@ export function usePdfDocumentSearch(pdf: PdfScroller, options: PdfDocumentSearc
       async search(...args: Parameters<FastDocViewApi['search']>) {
         const step = await pdfDocumentSearchApi.search(...args)
         if (step.language) {
-          let pages = matchesOf.get(args[1])
-          if (!pages) matchesOf.set(args[1], (pages = new Map()))
+          const key = searchKeyOf(args[1], args[5])
+          let pages = matchesOf.get(key)
+          if (!pages) matchesOf.set(key, (pages = new Map()))
           step.hitBlocks.forEach((page, i) => pages.set(page, step.hitMatches[i] ?? []))
         }
         return step
@@ -59,7 +60,9 @@ export function usePdfDocumentSearch(pdf: PdfScroller, options: PdfDocumentSearc
     } as unknown as FastDocViewApi,
     documentId: options.filePath,
     currentBlock: () => Math.max(0, pdf.pageNumber.value - 1),
-    language: (text) => documentSearchLanguage(text, options.openedSearchLanguage(text)),
+    language: (text) => options.searchOptions.read(text).language,
+    sentText: (text) => options.searchOptions.read(text).text,
+    optionsVersion: () => options.searchOptions.version.value,
     phrase: true,
     // the service's page cap per step (PdfDocumentSearch.MaxPagesPerStep)
     blocksPerStep: 500,
@@ -76,7 +79,7 @@ export function usePdfDocumentSearch(pdf: PdfScroller, options: PdfDocumentSearc
   marks.match = (query, pageContent, pageIndex) => {
     const phrase = markedPhrase === null ? null : findPhraseInPdfText(markedPhrase, pageContent, search.matches.value.countOf(pageIndex))
     if (phrase) return phrase
-    const matches = matchesOf.get(search.resultsQuery.value)?.get(pageIndex)
+    const matches = matchesOf.get(search.resultsKey.value)?.get(pageIndex)
     return Array.isArray(query) && matches ? markMatches(matches, pageContent, pageIndex) : matchQuery(query, pageContent, pageIndex)
   }
 
@@ -132,13 +135,14 @@ export function usePdfDocumentSearch(pdf: PdfScroller, options: PdfDocumentSearc
       // the query the shown results belong to, never the text still being typed
       const query: string | string[] = isLanguage ? [...words] : plainQueryOf(search.resultsQuery.value)
       // (a language search's marks are its matches, not its words alone: the same words in another query are another search)
-      const key = JSON.stringify([query, isLanguage ? search.resultsQuery.value : ''])
+      const key = JSON.stringify([query, isLanguage ? search.resultsKey.value : ''])
       const rows = Array.from(matches.rows)
       if (key !== shownKey) {
         shownKey = key
         shownPages = new Set(rows)
         firstMarks.clear()
-        for (const text of matchesOf.keys()) if (text !== search.resultsQuery.value && text !== search.query.value) matchesOf.delete(text)
+        const typedKey = search.keyOfQuery(search.query.value)
+        for (const kept of matchesOf.keys()) if (kept !== search.resultsKey.value && kept !== typedKey) matchesOf.delete(kept)
         markedPhrase = typeof query === 'string' ? query : null
         marks.showMatches({ query, pages: rows, entireWord: isLanguage })
         marksGeneration.value++

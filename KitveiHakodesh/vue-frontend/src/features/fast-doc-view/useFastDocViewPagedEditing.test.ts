@@ -31,7 +31,7 @@ function opened() {
     typedInto: vi.fn(),
   }
   let tell: BlocksChanged = () => {}
-  const editor = { isBlockHeld: (index: number) => held.has(index), typedText: () => null, keepCaret: () => {}, caretShown: () => {}, composedBlock: () => null, composedRoot: () => null }
+  const editor = { isBlockHeld: (index: number) => held.has(index), typedCopy: (): { block: number; text: string; root: HTMLElement } | null => null, keepCaret: () => {}, caretShown: () => {}, composedBlock: () => null, composedRoot: () => null }
   scope = effectScope()
   const editing = scope.run(() => useFastDocViewPagedEditing({
     host: ref(host), editor: () => editor, pages: () => pages, onBlocksChanged: (listener: BlocksChanged) => { tell = listener; return () => {} }, isFileBehind: () => file.isBehind, blockHtml: () => undefined,
@@ -43,7 +43,7 @@ function opened() {
     host.querySelector('p')!.dispatchEvent(new InputEvent('input', { bubbles: true }))
     calls.length = 0
   }
-  return { held, file, calls, type, pages, editing, edit: (first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, blocks = undefined as number[] | undefined, reach = {}, isDrawnHere = false } = {}) => tell(first, oldLast, newLast, typedHere, refetchOnly, blocks, reach, isDrawnHere) }
+  return { host, editor, held, file, calls, type, pages, editing, edit: (first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, blocks = undefined as number[] | undefined, reach = {}, isDrawnHere = false } = {}) => tell(first, oldLast, newLast, typedHere, refetchOnly, blocks, reach, isDrawnHere) }
 }
 
 describe('the pages behind an edit, in the Pages view', () => {
@@ -213,5 +213,26 @@ describe('what an edit reaches, in the Pages view', () => {
     edit(0, -1, -1)
     edit(0, -1, -1, { reach: numbers(5, 100) })
     expect(calls).toEqual(['refetched 5 99', 'in place  numbers 5-100'])
+  })
+})
+
+describe('a paragraph drawn anew from what was read before the letters typed into it', () => {
+  const drawn = (text: string, of = 'xyz') => {
+    const t = opened(), root = t.host.querySelector<HTMLElement>('.paged-block')!, page = t.host.querySelector<HTMLElement>('.paged-page')!
+    root.querySelector('p')!.textContent = 'xyz'
+    t.editor.typedCopy = () => ({ block: 4, text: of, root })
+    const fresh = root.cloneNode(true) as HTMLElement
+    fresh.querySelector('p')!.textContent = text
+    root.replaceWith(fresh)
+    t.editing.pageFilled(page)
+    return { root, fresh, shown: page.querySelector('.paged-block') }
+  }
+  it('the copy typed into stays, wherever the selection is and though the file has the letters', () => {
+    const { root, shown } = drawn('')
+    expect(shown).toBe(root)
+  })
+  it('one that says what the paragraph says now is shown, and so is any where the copy typed into is the old one', () => {
+    const same = drawn('xyz'), undone = drawn('x', 'x')
+    expect([same.shown, undone.shown]).toEqual([same.fresh, undone.fresh])
   })
 })

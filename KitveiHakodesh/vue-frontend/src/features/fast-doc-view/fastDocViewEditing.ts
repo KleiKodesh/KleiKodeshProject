@@ -1,4 +1,4 @@
-import type { FastDocViewPastedBlock, FastDocViewPastedParagraph, FastDocViewPastedTable, FastDocViewHeaderFooterState, FastDocViewHeaderFooterText, FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
+import type { FastDocViewPastedBlock, FastDocViewPastedParagraph, FastDocViewPastedTable, FastDocViewHeaderFooterState, FastDocViewHeaderFooterText, FastDocViewSelectionCopy, FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
@@ -12,8 +12,8 @@ import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
  * gone or changed on disk goes to `recoverCopy`. The page's editor (useFastDocViewEditor) draws typing, Enter, joins and
  * deletes over paragraphs at once and sends them here as edits.
  */
-/** What an edit does in its turn before it is made, with the document as the edit finds it (a cut: its text to the clipboard); throwing, the edit is not made. `text`, `html`: selectionText and selectionHtml, not queued. */
-export type FastDocViewBeforeEdit = (action: FastDocViewEditAction, read: { text: FastDocViewEditingSession['selectionText']; html: FastDocViewEditingSession['selectionText'] }) => Promise<void>
+/** What an edit does in its turn before it is made, with the document as the edit finds it (a cut: its text to the clipboard); throwing, the edit is not made. `read`: selectionCopy, not queued. */
+export type FastDocViewBeforeEdit = (action: FastDocViewEditAction, read: FastDocViewEditingSession['selectionCopy']) => Promise<void>
 
 export interface FastDocViewEditingSession {
   /** The file edited; the page opens it after the owner did (it attaches to the owner's copy). */
@@ -45,10 +45,8 @@ export interface FastDocViewEditingSession {
   isLocked?(): boolean
   /** Draws every view from the file again (after a drawn edit failed, an IME changed the DOM). */
   reloadAll(): Promise<void>
-  /** The text between two places (copy / cut over a selection whose rows are not all drawn), after the edits queued before. */
-  selectionText(block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string>
-  /** The same range as clipboard HTML (paragraphs, headings, lists, run formatting inline), after the edits queued before. */
-  selectionHtml?(block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string>
+  /** What stands between two places for the clipboard (copy / cut), after the edits queued before: its text, and its HTML (paragraphs, headings, lists, run formatting inline). */
+  selectionCopy(block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<FastDocViewSelectionCopy>
   /** The note referenced `ordinal`-th in paragraph `block` as it is edited in place, after the edits queued before. */
   noteText(block: number, ordinal: number): Promise<FastDocViewNoteText>
   /** The footnote and endnote properties (Word's "Footnote and Endnote" dialog), after the edits queued before. */
@@ -93,11 +91,9 @@ export interface FastDocViewEditingSession {
 
 /** A clipboard with a table in it, to paste: all of it in order, and the table it begins with, for a place in a table; the one that is asked for is made. */
 export interface FastDocViewPastedTables { blocks: () => FastDocViewPastedBlock[]; cells?: () => FastDocViewPastedTable }
+/** What a paste puts in: its lines, a rich one's runs and styles, and the tables in it. */
+export interface FastDocViewPasteBuilt { lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; tables?: FastDocViewPastedTables }
 
-/** What a copy or a cut puts on the clipboard. */
-export interface FastDocViewCopied { text: string; html: string }
-/** What a paste puts in. */
-export interface FastDocViewPasteContent { lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; tables?: FastDocViewPastedTables }
 /** A paste that was made. */
 export interface FastDocViewPasteMade {
   /** What it was put over. */

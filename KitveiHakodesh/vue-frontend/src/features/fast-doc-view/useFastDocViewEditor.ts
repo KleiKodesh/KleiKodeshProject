@@ -22,8 +22,9 @@ import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import {
   FAST_DOC_VIEW_DOCUMENT_EDGE, isEditRefused, NO_EDIT_HISTORY,
-  type FastDocViewSelectionSides, type FastDocViewEditPlaces, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedBlock, type FastDocViewPastedParagraph, type FastDocViewPastedTable, type FastDocViewRunFormat,
+  type FastDocViewSelectionCopy, type FastDocViewSelectionSides, type FastDocViewEditPlaces, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedBlock, type FastDocViewPastedParagraph, type FastDocViewPastedTable, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
+import { inCopyEvent, plainLettersHtml, startClipboardWriting, type ClipboardWriting } from './fastDocViewClipboardWriting'
 import { documentRefusal, editRefusalReason, failureText, isRefusal } from './fastDocViewRefusals'
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
 import { pastedTextLines } from './fastDocViewPasteText'
@@ -32,12 +33,13 @@ import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_A
 import { rootTypedInto } from './fastDocViewTypedRoots'
 import { caretAfterTextChange, caretAfterTextChanges, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBack, textChangeBetween, textChangesBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
+import { selectedText } from './fastDocViewSelectedDrawing'
 import { drawWithoutLook, drawRunFormat, isWrittenAlike, type DrawnRunFormat } from './fastDocViewFormatDrawing'
 import { drawParagraphFormat, isListed, isRightToLeft } from './fastDocViewParagraphDrawing'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
-import { FastDocViewDrawnEditTakenBack, FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsChanged, RefusedAsNotDrawn, RefusedEdit, type FastDocViewBeforeEdit, type FastDocViewEditingSession, type FastDocViewPastedTables, type FastDocViewPasteMade, type FastDocViewPasteContent, type FastDocViewCopied } from './fastDocViewEditing'
+import { FastDocViewDrawnEditTakenBack, FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsChanged, RefusedAsNotDrawn, RefusedEdit, type FastDocViewBeforeEdit, type FastDocViewEditingSession, type FastDocViewPasteBuilt, type FastDocViewPastedTables, type FastDocViewPasteMade } from './fastDocViewEditing'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { placeMarksDrawn, placeMarksIn } from './fastDocViewPlaceMarks'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
@@ -89,7 +91,9 @@ type VirtualSelection = {
 /** A selection taken at a key press or a click. */
 type CapturedSelection = { selected: VirtualSelection | null; places: [Place, Place] | null
   /** session.opens when it was chosen; none: the whole document. */
-  opens?: number }
+  opens?: number
+  /** One paragraph's, drawn: its letters as drawn. */
+  drawn?: string }
 /**
  * What waits for its turn: its places are moved, in place, with every edit made before it (onSpliced). `isLoose`: its ends are two
  * carets (a selection kept, a format), not text to be replaced. `keepsDropped`: a word dropped before it may still come again (droppedWord). `moves`: the user's caret moves counted when it was taken. `composed`: what the rows show in place of it already, not given to the session yet (a word; typing handed over, the caret moves counted at its last key `typedAt`).
@@ -101,12 +105,7 @@ interface UntoldChange { splice: FastDocViewSplice; was: string[] | null; others
  * A selection being cut, waiting from the key press until its delete is made; `isChanged`: another view changed text in it that its two ends do
  * not tell of (isInCut); `acts`, `presses`: userActs and windowPresses at the key.
  */
-type CapturedCut = CapturedSelection & { isChanged?: true; acts?: number; presses?: number; moves?: number; /** What it puts on the clipboard, told to a paste behind it. */ copy?: ComingCopy }
-/**
- * A copy or a cut asked for and not on the clipboard yet: `content` is what it puts there, null when it puts nothing. A paste pressed behind it takes that (VS Code: the copy writes in
- * the key's own event, clipboard.ts registerExecCommandImpl, so the paste after it finds it there). `browserCopies`: counted when it was pressed.
- */
-interface ComingCopy { browserCopies: number; content: Promise<FastDocViewCopied | null>; isWritten: (content: FastDocViewCopied | null) => void }
+type CapturedCut = CapturedSelection & { isChanged?: true; acts?: number; presses?: number; moves?: number; writing?: ClipboardWriting }
 
 /** What an empty paragraph may show. */
 const EMPTY_PARAGRAPH_PARTS = `.list-marker, .te-label, .${PAGE_MARK_LINE_CLASS}, .${GHOST_TEXT_CLASS}`
@@ -144,6 +143,8 @@ export interface FastDocViewReplayedInput {
   word?: ModelComposition
   /** Called when the input is taken out of the queue unmade (its keys dropped, or typed another way at close). */
   onTaken?: () => void
+  /** What it puts on the clipboard, begun at its key: ended with it when it is not made (letInputGo). */
+  writing?: ClipboardWriting
   /** The refusals told when the key was pressed; `isRepeat`: a held key's. */
   refusals?: number
   isRepeat?: boolean
@@ -1176,7 +1177,7 @@ export function useFastDocViewEditor(options: {
   }
 
   /** Sends the typed paragraph's text as one edit (the part that changed). `redraw`: the owner draws the blocks from the file next. */
-  function sendTyping(redraw = false): void {
+  function sendTyping(redraw = false, turn?: EditTurn): void {
     if (!typing) return
     const { block, sentText, text, continuesUndoStep, opens } = typing
     const change = typedChange(typing)
@@ -1195,10 +1196,11 @@ export function useFastDocViewEditor(options: {
     let sent: Promise<FastDocViewEditResult>
     try {
       sent = editHere({ action: 'text', block, ...change, continuesUndoStep: continuesUndoStep && !redraw },
-        redraw ? undefined : { text, origin: fastDocument.origin, takeBack: takeBackTyping(sentText.slice(change.offset, change.offset + change.length)) }, { ownTyping: true, isInRow: redraw, opens })
+        redraw ? undefined : { text, origin: fastDocument.origin, takeBack: takeBackTyping(sentText.slice(change.offset, change.offset + change.length)) }, { ownTyping: true, isInRow: redraw, opens, beforeEdit: turn?.beforeEdit })
     } catch (error) {
       sent = Promise.reject(error)
     }
+    if (turn) void sent.catch(() => {}).then(turn.over)
     sent.then(() => { landed(); releaseSent(held) }, (error) => {
       landed()
       releaseSent(held)
@@ -1362,8 +1364,9 @@ export function useFastDocViewEditor(options: {
    */
   let typedRoot: Element | null = null
   let typedTruth: string | null = null
-  /** The text root the page's last key was typed into (kept when a redraw takes it out: the Pages view may put it back). */
+  /** The text root the page's last key was typed into (kept when a redraw takes it out: the Pages view may put it back), and its block. */
   let lastTypedInto: HTMLElement | null = null
+  let lastTypedBlock = -1
   const typedRootDirty = () => { typedRoot = null; typedTruth = null }
   const redrawnRoots = new WeakSet<Element>()
   const ROOT_SELECTOR = `[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`
@@ -1431,7 +1434,7 @@ export function useFastDocViewEditor(options: {
   function typeInPage(type: string, text: string, start: Place | null, end: Place | null): boolean {
     refusedBecause = 'other'
     const refuse = (why: string) => { refusedBecause = why; return false }
-    if (pendingInputs > 0) return refuse('pending')
+    if (pendingInputs > 0 || readsToAsk > 0) return refuse('pending')
     if (virtual || !start || !end) return refuse('no place')
     if (start.within !== undefined || end.within !== undefined) return refuse('inside a drawn part')
     if (start.block !== end.block) return refuse('several blocks')
@@ -1511,6 +1514,7 @@ export function useFastDocViewEditor(options: {
     // the drawing shows this typing once the browser draws the key: the fast path's truth moves with it
     const typedInto = blockElement(block)
     lastTypedInto = typedInto
+    lastTypedBlock = block
     browserTypesIn(typedInto)
     if (typedInto === typedRoot && typedTruth !== null) typedTruth = typed.text
     else { typedRoot = typedInto; typedTruth = null }
@@ -1528,6 +1532,10 @@ export function useFastDocViewEditor(options: {
   /** A notebook just made: its start caret not placed yet (keys wait in the replay, as for a caret landing). */
   let startPending = !!session.startCaret
   let pendingInputs = 0
+  /** Copies waiting or read. They change nothing, so the drawing is the model's all the same and a key that moves goes by it at once; only an edit goes after them. */
+  let pendingReads = 0
+  /** Those of them not asked of the owner yet, whose places an edit drawn now would move under them. One asked for has its turn there before that edit's (useNotebookDocument.ts enqueue): what is typed is drawn, however long the answer takes. */
+  let readsToAsk = 0
   /** Those of them that may leave the caret or the selection elsewhere (not a format, a copy), by the caret moves counted when they were pressed. */
   const movingInputs = new Set<{ moves: number }>()
   /** Told to who holds the document, so what waits here is counted as unsaved from the key press on. */
@@ -1548,8 +1556,7 @@ export function useFastDocViewEditor(options: {
   function typeReplayed(input: FastDocViewReplayedInput): void {
     editTrail('replayed', () => ({ type: input.type, data: input.data, action: !!input.action, caretMoves, modelCaretMoves, modelCaret, active: hostWindow.document.activeElement === host.value }))
     if (input.refusals !== undefined && input.refusals !== refusals) {
-      if (input.cut && input.cut !== 'inTurn') waiting.delete(input.cut)
-      input.onTaken?.()
+      letInputGo(input)
       noteKeyLost(!!input.isRepeat && input.type !== 'insertText')
       return
     }
@@ -1564,14 +1571,10 @@ export function useFastDocViewEditor(options: {
     if (input.action) { input.action(); return }
     if (input.type === 'historyUndo' || input.type === 'historyRedo') { undoOrRedo(input.type === 'historyRedo', 1, input.sent); return }
     const left = leftPlaces()
-    if (left && input.type === 'deleteByCut') {
-      cutCaptured({ selected: null, places: left }).catch((error) => console.error('[FastDocView] a queued cut failed', error))
-      return
-    }
     if (left) { typeReplayedIntoModel(input, left); return }
     // select all (or Ctrl+Shift+Home / End) made while keys waited: the key replaces all of it, as onBeforeInput does, not
     // its drawn rows
-    if (virtual && input.type !== 'deleteByCut') {
+    if (virtual) {
       const selected = virtual
       virtual = null
       typeReplayedIntoModel(input, null, selected)
@@ -1582,7 +1585,7 @@ export function useFastDocViewEditor(options: {
     // find box or the note editor: not that box's caret). Otherwise the key goes to the model at the caret's last place (VS Code types into the model, whatever the DOM does); none known: dropped, told.
     // A key that waited for an edit goes where that edit left the model's caret (VS Code: the model's cursor, not the
     // drawing's, which may lag a redraw behind); resolved when its own turn comes, after the inputs queued before it.
-    if (modelCaretFor(caretMoves) && input.type !== 'deleteByCut') {
+    if (modelCaretFor(caretMoves)) {
       typeReplayedIntoModel(input, null)
       return
     }
@@ -1593,25 +1596,19 @@ export function useFastDocViewEditor(options: {
     }
     if (!places) {
       const taken = replay.takeAll()
-      for (const left of [input, ...taken]) left.onTaken?.()
+      for (const left of [input, ...taken]) letInputGo(left)
       const dropped = taken.length + 1
       console.warn(`[FastDocView] ${dropped} typed key(s) dropped: the caret did not land in the text`)
       tellKeysDropped(dropped)
       return
     }
-    if (input.type === 'insertFromPaste' || input.type === 'insertFromDrop') {
+    if (input.type === 'insertFromPaste') {
       const text = input.data ?? ''
       run(unlessRefused(async () => {
         const at = placesNow() ?? places
         editsOver(...at)
         return insertLines(at[0], at[1], text)
       }), false, { places }, input.opens ?? opensOf(null), input.sent)
-      return
-    }
-    // a cut replayed is not typed: the clipboard is the user's at that moment only
-    if (input.type === 'deleteByCut') {
-      const captured = captureSelection()
-      if (captured) cutCaptured(captured).catch((error) => console.error('[FastDocView] a queued cut failed', error))
       return
     }
     // VS Code: a replayed key edits the model at the place read now, before anything draws it. Never execCommand: Chromium
@@ -1662,7 +1659,7 @@ export function useFastDocViewEditor(options: {
           typedInModel(after, data)
           return data === ' ' ? listFromMarker(after) : after
         }
-        case 'insertFromPaste': case 'insertFromDrop': return insertLines(start, end, data)
+        case 'insertFromPaste': return insertLines(start, end, data)
         case 'insertLineBreak': return replace(start, end, '\n', { ofSelection: true })
         case 'insertParagraph': return collapsed ? enterAt(start) : replaceLines(start, end, ['', ''], undefined, { ofSelection: true })
         case 'deleteContentBackward': return deleteBackward(start)
@@ -1675,8 +1672,24 @@ export function useFastDocViewEditor(options: {
     }), type === 'insertText' || type === 'insertReplacementText', { places: at, selected }, selected ? opensOf(selected) : input.opens ?? opensOf(null), input.sent)
   }
   const replay = new FastDocViewInputReplay<FastDocViewReplayedInput>(() => startPending || awaitingCaret > 0 || pendingInputs > 0, () => new Promise((resolve) => hostWindow.requestAnimationFrame(resolve)), typeReplayed, () => tellInputsWait())
+  /** The clipboard writes of inputs in the queue: the editor gone, nobody makes them. */
+  const queuedWritings = new Set<ClipboardWriting>()
+  onScopeDispose(() => { for (const writing of queuedWritings) writing.drop() })
+  /** An input that leaves the queue and is not made, the one way out: what it holds ends with it. */
+  function letInputGo({ onTaken, cut, writing }: FastDocViewReplayedInput): void {
+    onTaken?.()
+    if (cut && cut !== 'inTurn') waiting.delete(cut)
+    if (!writing) return
+    queuedWritings.delete(writing)
+    writing.drop()
+  }
   /** Puts an input behind the ones that wait, with the count of the user's caret moves it is pressed at. `at`: its places, moved while it waits. */
   function queue(input: FastDocViewReplayedInput, at?: WaitingRange | null): void {
+    if (input.writing) {
+      const { writing, action } = input
+      queuedWritings.add(writing)
+      input = { ...input, action: action && (() => { queuedWritings.delete(writing); try { action() } catch (error) { writing.drop(); throw error } }) }
+    }
     if (!at) { replay.push({ moves: caretMoves, ...input }); selectionRests(); return }
     const { action, onTaken } = input, taken: WaitingRange = { ...at, moves: caretMoves }
     readFromDrawing(taken)
@@ -1927,10 +1940,10 @@ export function useFastDocViewEditor(options: {
    * Enter, a join, or a delete over paragraphs, drawn by the page when the paragraphs it changes are known and shown as
    * their text: the cache spliced at once (only the changed blocks; the rest renumbered), then one edit to the service.
    */
-  function structureInPage(type: string, start: Place | null, end: Place | null, sent = viewSent(), text = '', beforeEdit?: FastDocViewBeforeEdit): boolean {
-    if (pendingInputs > 0 || compositionStart || virtual || !start || !end || opensOf(null) !== opensNow()) return false
+  function structureInPage(type: string, start: Place | null, end: Place | null, sent = viewSent(), text = '', turn?: EditTurn): boolean {
+    if (pendingInputs > 0 || readsToAsk > 0 || compositionStart || virtual || !start || !end || opensOf(null) !== opensNow()) return false
     if (start.within !== undefined || end.within !== undefined) return false
-    if (!isNothing(start, end)) return replaceRangeInPage(type, start, end, text, beforeEdit)
+    if (!isNothing(start, end)) return replaceRangeInPage(type, start, end, text, turn)
     if (type !== 'insertParagraph' && type !== 'deleteContentBackward' && type !== 'deleteContentForward') return false
     sendTyping()
     let first: number, second: number
@@ -1988,7 +2001,9 @@ export function useFastDocViewEditor(options: {
     return true
   }
 
-  function sendDrawn(action: FastDocViewEditAction, takeBack?: TakeBack, joinedAt?: Place, beforeEdit?: FastDocViewBeforeEdit): void {
+  /** What goes with a drawn edit: done in its turn before it (`beforeEdit`), and told once it is made, or is not (`over`), its turn come or not. */
+  interface EditTurn { beforeEdit: FastDocViewBeforeEdit; over: () => void }
+  function sendDrawn(action: FastDocViewEditAction, takeBack?: TakeBack, joinedAt?: Place, turn?: EditTurn): void {
     // where the caret goes if it is refused: the page shows what was before it then (a split's offset; what was joined, at its seam)
     const place: Place | null = joinedAt ?? ('block' in action ? { block: action.block, offset: 'offset' in action ? action.offset : 0, places: 'placesBefore' in action ? action.placesBefore : undefined } : null)
     const undrawn: WaitingRange = { places: place && [{ ...placeOnly(place), inModel: true }, { ...placeOnly(place), inModel: true }], isLoose: true }
@@ -1996,7 +2011,7 @@ export function useFastDocViewEditor(options: {
     waiting.add(undrawn)
     let sent: Promise<unknown>
     try {
-      sent = editHere(action, { origin: fastDocument.origin, takeBack }, { joinedAt, beforeEdit })
+      sent = editHere(action, { origin: fastDocument.origin, takeBack }, { joinedAt, beforeEdit: turn?.beforeEdit })
     } catch (error) {
       sent = Promise.reject(error)
     }
@@ -2010,11 +2025,11 @@ export function useFastDocViewEditor(options: {
         if (compositionStart?.behind === moves && !isSavedWord(compositionStart)) Object.assign(compositionStart, { places: [{ ...at }, { ...at }], selected: null })
       }
       caretBackAt = refusals
-    }).finally(() => waiting.delete(undrawn))
+    }).finally(() => { waiting.delete(undrawn); turn?.over() })
   }
 
   /** A delete over paragraphs (Backspace, Delete, cut over a selection), or `text` typed over them: its two ends known as shown; the rows between need not be mounted. */
-  function replaceRangeInPage(type: string, start: Place, end: Place, text: string, beforeEdit?: FastDocViewBeforeEdit): boolean {
+  function replaceRangeInPage(type: string, start: Place, end: Place, text: string, turn?: EditTurn): boolean {
     const typed = type === 'insertText' || type === 'insertReplacementText' ? text : ''
     if (!(type.startsWith('delete') || typed && !/[\r\n]/.test(typed)) || start.block === end.block) return false
     sendTyping()
@@ -2027,7 +2042,7 @@ export function useFastDocViewEditor(options: {
     fastDocument.drawLocally(start.block, end.block, [{ kind: 'paragraph', html }])
     session.drawLocally(start.block, end.block - start.block + 1, 1, [[start.block, startText.slice(0, start.offset) + typed + endText.slice(end.offset)]])
     caretAfterDrawnEdit(typed ? { block: start.block, offset: start.offset + typed.length } : start)
-    sendDrawn({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...sidesOfRange(start, end), lines: [typed], ...ofSelected(start, end) }, takeBackDelete(startText.slice(start.offset), endText.slice(0, end.offset)), undefined, beforeEdit)
+    sendDrawn({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...sidesOfRange(start, end), lines: [typed], ...ofSelected(start, end) }, takeBackDelete(startText.slice(start.offset), endText.slice(0, end.offset)), undefined, turn)
     return true
   }
 
@@ -2628,6 +2643,7 @@ export function useFastDocViewEditor(options: {
     if (caretFormat) caretFormat = formatAt && { ...caretFormat, at: formatAt }
     for (const waited of ranges) if (isWord(waited) && waited.drawnIn !== undefined) waited.drawnIn = moved(waited.drawnIn)      // (one that ended and waits too)
     if (typing) typing.block = moved(typing.block)
+    if (lastTypedInto) lastTypedBlock = moved(lastTypedBlock)
     if (lastTyping) lastTyping = textChangeAt(splice, lastTyping.block) === 'none' ? { ...lastTyping, block: moved(lastTyping.block) } : null
     if (modelTypedTo) modelTypedTo = textChangeAt(splice, modelTypedTo.place.block) === 'none' ? { ...modelTypedTo, place: { ...modelTypedTo.place, block: moved(modelTypedTo.place.block) } } : null
     sentInFlight.spliced(splice.first, splice.oldLast, splice.newLast, own)
@@ -3333,7 +3349,7 @@ export function useFastDocViewEditor(options: {
    * `opens`: session.opens when what it acts on was chosen (editHere). `sent`: viewSent at the key (a key that waited: at its press).
    * `moves`: the caret moves counted when its key was pressed. `made`: more of the input (running); `isStanding`: what is selected stays selected (a format, a copy).
    */
-  function run(work: () => Promise<Place | null>, keepsTyping = false, at: WaitingRange = { places: null }, opens = opensOf(null), sent = viewSent(), moves = movesPressed(), made: { isUndo?: boolean; isStanding?: boolean } = {}): void {
+  function run(work: () => Promise<Place | null>, keepsTyping = false, at: WaitingRange = { places: null }, opens = opensOf(null), sent = viewSent(), moves = movesPressed(), made: { isUndo?: boolean; isStanding?: boolean; over?: () => void } = {}): void {
     if (!at.keepsDropped) forgetDropped()
     if (!('behind' in at)) readFromDrawing(at)      // (a composition's were read when it began)
     at.moves = moves
@@ -3349,7 +3365,7 @@ export function useFastDocViewEditor(options: {
     editsDone = new Promise<void>((resolve) => { workEnded = () => { workOpens = null; resolve() } })
     const inTurn = async () => {
       if (!keepsTyping) modelTypedTo = null
-      const now: NonNullable<typeof running> = running = { moves, ...made, changes: [], texts: new Map() }
+      const now: NonNullable<typeof running> = running = { moves, isUndo: made.isUndo, changes: [], texts: new Map() }
       refusedOver = null
       try { return await workNow(now) } catch (error) {
         refusedOver = now.over ?? null
@@ -3380,12 +3396,38 @@ export function useFastDocViewEditor(options: {
       return runNow(inTurn, workEnded, moves, sent, made.isStanding).finally(() => { if (selectionMade.value === held) selectionMade.value = null })
     }).finally(() => {
       pendingInputs--
+      made.over?.()
       movingInputs.delete(moving)
       tellInputsWait()
       forgetKept()
       workEnded()
       waiting.delete(at)
       for (const followed of followedByInput.splice(0)) waiting.delete(followed)
+    })
+  }
+  /** A read of the text at `at`, after the edits asked for before it and before those asked for after it. `work` calls `asked` once it has asked the owner (readsToAsk). `over`: called when it is over, however it ends. Nothing waits for it but them and a close: no caret, selection or undo step changes with it. */
+  function readInTurn(work: (asked: () => void) => Promise<void>, at: WaitingRange = { places: null }, over?: () => void): void {
+    readFromDrawing(at)
+    at.moves = movesPressed()
+    waiting.add(at)
+    sendTyping()
+    pendingReads++
+    readsToAsk++
+    let isToAsk = true
+    const asked = () => { if (isToAsk) readsToAsk--; isToAsk = false }
+    let readEnded!: () => void
+    editsDone = new Promise<void>((resolve) => { readEnded = resolve })      // (a close waits for it, as for an edit)
+    inputs = inputs.then(async () => {
+      try {
+        await settleLost(at).catch((error) => console.error('[FastDocView] the paragraph of a place could not be read', error))
+        await work(asked)
+      } catch (error) { tellFailed(error) }
+    }).finally(() => {
+      asked()
+      pendingReads--
+      over?.()
+      waiting.delete(at)
+      readEnded()
     })
   }
   /** After another view changed the whole content: the places whose paragraph still says what it said when they were read are where they were. */
@@ -3519,26 +3561,29 @@ export function useFastDocViewEditor(options: {
       if (modelCaret) modelCaretMoves = moves
       if (kept && leftAt.has(moves)) leaveAt(moves, [kept, kept])
       refusedAt = moves
-      // the drawing and the file disagree (the service refused a place past the paragraph, by its code): that block is
-      // drawn from the file again, so the keys after this one are typed against the file's text, never refused one by one
-      if (error instanceof FastDocViewPlaceOutsideParagraph) {
-        // the service's own account kept visible (a run editor's offset bug would show here, not only a page drift)
-        editTrail('place outside the paragraph', () => ({ first: error.first, last: error.last, detail: error.detail }))
-        if (import.meta.env.DEV) console.warn('[FastDocView] an edit place was past the paragraph\'s text: drawn from the file again', { first: error.first, last: error.last, detail: error.detail })
-        fastDocument.refetchRange(error.first, error.last)
-        showToast(failureText(error, t))      // what was typed or pasted is not in the text: told, never silently lost
-        return
-      }
-      if (isRefusal(error)) showToast(failureText(error, t), documentRefusal(error, t) === null ? undefined : { variant: 'error', duration: 6000 })
-      else if (error instanceof FastDocViewTextChanged) {
+      if (error instanceof FastDocViewTextChanged) {
         noteRefused()
         if (caretMoves === moves) deselect()      // else the user chose another place since
-        showToast(failureText(error, t), { variant: 'error', duration: 6000 })
       }
-      else {
-        console.error('[FastDocView] edit failed', error)
-        showToast(failureText(error, t), { variant: 'error', duration: 6000 })
-      }
+      tellFailed(error)
+    }
+  }
+  /** Tells the user why what they asked for was not made. */
+  function tellFailed(error: unknown): void {
+    // the drawing and the file disagree (the service refused a place past the paragraph, by its code): that block is
+    // drawn from the file again, so the keys after this one are typed against the file's text, never refused one by one
+    if (error instanceof FastDocViewPlaceOutsideParagraph) {
+      // the service's own account kept visible (a run editor's offset bug would show here, not only a page drift)
+      editTrail('place outside the paragraph', () => ({ first: error.first, last: error.last, detail: error.detail }))
+      if (import.meta.env.DEV) console.warn('[FastDocView] an edit place was past the paragraph\'s text: drawn from the file again', { first: error.first, last: error.last, detail: error.detail })
+      fastDocument.refetchRange(error.first, error.last)
+      showToast(failureText(error, t))      // what was typed or pasted is not in the text: told, never silently lost
+      return
+    }
+    if (isRefusal(error)) showToast(failureText(error, t), documentRefusal(error, t) === null ? undefined : { variant: 'error', duration: 6000 })
+    else {
+      if (!(error instanceof FastDocViewTextChanged)) console.error('[FastDocView] edit failed', error)
+      showToast(failureText(error, t), { variant: 'error', duration: 6000 })
     }
   }
 
@@ -3644,6 +3689,15 @@ export function useFastDocViewEditor(options: {
     if (dropped && type === 'insertText' && dropped.moves === caretMoves && keyLetter !== text) {
       event.preventDefault()
       wordEnded(goOn(dropped.word), text)
+      return
+    }
+    if (type === 'deleteByDrag' || type === 'insertFromDrop') {
+      event.preventDefault()
+      const range = event.getTargetRanges()[0], from = range && placeOf(range.startContainer, range.startOffset), to = range && placeOf(range.endContainer, range.endOffset)
+      const places: [Place, Place] | null = from && to ? [from, to] : null, moved = dragged
+      dragged = type === 'deleteByDrag' ? places : null
+      if (dragged) hostWindow.setTimeout(() => { if (dragged === places) dragged = null })
+      if (type === 'insertFromDrop' && places) dropText(text, places, moved)
       return
     }
     // a caret still landing (an Enter's new row mounting) or inputs still replayed: the key waits its turn
@@ -3851,7 +3905,6 @@ export function useFastDocViewEditor(options: {
         case 'insertParagraph':
           return collapsed ? enterAt(start) : replaceLines(start, end, ['', ''], undefined, { ofSelection })
         case 'insertFromPaste':
-        case 'insertFromDrop':
           return insertLines(start, end, text)
         case 'deleteContentBackward':
           return collapsed ? deleteBackward(start) : replace(start, end, '', { ofSelection })
@@ -4395,6 +4448,9 @@ export function useFastDocViewEditor(options: {
    * when the turn comes (an edit before it may have moved the paragraph). False: not made, the reason shown.
    */
   const editNote = (note: () => { block: number; ordinal: number; noteId: number; noteKind: FastDocViewNoteKind }, noteEdits: FastDocViewNoteEdit[]) => editBesideText(() => ({ action: 'note', ...note(), noteEdits }))
+  /** A selection in a note, a header or a footer for the clipboard, read after the edits given before it. */
+  const copyBesideText = (read: () => Promise<FastDocViewSelectionCopy>): Promise<FastDocViewSelectionCopy> =>
+    new Promise((resolve, reject) => { readInTurn(async (asked) => { try { const answer = read(); asked(); resolve(await answer) } catch (error) { reject(error) } }) })
   /** The same of any edit beside the body's text: a header or footer typed in, put on or taken out. */
   function editBesideText(action: () => FastDocViewEditAction): Promise<boolean> {
     return new Promise((resolve) => {
@@ -4756,14 +4812,12 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * The selection's text to the clipboard from the service (its rows are not all drawn): a virtual selection, or a
-   * selection over several paragraphs. Resolves true once the clipboard holds it, false when that failed, and null
-   * when the selection is the browser's to copy (drawn rows only).
+   * The selection to the clipboard. Resolves true once the clipboard holds it, false when that failed, and null when nothing of
+   * the text is selected.
    */
   function copySelection(): Promise<boolean | null> {
     const captured = captureSelection()
-    if (!captured || (!captured.selected && captured.places![0].block === captured.places![1].block && !isSelectionOverRows() && !cells.isOver())) return Promise.resolve(null)
-    return copyCaptured(captured)
+    return captured ? inCopyEvent(hostWindow, (data) => copyCaptured(captured, startClipboardWriting(hostWindow, data, drawnOf(captured)))) : Promise.resolve(null)
   }
 
   /** What an input made in its turn acts on, where the one before it left it (its rows may still be drawn again); null: it is not in its turn, or the drawing tells. */
@@ -4771,55 +4825,54 @@ export function useFastDocViewEditor(options: {
   /** The selection as it is now (a virtual one, or the text's): null when nothing is selected. */
   function captureSelection(isCut = false): CapturedSelection | null {
     const left = leftPlaces()      // (one that waited while the user moved on)
-    const selected = left ? null : virtual
-    const places = left ?? (selected ? null : rangeInTurn() ?? placesNow())
+    const selected = left ? leftAt.get(movesPressed())?.selected ?? null : virtual
+    const inTurn = left ?? rangeInTurn(), places = selected ? null : inTurn ?? placesNow()
     if (!selected && (!places || (isNothing(...places) && !(isCut && isEmptiedAt(places[0]))))) return null
-    return { selected, places: places ? [places[0], places[1]] : null, opens: selected && isWholeDocument(selected) ? undefined : opensOf(selected) }
+    const drawn = !inTurn && places && places[0].block === places[1].block && !isSelectionOverRows() && !cells.isOver() ? selectedText(hostWindow.getSelection()!.getRangeAt(0)) : undefined
+    return { selected, places: places ? [places[0], places[1]] : null, drawn, opens: selected && isWholeDocument(selected) ? undefined : opensOf(selected) }
   }
 
-  /** The copy or cut pressed last, till it is on the clipboard. */
-  let comingCopy: ComingCopy | null = null
-  /** Copies the browser made itself, in their key: what was copied before is not written over them. */
-  let browserCopies = 0
-  function copyComes(): ComingCopy {
-    let settle!: ComingCopy['isWritten']
-    const before = comingCopy?.content      // (this one copies nothing: the one before it is what the clipboard has)
-    const content = new Promise<FastDocViewCopied | null>((resolve) => { settle = resolve }).then((written) => written ?? before ?? null)
-    const copy: ComingCopy = { browserCopies, content, isWritten: (written) => { settle(written); if (comingCopy === copy) comingCopy = null } }
-    return comingCopy = copy
-  }
+  /** The text of a captured selection as it is drawn: what a paste elsewhere finds until the service has answered (VS Code writes in the event: nativeEditContext.ts, ensureClipboardGetsEditorData). Of a virtual one nothing, its rows need not be drawn. */
+  const drawnOf = ({ selected, drawn }: CapturedSelection): string => selected ? '' : drawn ?? hostWindow.getSelection()?.toString() ?? ''
 
-  /** Copies a captured selection from the service. Its work is queued on the edits at once (synchronously): keys queued after it run after it. */
-  function copyCaptured({ selected, places }: CapturedSelection, copy = copyComes()): Promise<boolean> {
+  /** Copies a captured selection from the service. Queued on the edits at once (synchronously): an edit asked for after it is made after it. */
+  function copyCaptured({ selected, places, drawn }: CapturedSelection, writing: ClipboardWriting): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
       let written = false
-      run(async () => {
+      readInTurn(async (asked) => {
         try {
           const range = selected ? await rangeOf(selected) : places
-          if (!range) return null
+          if (!range) return
           if (range.some((end) => end.isLost)) throw new RefusedAsChanged()
-          if (isEmptyRange(...range)) return null      // replaced meanwhile (a Tab): nothing to copy, the clipboard stays
-          await (await selectionForClipboard(...range, copy))()
+          if (isEmptyRange(...range)) return      // replaced meanwhile (a Tab): nothing to copy, the clipboard stays
+          try {
+            await (await selectionForClipboard(writing, ...range, asked))()
+          } catch (error) {
+            // (a part of a paragraph the editor does not model: its letters as they are drawn)
+            if (drawn === undefined || !isRefusal(error)) throw error
+            await writing.give(drawn, plainLettersHtml(drawn))
+          }
           written = true
-          return null
-        } finally {
-          copy.isWritten(null)      // (nothing more, when it is written)
-          resolve(written)
-        }
-      }, false, { places, selected, isLoose: true }, undefined, undefined, undefined, { isStanding: true })      // (a copy takes what another view typed inside it too)
+        } finally { resolve(written) }
+      }, { places, selected, isLoose: true }, writing.drop)      // (a copy takes what another view typed inside it too)
     })
   }
 
   /** Cuts a captured selection, queued as copyCaptured is. Resolves once the clipboard holds it, or it is not made: the selection is then as it was, if the user did nothing since. */
   function cutCaptured(cut: CapturedCut): Promise<void> {
-    const copy = cut.copy ??= copyComes()
-    if (cutInPage(cut, copy)) return Promise.resolve()
+    cut.writing ??= startClipboardWriting(hostWindow)
+    try {
+      if (cutInPage(cut)) return Promise.resolve()
+    } catch (error) {
+      cut.writing.drop()
+      throw error
+    }
     noteCut(cut)
     return new Promise<void>((resolve) => {
       run(async () => {
         let isMade = false, isOldText = false
         try {
-          const caret = await cutRange(cut, checkRange, (start, end) => selectionForClipboard(start, end, copy, true), resolve)
+          const caret = await cutRange(cut, checkRange, resolve)
           isMade = true
           return caret
         } catch (error) {
@@ -4829,47 +4882,63 @@ export function useFastDocViewEditor(options: {
           throw error
         } finally {
           resolve()
-          copy.isWritten(null)
           if (!isMade && !isOldText && cut.selected) selectAgain(cut.selected, cut.acts!, cut.presses!)
         }
-      })
+      }, false, undefined, undefined, undefined, undefined, { over: cut.writing?.drop })
     })
   }
 
   /**
-   * A cut over paragraphs drawn in the frame of its key, as a delete over them is (replaceRangeInPage); false: not one the page draws. In the document nothing goes before the
+   * A cut drawn in the frame of its key: over paragraphs as a delete over them is (replaceRangeInPage), in one as typing is; false: not one the page draws. In the document nothing goes before the
    * clipboard holds it (VS Code's order: clipboard.ts registerExecCommandImpl): the one edit reads the text and writes it in its turn, then deletes, and keys typed meanwhile
    * are made after it. Refused by the clipboard or the service: drawn from the file again and told, as every edit the page drew (drawnEditFailed).
    */
-  function cutInPage({ places, selected, acts }: CapturedCut, copy: ComingCopy): boolean {
+  function cutInPage(cut: CapturedCut): boolean {
+    const { places, selected, acts } = cut
     // (an end beside a field, or at the document's edge: what is copied there takes reading the file first, copyEnds)
     const isPlainEnd = (place: Place) => {
-      const element = blockElement(place.block), text = place.isDocumentEdge || place.isLost ? null : drawnParagraphText(place.block)
+      const element = blockElement(place.block), text = place.isDocumentEdge || place.isLost ? null : drawnTextKnown(place.block)
       const read = element && text !== null ? readDrawing(element) : null
-      return !!read && readsAs(read, text!) && !read.some((pieces) => pieces.some((piece) => piece.part === 'field'))
+      return !!read && readsAs(read, typing?.block === place.block ? typing.text : text!) && !read.some((pieces) => pieces.some((piece) => piece.part === 'field'))
     }
-    if (selected || !places || acts !== undefined || places[0].block === places[1].block || !places.every(isPlainEnd)) return false
-    const opens = opensNow(), from = drawnParagraphText(places[0].block)!.slice(places[0].offset), to = drawnParagraphText(places[1].block)!.slice(0, places[1].offset)
+    if (selected || !places || acts !== undefined || !places.every(isPlainEnd)) return false
+    const [start, end] = places, isInOne = start.block === end.block, opens = opensNow()
+    if (isInOne ? cells.isOver() || !isSelectedNow(places) : kindAt(start.block) !== 'paragraph' || kindAt(end.block) !== 'paragraph') return false
+    sendTyping()
+    const was = drawnTextKnown(start.block)!
+    const takeBack = isInOne ? takeBackTyping(was.slice(start.offset, end.offset)) : takeBackDelete(was.slice(start.offset), drawnTextKnown(end.block)!.slice(0, end.offset))
+    // (begun at the key, as every copy; not drawn here, the cut in its turn goes on with it)
+    const writing = cut.writing!
     const beforeEdit: FastDocViewBeforeEdit = async (action, read) => {
-      if (action.action !== 'replace') throw new RefusedEdit()
-      const { block, offset, endBlock, endOffset } = action
+      if (action.action !== 'replace' && action.action !== 'text') throw new RefusedEdit()
+      const { block, offset } = action, [endBlock, endOffset] = action.action === 'text' ? [block, offset + action.length] : [action.endBlock, action.endOffset]
       try {
-        const [text, html] = await Promise.all([
-          read.text(block, offset, endBlock, endOffset, { cutOffset: offset, cutEndOffset: endOffset }),
-          session.selectionHtml ? read.html(block, offset, endBlock, endOffset) : '',
-        ])
-        await writeClipboard(text, html, copy)
+        const { text, html } = await read(block, offset, endBlock, endOffset, { cutOffset: offset, cutEndOffset: endOffset })
+        await writing.give(text, html)
       } catch (error) {
-        copy.isWritten(null)
         if (opensNow() !== opens) throw error      // (another file: where the text was is not known)
         // Not copied, so not cut: the text back before what was typed since, all of which is made (text is never lost by it). Neither editor has a source for this:
         // LibreOffice deletes all the same (swdtflvr.cxx SwTransferable::Cut; transfer.cxx CopyToClipboard drops the error), VS Code is not told (textAreaEditContextInput.ts onCut).
-        takeBackDelete(from, to)(action)
+        takeBack(action)
         throw new FastDocViewDrawnEditTakenBack(error)
       }
     }
-    if (!structureInPage('deleteByCut', places[0], places[1], undefined, '', beforeEdit)) return false
+    const turn: EditTurn = { beforeEdit, over: writing.drop }
+    if (!(isInOne ? cutLineInPage(start, end, turn) : structureInPage('deleteByCut', start, end, undefined, '', turn))) return false
     userActs++
+    return true
+  }
+  /** The DOM selects [start, end) now. */
+  const isSelectedNow = ([start, end]: [Place, Place]) => { const now = selectionPlaces(false); return !!now && samePlace(now[0], start) && samePlace(now[1], end) }
+  /** A cut inside one paragraph, drawn as a delete of the typing is and sent at once, a step of its own (cursorDeleteOperations.ts DeleteOperations.cut). */
+  function cutLineInPage(start: Place, end: Place, turn: EditTurn): boolean {
+    const range = hostWindow.getSelection()!.getRangeAt(0), root = blockElement(start.block)
+    if (!root || !typeInPage('deleteByCut', '', start, end)) return false
+    if (!deleteLookInPage(start, end)) {
+      range.deleteContents()
+      placeCaret(root, start.offset)
+    }
+    sendTyping(false, turn)
     return true
   }
 
@@ -4886,39 +4955,23 @@ export function useFastDocViewEditor(options: {
   }
 
   /** A cut asked for now, made after the keys still waiting: of what is selected now, or, one of them may still move that, of what is in its turn. */
-  function cutInTurn(): void {
+  function cutInTurn(data: DataTransfer | null): void {
     const make = (cut: CapturedCut) => { cutCaptured(cut).catch((error) => console.error('[FastDocView] a cut failed', error)) }
     if (isSelectionToCome()) {
-      const copy = copyComes()
-      queue({ type: 'action', data: null, cut: 'inTurn', refusals, onTaken: () => copy.isWritten(null), action: () => {
+      const writing = startClipboardWriting(hostWindow)
+      queue({ type: 'action', data: null, cut: 'inTurn', writing, refusals, action: () => {
         const cut = isLeftLost() ? null : captureSelection(true)
-        if (cut) make({ ...cut, copy })
-        else copy.isWritten(null)
+        if (cut) make({ ...cut, writing })
+        else writing.drop()
       } })
       return
     }
-    const cut: CapturedCut | null = captureSelection(true)
-    if (!cut) return
+    const captured = captureSelection(true)
+    if (!captured) return
+    const cut: CapturedCut = { ...captured, writing: startClipboardWriting(hostWindow, data, drawnOf(captured)) }
     if (!startPending && awaitingCaret === 0 && !replay.pending) return make(cut)
     noteCut(cut)
-    const copy = cut.copy = copyComes()
-    queue({ type: 'action', data: null, cut, action: () => make(cut), refusals, onTaken: () => copy.isWritten(null) })
-  }
-
-  /**
-   * The menu's cut where Ctrl+X is the browser's (`isBrowsersToCopy`, nothing waiting), drawn in the press as the key's: false when it is not. VS Code's cut command
-   * the same (clipboard.ts registerExecCommandImpl): execCommand('copy'), then the editor's own cut. Not execCommand('cut'): for a script's, Chromium asks no
-   * beforeinput and deletes from the drawing itself (clipboard_commands.cc ClipboardCommands::ExecuteCut). The delete is what it does for the key after the copy.
-   */
-  function cutAsKey(): boolean {
-    const places = selectionPlaces(false)
-    if (!host.value || startPending || awaitingCaret > 0 || replay.pending || pendingInputs > 0 || !places || samePlace(...places) || !isBrowsersToCopy(true)) return false
-    const { document } = hostWindow
-    if (document.activeElement !== host.value) host.value.focus({ preventScroll: true })
-    if (!document.execCommand('copy')) { showToast(t('fastDocView.copyFailed')); return true }      // (nothing is deleted that the clipboard does not hold)
-    const { InputEvent } = hostWindow as unknown as typeof globalThis
-    if (host.value.dispatchEvent(new InputEvent('beforeinput', { inputType: 'deleteByCut', bubbles: true, cancelable: true }))) document.execCommand('delete')
-    return true
+    queue({ type: 'action', data: null, cut, writing: cut.writing, action: () => make(cut), refusals })
   }
 
   /** The work of a key over a virtual selection: refused, it is selected again. */
@@ -4950,7 +5003,8 @@ export function useFastDocViewEditor(options: {
    * moves with it (`waiting`), what was checked before a move is checked again, and the delete is made where the range is when its turn
    * comes; a range whose own text changed is not deleted (told). The caret after it, or null: no range.
    */
-  async function cutRange(cut: CapturedCut, check: (start: Place, end: Place) => Promise<[Place, Place]>, read: (start: Place, end: Place) => Promise<() => Promise<void>>, written: () => void = () => {}): Promise<Place | null> {
+  async function cutRange(cut: CapturedCut, check: (start: Place, end: Place) => Promise<[Place, Place]>, written: () => void = () => {}): Promise<Place | null> {
+    const writing = cut.writing!
     let caret: WaitingRange | null = null
     try {
       if (cut.selected) {
@@ -4971,7 +5025,7 @@ export function useFastDocViewEditor(options: {
         const asked = splices
         try {
           const checked = await check(...cut.places)
-          const ready = await read(...checked)
+          const ready = await selectionForClipboard(writing, ...checked, undefined, true)
           if (isChanged()) throw new FastDocViewTextChanged()
           if (asked === splices) [cut.places, write] = [checked, ready]
         } catch (error) {
@@ -4997,46 +5051,63 @@ export function useFastDocViewEditor(options: {
       const [{ block, offset, places }] = caret.places!
       return { block, offset, places }
     } finally {
+      writing.drop()
       waiting.delete(cut)
       if (caret) waiting.delete(caret)
     }
   }
 
   /**
-   * [start, end) read from the service, and written onto the clipboard when the result is called: its plain text and, as VS Code's copy writes text/html beside
+   * [start, end) read from the service, and given to the clipboard when the result is called: its plain text and, as VS Code's copy writes text/html beside
    * text/plain (clipboardUtils.ts ClipboardEventUtils.setTextData), its HTML - Word-like paragraphs, headings, lists and run
-   * formatting, built by the service in windows of blocks. Both read after the edits queued before (one queue).
+   * formatting, built by the service in windows of blocks. Read after the edits queued before, in one call: a cut waits for it.
    * `cut`: refused where deleting the range would be.
    */
-  async function selectionForClipboard(from: Place, to: Place, copy: ComingCopy, cut = false): Promise<() => Promise<void>> {
+  async function selectionForClipboard(writing: ClipboardWriting, from: Place, to: Place, asked?: () => void, cut = false): Promise<() => Promise<void>> {
     const { start, end, sides } = await clipboardEnds(from, to)
-    const [text, html] = await Promise.all([
-      session.selectionText(start.block, start.offset, end.block, end.offset, cut ? { ...sides, ...cutOffsets(from, to) } : sides),
-      session.selectionHtml?.(start.block, start.offset, end.block, end.offset, sides) ?? Promise.resolve(''),
-    ])
-    return () => writeClipboard(text, html, copy)
+    const answer = session.selectionCopy(start.block, start.offset, end.block, end.offset, cut ? { ...sides, ...cutOffsets(from, to) } : sides)
+    asked?.()
+    const { text, html } = await answer
+    return () => writing.give(text, html)
   }
-  /** Not over what the browser copied after it. */
-  async function writeClipboard(text: string, html: string, copy: ComingCopy): Promise<void> {
-    if (copy.browserCopies === browserCopies) await putOnClipboard(text, html)
-    copy.isWritten({ text, html })
-  }
-  function putOnClipboard(text: string, html: string): Promise<void> {
-    const clipboard = hostWindow.navigator.clipboard
-    if (!html) return clipboard.writeText(text)
-    // the clipboard item and its blobs of the window the editor is drawn in (every window alike)
-    const realm = hostWindow as unknown as typeof globalThis
-    return clipboard.write([new realm.ClipboardItem({
-      'text/html': new realm.Blob([html], { type: 'text/html' }),
-      'text/plain': new realm.Blob([text], { type: 'text/plain' }),
-    })])
+
+  /**
+   * What a drag moves, between the browser's `deleteByDrag` and the `insertFromDrop` right after it, in the same task (Chromium drag_controller.cc DragController::ConcludeEditDrag makes both) and not a moment longer: dropped on another
+   * editor (the find box, a note's field), nothing follows here and it stays, whatever is dropped here later. (LibreOffice: only the drop that copied it deletes, swdtflvr.cxx SwTransferable::PrivateDrop; VS Code holds it for one drag, dnd.ts _onEditorMouseDrop.)
+   */
+  let dragged: [Place, Place] | null = null
+  /**
+   * Text dropped at `at`, which the drop says, not the caret (VS Code dnd.ts _onEditorMouseDrop, dragAndDropCommand.ts), and then `moved`, where it was dragged from, taken out: what cannot be taken out is
+   * not put in, as a cut is refused, and a drop that is refused leaves it where it was (LibreOffice swdtflvr.cxx SwTransferable::PrivateDrop copies first too, and deletes only if that was done).
+   */
+  function dropText(text: string, at: [Place, Place], moved: [Place, Place] | null): void {
+    const opens = opensOf(null), sent = viewSent()
+    let end: Place | null = null
+    const insert = unlessRefused(async () => {
+      if (moved) {
+        const taken = await checkRange(...moved), { start, end, sides } = await clipboardEnds(...taken)
+        await session.selectionCopy(start.block, start.offset, end.block, end.offset, { ...sides, ...cutOffsets(...taken) })
+      }
+      return (end = await insertLines(at[0], at[1], text))
+    })
+    const remove = moved && (async () => {
+      if (!end) return null
+      const caret: WaitingRange = { places: [{ ...end, inModel: true }, { ...end, inModel: true }], isLoose: true }
+      waiting.add(caret)
+      try { await replace(moved[0], moved[1], '', { ofSelection: true }) } finally { waiting.delete(caret) }
+      return caret.places?.[1] ?? null
+    })
+    inTurn(() => run(insert, false, { places: at }, opens, sent), false, undefined, { places: at })
+    if (moved && remove) inTurn(() => run(remove, false, { places: moved }, opens, sent), false, undefined, { places: moved })
   }
 
   /**
    * Selected text dragged: inside one row the browser's own move. Over two rows it would take what stands between them out of the document
    * and put it in as text (a page's footer, the lines a page holds hidden), what is not drawn it does not have, and it moves text only: a
    * picture, a note's mark or a field among it would be gone. Something else dragged while text is selected (a picture beside it): Chromium
-   * deletes the selected text at the drop. None of these drags begins.
+   * deletes the selected text at the drop. Cells would go as the text between two places, a cell's paragraphs without what is
+   * between them, a field or a link as its text alone. None of these drags begins.
+   * (LibreOffice moves cells as cells: swdtflvr.cxx SwTransferable::PrivateDrop; not made here.)
    */
   function onDragStart(event: DragEvent): void {
     const selection = hostWindow.getSelection()
@@ -5044,8 +5115,10 @@ export function useFastDocViewEditor(options: {
     if (!selection?.rangeCount || selection.isCollapsed) return
     const range = selection.getRangeAt(0)
     // (a tab is text there)
-    const hasDrawn = () => [...range.cloneContents().querySelectorAll(FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)].some((part) => !part.matches('.tab'))
-    if (!range.intersectsNode(event.target as Node) || isSelectionOverRows() || !selectionPlaces() || hasDrawn()) event.preventDefault()
+    const isInOne = () => !!elementOfNode(range.commonAncestorContainer)?.closest(`.${FAST_DOC_VIEW_RANGE_FIELD_CLASS}, a[href]`)
+    const hasDrawn = () => isInOne() || [...range.cloneContents().querySelectorAll(`${FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR}, .${FAST_DOC_VIEW_RANGE_FIELD_CLASS}, a[href]`)].some((part) => !part.matches('.tab'))
+    const places = selectionPlaces()
+    if (!range.intersectsNode(event.target as Node) || isSelectionOverRows() || isOverCells.value || !places || goesOverTableEdge(...places) || hasDrawn()) event.preventDefault()
   }
 
   /** What is asked for the clipboard: the ends in the file (copyEnds), and whether they are one cell. */
@@ -5055,47 +5128,29 @@ export function useFastDocViewEditor(options: {
   }
   const cutOffsets = (start: Place, end: Place) => ({ cutOffset: replacedOffset(start), cutEndOffset: replacedOffset(end) })
 
-  /**
-   * Whether the browser's own copy or cut does for the selection: inside one drawn row, and for a cut one whose drawing is the file's text
-   * and has nothing of a page's in it (a copy inside one page is taken from the drawing without that: useFastDocViewCopy).
-   * Chromium's cut writes the clipboard before it asks (clipboard_commands.cc ExecuteCut: WriteSelectionToClipboard, then
-   * the beforeinput deleteByCut), so one that would be refused here must not begin.
-   */
-  function isBrowsersToCopy(cut: boolean): boolean {
-    if (virtual) return false
-    const places = selectionPlaces(false)
-    if (!places) return true
-    if (places[0].block !== places[1].block || isSelectionOverRows() || cells.isOver()) return false
-    if (!cut || samePlace(places[0], places[1])) return true
-    const element = blockElement(places[0].block)
-    return !!element && !element.matches('.paged-block') && domText(element) === (typing?.block === places[0].block ? typing.text : textKnownHere(places[0].block))
-  }
-
   function onCopyOrCut(event: ClipboardEvent, cut: boolean) {
-    // behind what waits, not the browser's: of what is selected now, or in its turn where what waits may still move that
+    // behind what waits: of what is selected now, or in its turn where what waits may still move that
     if (isSelectionToCome() || (cut && !replay.typingNow && (awaitingCaret > 0 || replay.pending))) {
       event.preventDefault()
       event.stopPropagation()
-      if (cut) { cutInTurn(); return }
-      const copy = copyComes()
-      queue({ type: 'action', data: null, action: () => copyNow(copy), onTaken: () => copy.isWritten(null) })
+      if (cut) { cutInTurn(event.clipboardData); return }
+      const writing = startClipboardWriting(hostWindow)
+      queue({ type: 'action', data: null, writing, action: () => {
+        const captured = isLeftLost() ? null : captureSelection()
+        if (captured) copyCaptured(captured, writing).catch((error) => console.error('[FastDocView] copying the selection failed', error))
+        else writing.drop()
+      } })
       return
     }
-    // a copy over paragraphs, or over a page's edge, is the service's too (text and HTML, as VS Code's copy handles the event
-    // itself): the drawn text of one paragraph on one page stays the browser's
-    if (isBrowsersToCopy(cut)) {
-      if (selectionPlaces(false) && !hostWindow.getSelection()!.isCollapsed) { browserCopies++; comingCopy = null }      // (on the clipboard with this event)
-      return
-    }
+    // every copy of the text is the service's (text and HTML, as VS Code's copy handles the event itself): the drawing knows one of a run's two
+    // sets of letters. What is no text of the document stays the browser's
+    const captured = captureSelection(cut)
+    if (!captured && !virtual && !isSelectionOverRows()) return
     event.preventDefault()
     event.stopPropagation()
-    if (cut) cutInTurn()
-    else copyNow()
-  }
-  function copyNow(copy?: ComingCopy): void {
-    const captured = captureSelection()
-    if (!captured) copy?.isWritten(null)
-    else copyCaptured(captured, copy).catch((error) => console.error('[FastDocView] copying the selection failed', error))
+    if (!captured) return
+    const writing = startClipboardWriting(hostWindow, event.clipboardData, drawnOf(captured))
+    ;(cut ? cutCaptured({ ...captured, writing }) : copyCaptured(captured, writing)).catch((error) => console.error('[FastDocView] copying the selection failed', error))
   }
 
   /** Ctrl+Home / Ctrl+End: the caret to the document's start or end (landed there: the rows are windowed). */
@@ -5137,10 +5192,10 @@ export function useFastDocViewEditor(options: {
    * A paste the clipboard handler built (useFastDocViewClipboard; VS Code clipboardUtils.ts createClipboardPasteEvent ->
    * setHandled, the editor then makes the edit itself): `lines` over the selection (the virtual one too) or at `at`, one
    * edit / one undo step, in its turn after the keys before it. `paragraphs`: a rich paste's runs and styles; `tables`: the same with
-   * the tables in it, which is what is pasted (the lines and paragraphs are for a note), or the cells it begins with, where a table is. `at`: over these places of the text
+   * the tables in it, which is what is pasted (the lines and paragraphs are for a note), or the cells it begins with, where a table is. `read`: what is pasted, asked for in its turn, for a copy still being made (copyUnderWay). `at`: over these places of the text
    * as the edits asked for before it leave it (another option: the undo). Null when nothing was pasted.
    */
-  function pasteContent(lines: string[], paragraphs?: FastDocViewPastedParagraph[], at?: [Place, Place], tables?: FastDocViewPastedTables, coming?: Promise<FastDocViewPasteContent | null>): Promise<FastDocViewPasteMade | null> {
+  function pasteContent(read: string[] | (() => Promise<FastDocViewPasteBuilt | null>), pastedParagraphs?: FastDocViewPastedParagraph[], at?: [Place, Place], pastedTables?: FastDocViewPastedTables): Promise<FastDocViewPasteMade | null> {
     userActs++
     const asked = refusals, opens = at ? opensOfRow(at[0].block) : opensOf(virtual)
     // a key before it was refused meanwhile: what was selected is not
@@ -5169,10 +5224,10 @@ export function useFastDocViewEditor(options: {
           return null
         }
         try {
-          if (coming) follow(...range)
-          const content = coming ? await coming : { lines, paragraphs, tables }
-          if (!content) { resolve(null); return samePlace(...range) ? range[1] : { ...range[1], from: range[0] } }      // (nothing was put in: what was selected is)
-          ;({ lines, paragraphs, tables } = content)
+          if (typeof read === 'function') follow(...range)
+          const built = typeof read === 'function' ? await read() : { lines: read, paragraphs: pastedParagraphs, tables: pastedTables }
+          if (!built) { resolve(null); return samePlace(...range) ? range[1] : { ...range[1], from: range[0] } }      // (nothing was put in: what was selected is)
+          const { lines, paragraphs, tables } = built
           const over: [Place, Place] = [{ ...range[0] }, { ...range[1] }]
           editsOver(...range)
           if (tables) {
@@ -5781,7 +5836,8 @@ export function useFastDocViewEditor(options: {
    * every edit it makes is queued on the session (an edit still running, a select-all cut's range read first): a close
    * queued after them.
    */
-  const inputIdle = () => !startPending && awaitingCaret === 0 && !replay.pending && pendingInputs === 0
+  const noEditsWait = () => !startPending && awaitingCaret === 0 && !replay.pending && pendingInputs === 0
+  const inputIdle = () => noEditsWait() && pendingReads === 0
   function flush(): Promise<void> {
     // a hidden window draws no frames: the caret waits give up (a visible one lands them as usual)
     if (hostWindow.document.visibilityState === 'hidden') stopFrameWaits(false)
@@ -5806,7 +5862,8 @@ export function useFastDocViewEditor(options: {
       keys.push({ type: 'insertText', data: composing.composed!, word: composing, onTaken: holdWord(composing), moves: composing.behind })
     }
     if (keys.length === 0) return
-    for (const input of keys) if (!input.word) input.onTaken?.()
+    // (a cut is made at the close as well: closingCut)
+    for (const input of keys) if (input.cut) queuedWritings.delete(input.writing!); else if (!input.word) letInputGo(input)
     // the keys pressed with one count of the user's caret moves go where the caret was then: one input like any other for each count, after
     // those given before it, before those given after it; the places of the later ones move with what the earlier ones do (onSpliced)
     const batches: { moves: number; keys: FastDocViewReplayedInput[] }[] = []
@@ -5826,8 +5883,7 @@ export function useFastDocViewEditor(options: {
         closingInputs--
         const isLost = (input: FastDocViewReplayedInput) => input.refusals !== undefined && input.refusals !== refusals
         for (const input of keys) if (isLost(input)) {
-          if (input.cut && input.cut !== 'inTurn') waiting.delete(input.cut)
-          if (input.word) input.onTaken?.()
+          if (input.cut || input.word) letInputGo(input)
         }
         const places = modelRangeFor(moves) ?? asked
         const typed = await typeClosingKeys(keys.filter((input) => !isLost(input)), places, keys.filter((input) => isLost(input) && !(input.isRepeat && input.type !== 'insertText')).length)
@@ -5837,7 +5893,7 @@ export function useFastDocViewEditor(options: {
         if (!composing || !isLast) return at && { ...at, inModel: true }
         if (at && caretMoves === moves) lastCaret = { ...placeOnly(at), inModel: true }
         return null      // the caret is the IME's
-      }, true, { places: asked, isLoose: true, keepsDropped: true }, undefined, undefined, moves)
+      }, true, { places: asked, isLoose: true, keepsDropped: true }, undefined, undefined, moves, { over: () => { for (const { writing } of keys) writing?.drop() } })
     })
   }
 
@@ -5905,7 +5961,7 @@ export function useFastDocViewEditor(options: {
       if (input.cut) {
         if (!from) continue      // nothing is selected in its turn
         await isMade()
-        goesOnFrom(await closingCut({ selected: null, places: [{ ...from }, at] }))
+        goesOnFrom(await closingCut({ selected: null, places: [{ ...from }, at], writing: input.writing }))
         hasTyped ||= !!at
         if (!at) dropped++
         continue
@@ -5980,7 +6036,7 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * A cut left at close (cutRange; plain text only on the clipboard). The caret's place after it; null: not made. No frames are awaited (a closing
+   * A cut left at close (cutRange). The caret's place after it; null: not made. No frames are awaited (a closing
    * window draws none): an end is checked by the drawing it was read from.
    */
   async function closingCut(cut: CapturedCut): Promise<Place | null> {
@@ -5992,9 +6048,6 @@ export function useFastDocViewEditor(options: {
           if (!(known === undefined ? place.drawn.every((pieces) => pieces.every((piece) => !piece.part)) : readsAs(place.drawn, known))) throw new RefusedEdit()
         }
         return [start, end]
-      }, async (start, end) => {
-        const text = await session.selectionText(start.block, start.offset, end.block, end.offset, { ...(await clipboardEnds(start, end)).sides, ...cutOffsets(start, end) })
-        return () => hostWindow.navigator.clipboard.writeText(text)
       })
     } catch (error) {
       console.warn('[FastDocView] a cut typed while closing was not made', { places: cut.places, error })
@@ -6830,6 +6883,15 @@ export function useFastDocViewEditor(options: {
       const text = typing?.block === typedCaret.block ? typing.text : sentInFlight.stateOf(typedCaret.block)
       return typeof text === 'string' && text !== 'unknown' ? { block: typedCaret.block, text, root: lastTypedInto } : null
     },
+    /**
+     * The copy the page's last key was typed into and what its paragraph says now, wherever the caret is since and whether the file has the letters or not (null: not known, or an IME
+     * composing): a page drawn from what was read before them has an older text. VS Code draws a line from the model's text whenever it does (viewLine.ts ViewLine.renderLine: viewportData.getViewLineRenderingData).
+     */
+    typedCopy: (): { block: number; text: string; root: HTMLElement } | null => {
+      if (!lastTypedInto || compositionStart) return null
+      const text = typing?.block === lastTypedBlock ? typing.text : textKnownHere(lastTypedBlock)
+      return text === undefined ? null : { block: lastTypedBlock, text, root: lastTypedInto }
+    },
     /** Typing still buffered (100-500 ms) sent now, queued before anything asked after it (a find sees every key). */
     sendPendingTyping: () => sendTyping(),
     /** No key waiting (a caret landing, keys queued for replay, an edit running): the test hook's settle flag. */
@@ -6863,6 +6925,7 @@ export function useFastDocViewEditor(options: {
     cellRowsDrawn: cells.rowsDrawn,
     editNote,
     editBesideText,
+    copyBesideText,
     undoInNote,
     setNoteProperties,
     caretToNoteReferenceInRow,
@@ -6906,12 +6969,9 @@ export function useFastDocViewEditor(options: {
     sortParagraphs,
     /** The context menu's cut: the selection to the clipboard and removed, as one edit, in its turn after the keys before it. */
     cutSelection: () => {
-      if (cutAsKey()) return
-      cutInTurn()
+      inCopyEvent(hostWindow, cutInTurn)
     },
     pasteContent,
-    /** What the copy or cut pressed last puts on the clipboard, while it is not there yet. */
-    clipboardToCome: () => comingCopy?.content ?? null,
     /** Page Up / Page Down in a header or footer, the caret put at its page's text already: pageMoveHere. */
     pageMoveFrom: (down: boolean, left: { top: number; x: number; place: number }) => pageMoveHere(down, false, pageLines(), left),
     /** Undo, as Ctrl+Z (the paste options take a paste back before they make it again another way, VS Code postEditWidget.ts). */

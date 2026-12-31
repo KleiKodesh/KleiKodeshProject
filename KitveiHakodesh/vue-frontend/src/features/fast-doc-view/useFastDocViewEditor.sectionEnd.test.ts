@@ -21,7 +21,7 @@ async function press(key: 'Enter' | 'Backspace', caret: (root: HTMLElement) => [
     filePath: 'x.docx', edit: vi.fn(() => new Promise(() => {})), drawLocally: vi.fn(),
     paragraphText: vi.fn(async (block: number) => texts[block]!), knownText: (block: number) => texts[block]!,
     paragraphLooks: vi.fn(async (block: number) => ({ listKind: listed && block < 2 ? 'number' : null })),
-    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(),
+    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
   }
   const fastDocument = {

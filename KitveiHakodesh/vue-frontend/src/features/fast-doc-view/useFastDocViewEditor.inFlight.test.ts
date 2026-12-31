@@ -37,7 +37,7 @@ function setUp() {
     drawLocally: vi.fn(),
     paragraphText: vi.fn(async () => ''),
     knownText: () => '',
-    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(),
+    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(),
     attachEditor: (editor: FastDocViewEditorHooks) => { hooks = editor },
   }
@@ -85,6 +85,25 @@ describe('typing in flight, wired into the editor', () => {
       t.stop()
     })
   }
+
+  it('the copy typed into last is told with what its paragraph says now: typed, sent, in the file with the caret elsewhere, moved by paragraphs put in above it', async () => {
+    const t = setUp(), root = document.querySelector('[data-index="1"] p')!
+    let land = () => {}
+    t.session.edit.mockImplementation(() => new Promise((resolve) => { land = () => resolve({} as never) }))
+    expect(t.editor.typedCopy()).toBeNull()
+    t.editor.forTests.typeInPage('insertText', 'שו', { block: 1, offset: 0 }, { block: 1, offset: 0 })
+    expect(t.editor.typedCopy()).toEqual({ block: 1, text: 'שו', root })
+    t.editor.forTests.sendTyping()
+    t.editor.userMovedCaret()
+    expect(t.editor.typedCopy()).toEqual({ block: 1, text: 'שו', root })
+    t.session.knownText = () => 'שו'
+    land()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(t.editor.typedCopy()).toEqual({ block: 1, text: 'שו', root })
+    t.splice()(0, 0, 2, true)
+    expect(t.editor.typedCopy()).toMatchObject({ block: 3 })
+    t.stop()
+  })
 
   // the reply to letter 1 is read while letters 2 and 3 are only on screen: FastDocViewBlock may not draw the paragraph from it
   it('a paragraph typed in is not let go while a letter of it is buffered or in flight, nor in the paragraph next to it', async () => {

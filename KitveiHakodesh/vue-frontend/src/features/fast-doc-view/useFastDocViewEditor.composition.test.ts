@@ -8,6 +8,7 @@ import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import { FAST_DOC_VIEW_DOCUMENT_EDGE, FAST_DOC_VIEW_EDIT_REFUSED } from '@/webview-host/notebooksApi'
 import { ServiceError } from '@/webview-host/serviceClient'
+import { COPIED, installTestClipboard } from './testClipboard'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, type FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
@@ -209,7 +210,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       await nextTick()
       draw()
     }),
-    save: vi.fn(), selectionText: vi.fn(), noteText: vi.fn(),
+    save: vi.fn(), selectionCopy: vi.fn(), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: (editor: FastDocViewEditorHooks) => { hooks = editor },
   }
   const fastDocument = {
@@ -537,9 +538,9 @@ describe('an IME begun before the caret an edit left is drawn', () => {
 
   it('a cut that waits, then a click: its letters, moved by the keys before it, are taken out; the caret stays at the click', async () => {
     const written = vi.fn(async () => {})
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: written } })
+    installTestClipboard(written)
     const t = setUp(['אב', 'גדהו', 'זחט'])
-    t.session.selectionText.mockImplementation(async () => 'copied')
+    t.session.selectionCopy.mockImplementation(async () => COPIED)
     t.caretAt(1, 2)
     t.send('insertParagraph')
     t.send('insertParagraph')
@@ -551,9 +552,34 @@ describe('an IME begun before the caret an edit left is drawn', () => {
     t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
     click(t, 0, 1)
     await t.idle()
-    expect(t.session.selectionText).toHaveBeenCalledWith(4, 1, 4, 3, { cutOffset: 1, cutEndOffset: 3 })
+    expect(t.session.selectionCopy).toHaveBeenCalledWith(4, 1, 4, 3, { cutOffset: 1, cutEndOffset: 3 })
     expect(t.file()).toEqual(['אב', 'גד', '', 'הו', 'ז'])
     expect(t.caret()).toEqual({ block: 0, offset: 1 })
+  })
+
+  it('a copy whose answer is not there yet: the selection goes on at once, the next copy takes all of it, a letter goes in after both, a paste is of the copy', async () => {
+    const written: string[] = []
+    installTestClipboard(async (text) => { written.push(text) })
+    const t = setUp(['אב', '123456'])
+    let open!: () => void
+    const answered = new Promise<void>((resolve) => { open = resolve })
+    t.session.selectionCopy.mockImplementation(async (_: number, from: number, __: number, to: number) => { await answered; return { text: t.file()[1]!.slice(from, to), html: '' } })
+    const press = (type: string) => t.host.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }))
+    const select = (from: number, to: number) => { const text = t.rootOf(1)!.firstChild!; getSelection()!.setBaseAndExtent(text, to, text, from); document.dispatchEvent(new Event('selectionchange')) }
+    select(5, 6)
+    press('copy')
+    const key = new KeyboardEvent('keydown', { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true, bubbles: true, cancelable: true })
+    t.host.dispatchEvent(key)
+    expect(t.editor.pendingInputs()).toBe(0)
+    select(4, 6)
+    press('copy')
+    t.send('insertText', 'x')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(t.file()).toEqual(['אב', '123456'])
+    open()
+    await t.idle()
+    expect(written).toEqual(['6', '56'])
+    expect(t.file()).toEqual(['אב', '1234x'])
   })
 
   it("a Backspace after a click where a waiting paste goes in, another view's edit between: it takes the paste's last letter", async () => {
@@ -1106,8 +1132,8 @@ describe("another view's edit in the paragraph typed in here", () => {
   it('made before a cut whose turn has not come: the letters it was made on are copied and taken out', async () => {
     const t = setUp(['אב', '1234', '5678'])
     const written = vi.fn(async () => {})
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: written } })
-    t.session.selectionText.mockImplementation(async () => 'copied')
+    installTestClipboard(written)
+    t.session.selectionCopy.mockImplementation(async () => COPIED)
     t.caretAt(0, 0)
     let open!: () => void
     t.state.gate = new Promise((resolve) => { open = resolve })
@@ -1120,7 +1146,7 @@ describe("another view's edit in the paragraph typed in here", () => {
     t.state.gate = null
     await t.idle()
     expect(written).toHaveBeenCalledTimes(1)
-    expect(t.session.selectionText).toHaveBeenCalledWith(1, 5, 2, 1, { cutOffset: 5, cutEndOffset: 1 })
+    expect(t.session.selectionCopy).toHaveBeenCalledWith(1, 5, 2, 1, { cutOffset: 5, cutEndOffset: 1 })
     expect(t.file()).toEqual(['קראב', 'אחר12678'])
   })
 
@@ -3550,7 +3576,7 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
   /** Enter and a letter, then 'וז' of 'הוזח' selected in the row that does not show the letter yet, `act` on it, and a click elsewhere. */
   const behindALetter = async (act: (t: ReturnType<typeof setUp>) => void) => {
     const t = setUp(['אב', 'גדהוזח'])
-    t.session.selectionText.mockImplementation(async () => 'copied')
+    t.session.selectionCopy.mockImplementation(async () => COPIED)
     t.caretAt(1, 2)
     t.send('insertParagraph')
     t.send('insertText', 'x')
@@ -3569,10 +3595,9 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
   }
 
   it('a cut that waits behind a letter in its paragraph, the row not drawn yet: the letters that were selected', async () => {
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async () => {}) } })
+    installTestClipboard()
     const t = await behindALetter((t) => {
-      // (one the editor leaves to the browser comes as its delete)
-      if (t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))) t.send('deleteByCut')
+      t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
     })
     expect(t.file()).toEqual(['אב', 'גד', 'xהח'])
     expect(t.caret()).toEqual({ block: 0, offset: 1 })
@@ -3811,6 +3836,27 @@ it('a caret put with no press or key after a letter typed (a braille display): t
   expect(t.file()).toEqual(['ABCD', 'E1FG2H'])
 })
 
+it('letters typed over what was just copied, the copy not answered yet: drawn at once, and the copy asked for before their edit', async () => {
+  installTestClipboard()
+  const t = setUp(['ABCD', 'EFGH'])
+  let answer!: () => void
+  t.session.selectionCopy.mockImplementation(async () => { asked.push(t.file()[1]!); await new Promise<void>((go) => { answer = go }); return COPIED })
+  const asked: string[] = []
+  const node = t.rootOf(1)!.firstChild as Text
+  getSelection()!.setBaseAndExtent(node, 1, node, 3)
+  document.dispatchEvent(new Event('selectionchange'))
+  t.host.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  expect(t.send('insertText', '1')).toBe(true)      // (the browser draws it)
+  node.replaceData(1, 2, '1')
+  getSelection()!.collapse(node, 2)
+  t.host.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: '1', bubbles: true }))
+  expect([asked, t.rootOf(1)!.textContent]).toEqual([['EFGH'], 'E1H'])
+  answer()
+  await t.idle()
+  expect(t.file()).toEqual(['ABCD', 'E1H'])
+})
+
 describe('letters selected behind a letter the service puts in, then a press elsewhere before it is answered', () => {
   const soon = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms))
   /** The caret in EF|GH, whose text the page has not read: the letter goes by the service, and what is pressed after it waits. */
@@ -3819,6 +3865,8 @@ describe('letters selected behind a letter the service puts in, then a press els
     const t = setUp(['ABCD', 'EFGH', 'IJKL'])
     t.caretAt(1, 2)
     t.forget(1)
+    installTestClipboard()
+    t.session.selectionCopy.mockImplementation(async () => COPIED)
     let open!: () => void
     t.state.editGate = new Promise((resolve) => { open = resolve })
     t.send('insertText', 'x')
@@ -3847,5 +3895,10 @@ describe('letters selected behind a letter the service puts in, then a press els
     const command = vi.fn(), t = await pressed(['End'], (one) => { cut(one); one.editor.commandInTurn(command) })
     await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(1), 2000)
     expect([command.mock.calls.length, t.file()[1]]).toEqual([0, 'EFxGH'])
+  })
+  it('selected so, and a copy: not made, and told', async () => {
+    const t = await pressed(['End'], (one) => one.host.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true })))
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(1), 2000)
+    expect(t.file()[1]).toBe('EFxGH')
   })
 })

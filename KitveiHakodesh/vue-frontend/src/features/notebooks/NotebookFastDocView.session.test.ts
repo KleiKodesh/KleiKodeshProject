@@ -36,7 +36,7 @@ it('the page\'s calls reach the notebook with everything they were given', async
   await nextTick()
   const { session } = page
   // a cut whose `beforeEdit` was left out here deleted what no clipboard held: the types allow it, so it is asked of each call (as many as the interface gives it)
-  const given = { edit: 5, drawLocally: 4, paragraphText: 2, knownText: 1, noteTyped: 1, inputsWait: 1, selectionText: 5, selectionHtml: 5, noteText: 2, paragraphLooks: 4, headerFooterState: 1, headerFooterText: 1, find: 3, findPlaces: 2, findTexts: 3 }
+  const given = { edit: 5, drawLocally: 4, paragraphText: 2, knownText: 1, noteTyped: 1, inputsWait: 1, selectionCopy: 5, noteText: 2, paragraphLooks: 4, headerFooterState: 1, headerFooterText: 1, find: 3, findPlaces: 2, findTexts: 3 }
   for (const [name, count] of Object.entries(given)) {
     page.calls.length = 0
     const args = Array.from({ length: count }, (_, i) => `argument ${i}`)

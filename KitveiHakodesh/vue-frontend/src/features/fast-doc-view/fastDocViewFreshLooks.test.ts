@@ -31,7 +31,7 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
   const session = {
     filePath: 'x.docx', edit: vi.fn(() => new Promise((resolve, reject) => { answers.push({ resolve: () => resolve({ caretBlock: 0, unformattedRuns: 0, skippedTables: 0 }), reject }) })), drawLocally: vi.fn(),
     paragraphText: vi.fn(async (block: number) => TEXTS[block]!), knownText: (block: number) => TEXTS[block]!,
-    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(),
+    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
   }
   const fileHtml = ref('<p></p>'), isFresh = ref(true)

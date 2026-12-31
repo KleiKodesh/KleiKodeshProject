@@ -78,15 +78,10 @@ export function withNoteTyping(editor: Editor, typedIn: () => FastDocViewNoteFie
     splitCell: inTextOnly(editor.splitCell),
     // no place is meant: the styles are the document's
     changeOwnStyle: (to: Target, styleId: string, styleName: string | null) => editor.changeOwnStyle(isOfNote(to) ? null : to, styleId, styleName),
-    pasteContent: async (...[lines, paragraphs, at, tables, coming]: Parameters<Editor['pasteContent']>): ReturnType<Editor['pasteContent']> => {
+    pasteContent: async (...[lines, paragraphs, at, tables]: Parameters<Editor['pasteContent']>): ReturnType<Editor['pasteContent']> => {
       const field = note()
-      if (at ? at[0].block >= 0 : !field) return editor.pasteContent(lines, paragraphs, at, tables, coming)
+      if (at ? at[0].block >= 0 : !field) return editor.pasteContent(lines, paragraphs, at, tables)
       if (!field) return null
-      if (coming) {      // (copied in the text, pasted in the note)
-        const content = await coming
-        if (!content) return null
-        ;({ lines, paragraphs } = content)
-      }
       const over = at ? [toNote(at[0]), toNote(at[1])] as const : field.selection()
       const pasted = await field.paste(over && [...over], lines, paragraphs)
       return pasted && over && { over: [toPlace(over[0]), toPlace(over[1])] }
@@ -96,8 +91,8 @@ export function withNoteTyping(editor: Editor, typedIn: () => FastDocViewNoteFie
       if (field) void field.paste(field.selection(), pastedTextLines(text))
       else editor.pasteText(text)
     },
-    cutSelection: () => { const field = note(); if (field) field.cut(); else editor.cutSelection() },
-    copySelection: () => note() ? Promise.resolve(null) : editor.copySelection(),
+    cutSelection: () => { const field = note(); if (field) void field.cut(); else editor.cutSelection() },
+    copySelection: () => note()?.copy() ?? editor.copySelection(),
     selectAll: () => { const field = note(); if (field) field.selectAll(); else editor.selectAll() },
     undo: () => { const field = note(); if (field) field.undo(false); else editor.undo() },
     undoInTurn: (redo: boolean, steps = 1) => { const field = note(); if (field) field.undo(redo, steps); else editor.undoInTurn(redo, steps) },
