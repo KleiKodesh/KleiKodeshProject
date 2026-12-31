@@ -30,6 +30,8 @@ import type { FastDocViewRibbonContext } from '@/features/fast-doc-view/ribbon/f
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { paperSurface } from '@/components/pagedView/paperSurface'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { openingLook } from '@/features/fast-doc-view/fastDocViewDefaultView'
+import type { PagedFit } from '@fast-doc-view-paged'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { useNotebookDraftRibbon, type NotebookDraftLooks, type NotebookRibbonCommand } from './useNotebookDraftRibbon'
 import type { FastDocViewEditingSession, FastDocViewEditorHooks } from '@/features/fast-doc-view/fastDocViewEditing'
@@ -88,17 +90,16 @@ const draftElement = ref<HTMLElement | null>(null)
  * (pagedView.ts fitZoom: the page and a 16 px gap at each side).
  */
 const DRAFT_PAGE_WIDTH = 11906 / 15, DRAFT_PAGE_HEIGHT = 16838 / 15, DRAFT_PAGE_GAP = 16, DRAFT_PAGE_MARGIN = 96, TEXT_FIT_PADDING = 12
-const draftFit = ref<'auto' | 'width' | 'page' | 'text' | null>('auto')
+const draftFit = ref<PagedFit | null>('auto')
 const draftOwnZoom = ref(1)
 const draftPaper = ref<string>()
 const draftTabStore = useTabStore()
 draftTabStore.getTabViewState(usePaneNavigation().activeTabId).then((saved) => {
-  if (!saved) return
-  const fit = saved.fastDocViewPagesFit
-  if (fit) draftFit.value = fit === 'manual' ? null : fit === 'actual' ? 'auto' : fit
-  else if (saved.fastDocViewZoom != null) draftFit.value = null
-  draftOwnZoom.value = (saved.fastDocViewZoom ?? 100) / 100
-  draftPaper.value = saved.fastDocViewPagesPaper
+  const chosen = useSettingsStore().fastDocViewDefaultLook
+  const look = openingLook(chosen && saved?.fastDocViewFile ? null : saved, chosen)     // a new notebook is another file: the default, once one is set
+  draftFit.value = look.pagesFit
+  draftOwnZoom.value = look.zoom / 100
+  draftPaper.value = saved?.fastDocViewPagesPaper
 }).catch((error) => console.error('[notebooks] reading the tab\'s zoom failed', error))
 const draftPages = ref<HTMLElement | null>(null)
 const { width: draftRoom, height: draftRoomHeight } = useHostElementSize(draftPages)
@@ -176,20 +177,19 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     filePath,
     startCaret,
     startFormat,
-    edit: (action, drawn, madeBy, atTurn) => notebook.edit(action, drawn, madeBy, atTurn),
+    edit: notebook.edit,      // (itself: an argument left out here would be an edit made without it - a cut deleted that no clipboard holds)
     opens: () => notebook.opens(),
-    drawLocally: (first, removed, texts) => notebook.drawLocally(first, removed, texts),
+    drawLocally: (first, removed, added, texts) => notebook.drawLocally(first, removed, added, texts),
     paragraphText: (block, keepsCodes) => notebook.paragraphText(block, keepsCodes),
     knownText: (block) => notebook.knownText(block),
-    save: () => notebook.save().catch(reportSaveFailed),
+    save: (ready) => notebook.save(ready).catch(reportSaveFailed),
     isSaved: () => notebook.isSaved(),
     noteTyped: (composing) => notebook.noteTyped(composing),
     inputsWait: (areWaiting) => notebook.inputsWait(areWaiting),
     isLocked: () => savingAs.value,
     reloadAll: () => notebook.reloadAll(),
     recoverCopy: (documentId) => notebook.recover(documentId),
-    selectionText: (block, offset, endBlock, endOffset, sides) => notebook.selectionText(block, offset, endBlock, endOffset, sides),
-    selectionHtml: (block, offset, endBlock, endOffset, sides) => notebook.selectionHtml(block, offset, endBlock, endOffset, sides),
+    selectionCopy: (block, offset, endBlock, endOffset, sides) => notebook.selectionCopy(block, offset, endBlock, endOffset, sides),
     noteText: (block, ordinal) => notebook.noteText(block, ordinal),
     noteProperties: () => notebook.noteProperties(),
     headerFooterState: (block) => notebook.headerFooterState(block),

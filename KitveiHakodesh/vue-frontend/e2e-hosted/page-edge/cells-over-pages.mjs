@@ -27,7 +27,7 @@ async function open(before, tableHtml) {
     const source = { knownBlockCount: () => html.length, isIndexComplete: () => true, scan: async () => html.length, stylesheet: '', isRightToLeft: false, sections: [{ ...DEFAULT_SECTION }],
       weights: Int32Array.from(html, () => 1), renderBlocks: async (first, count) => html.slice(first, first + count).map((one, i) => ({ index: first + i, html: one })) }
     const session = { filePath: 'x.docx', edit: async (request) => { if (request.action === 'undo') return window.undone; (window.edits ??= []).push(request); return { blockCount: html.length, caretBlock: 0 } }, drawLocally: nothing, paragraphText: async (block) => texts[block], knownText: (block) => texts[block], save: nothing, reloadAll: async () => {},
-      selectionText: async () => '', noteText: nothing, settled: async () => {}, recoverCopy: nothing, attachEditor: nothing }
+      selectionCopy: async () => ({ text: '', html: '' }), noteText: nothing, settled: async () => {}, recoverCopy: nothing, attachEditor: nothing }
     const fastDocument = { blockAt: (block) => block < html.length ? { kind: kindOf(block), html: html[block] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length), drawLocally: nothing, redrawFromFile: nothing, refetchBlocks: nothing,
       refetchRange: nothing, onSpliced: () => nothing, onWholeChange: () => nothing, readBlocks: nothing, origin: {}, summary: ref(null) }
     // (wired as FastDocViewPage.vue)

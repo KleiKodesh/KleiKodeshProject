@@ -3,7 +3,12 @@
  * the rounds. Ours: command-speed-scenario.mjs; Monaco's: monaco-command-speed.mjs.
  */
 export const PARAGRAPHS = 50_000
-export const ROUNDS = 5
+/** Enough for a limit of three frames (command-speed-scenario.mjs CLOSE_ENOUGH_MS): nine were for a limit of 1 to 2 ms, and made a part 72 to 95 minutes (run 52939255144). */
+export const ROUNDS = 3
+/** A command over the limit is measured again with these before it is told: one slow round of three is not a slow command. */
+export const ROUNDS_TO_BE_SURE = 9
+/** Between the selection and the press: the ribbon has read the selection's look (useWhenInputRests.ts, 200 ms after it), so its read is not in the command's time. Shorter by the environment: what a reader who presses sooner waits. */
+const REST_MS = Number(process.env.COMMAND_SPEED_REST ?? 300)
 export const PLACES = { start: 2, middle: 25_000, end: PARAGRAPHS - 14 }
 /** Headings to jump to from the side bar, far from every place. */
 export const HEADINGS = [12_500, 37_500]
@@ -25,7 +30,7 @@ export function kindOf(i) {
 
 /**
  * The meter, the same code in our page and in Monaco's (installed before the page's own scripts, so its listeners come first). `arm` waits
- * for the next trusted event of `type`; from its time stamp every frame is looked at right after it was drawn (a message posted from the
+ * for the next trusted event of `type`; from the page's first change after its time stamp every frame is looked at right after it was drawn (a message posted from the
  * frame's animation callback runs after its paint): `signature()` equal to `want` = shown (`want` null: the first frame drawn).
  */
 export function installMeter() {
@@ -39,9 +44,11 @@ export function installMeter() {
     new PerformanceObserver((list) => { for (const one of list.getEntries()) if (one.name.includes('/rpc')) calls.push(one); calls.splice(0, calls.length - 200) }).observe({ type: 'resource' })
   } catch { /* not in this browser */ }
   const isModifier = (event) => event.type === 'keydown' && ['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)
-  for (const type of ['keydown', 'click', 'pointerdown']) window.addEventListener(type, (event) => {
+  for (const type of ['keydown', 'click', 'mouseup', 'pointerdown']) window.addEventListener(type, (event) => {
     const run = meter.armed
-    if (run && !run.t0 && event.isTrusted && run.type === type && !isModifier(event)) run.t0 = event.timeStamp
+    if (!run || run.t0 || !event.isTrusted || run.type !== type || isModifier(event)) return
+    run.t0 = event.timeStamp
+    if (run.want === null) look()      // (timed to the first frame drawn, whatever it shows)
   }, { capture: true })
   channel.port1.onmessage = () => {
     const run = meter.armed
@@ -56,8 +63,23 @@ export function installMeter() {
     if (seen === run.want) run.shown = now - run.t0
     run.meterCost = Math.max(run.meterCost, performance.now() - now)
   }
-  const tick = () => { if (meter.armed) channel.port2.postMessage(0); requestAnimationFrame(tick) }
-  requestAnimationFrame(tick)
+  // Frames are looked at from the page's own first change after the event on, never asked for before it: a frame pending as the event's task ends makes Chromium hold
+  // back every answer of the service till that frame is drawn (main_thread_scheduler_impl.cc MainThreadSchedulerImpl::Policy::IsQueueEnabled, kDeferRendererTasksAfterInput;
+  // widget_scheduler_impl.cc DidHandleInputEventOnMainThread `frame_requested`), so a meter that asks for one each time makes the second frame it then tells of.
+  let isTicking = false, isInFrame = false
+  const nextFrame = window.requestAnimationFrame.bind(window), afterPaint = new MessageChannel()
+  afterPaint.port1.onmessage = () => { isInFrame = false }
+  const enterFrame = () => { if (!isInFrame) { isInFrame = true; afterPaint.port2.postMessage(0) } }
+  // (what a page draws in its own animation callback, as Monaco does, is on the screen with that frame: looked at after its paint, not a frame later)
+  window.requestAnimationFrame = (callback) => nextFrame((time) => { enterFrame(); callback(time) })
+  const tick = () => { isTicking = !!meter.armed; if (!isTicking) return; channel.port2.postMessage(0); nextFrame(tick) }
+  const look = () => {
+    if (isTicking || !meter.armed?.t0) return
+    isTicking = true
+    if (isInFrame) channel.port2.postMessage(0)
+    nextFrame(tick)
+  }
+  new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
   meter.arm = (type, want) => {
     performance.clearMeasures()
     loafs.length = 0
@@ -139,10 +161,19 @@ export function summary(rounds) {
   const names = [...new Set(rounds.flatMap((r) => Object.keys(r.stages)))]
   const middle = (pick) => rounded(median(rounds.map(pick))), most = (pick) => rounded(Math.max(...rounds.map(pick)))
   return {
-    n: rounds.length, ms: middle((r) => r.ms), worst: most((r) => r.ms), first: middle((r) => r.first), frames: middle((r) => r.frames),
+    n: rounds.length, ms: middle((r) => r.ms), halves: [0, 1].map((half) => rounds.filter((_, i) => i % 2 === half)).filter((some) => some.length).map((some) => rounded(median(some.map((r) => r.ms)))), worst: most((r) => r.ms), first: middle((r) => r.first), frames: middle((r) => r.frames),
     longest: middle((r) => r.longest), longestWorst: most((r) => r.longest), settled: middle((r) => r.settled), meterCost: most((r) => r.meterCost),
     stages: Object.fromEntries(names.map((name) => [name, middle((r) => r.stages[name] ?? 0)])),
   }
+}
+
+/**
+ * How far apart one side's own numbers are for the same work: each action's rounds in two halves (every other round), the distance between their medians, and of those
+ * the middle one over all actions. A difference between the two sides no larger than this tells nothing.
+ */
+export function spread(results) {
+  const apart = Object.values(results).filter(({ halves }) => halves?.length === 2).map(({ halves: [one, other] }) => Math.abs(one - other))
+  return apart.length ? rounded(median(apart)) : 0
 }
 
 /** A command's rounds end after this long: fewer are told (3 at least), or the command failed; the next one is timed. */
@@ -181,7 +212,7 @@ export async function timeCommand({ page, select, prepare, type, firstFrame = fa
       throw new Error(`${round} rounds took ${ROUNDS_END_MS / 1000} s`)
     }
     await select()
-    await page.waitForTimeout(150)       // the ribbon has read the selection's look (its 60-80 ms timers): not the command's time
+    await page.waitForTimeout(REST_MS)
     const press = await prepare()
     out.do.push(await timed(type, firstFrame ? null : after, press))
     if (undoable) {

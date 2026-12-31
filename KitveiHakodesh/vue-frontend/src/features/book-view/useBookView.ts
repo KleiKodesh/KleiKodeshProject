@@ -29,6 +29,7 @@ import { ZOOM_CONFIG } from '@/composables/useZoom'
 import type { TocBridge } from '@/stores/bookViewStore'
 import { useTabStore } from '@/stores/tabStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useLocalFileStore } from '@/stores/localFileStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useToc } from './toc/useBookViewToc'
 import { useLines } from './lines/useBookViewLinesTable'
@@ -175,7 +176,7 @@ export function useBookView(
   const {
     lineDecorations,
     lines, linesRevision, open: openBook, ensureLines, ensureLineIds, readLines,
-    hasCommentaries, hasRelatedBooks, hasTeamim: bookHasTeamim, isCommentary: bookIsCommentary, title: bookTitleFromLibrary, categoryPath: bookCategoryPath, protection: bookProtection, publisherBanner,
+    hasCommentaries, hasRelatedBooks, hasTeamim: bookHasTeamim, isCommentary: bookIsCommentary, title: bookTitleFromLibrary, categoryPath: bookCategoryPath, protection: bookProtection, publisherBanner, sourceFilePath,
     hasVersions, versions, versionReadFailures, activeVersionId, setVersion, loadVersions, loadHebrewBooksEditions,
     hebrewBooksEditions, hebrewBooksTalmudPdfPath, hebrewBooksTalmudPdfDownloadable,
   } = useLines(() => bookId, {
@@ -195,6 +196,13 @@ export function useBookView(
     if (title && tab && tab.bookId === bookId && !tab.title) tabStore.updateTabWithoutHistory(tabId, { title })
     // The recents entry keeps the book as it was when last opened (home card path).
     if (title && bookId != null) tabStore.recordBookDetails(bookId, title, bookCategoryPath.value)
+  })
+
+  // A personal book of Otzaria's that is a file: the tab shows the file itself.
+  watch(sourceFilePath, (path) => {
+    const tab = tabStore.tabs.find((t) => t.id === tabId)
+    if (path && tab?.route === '/book-view' && tab.bookId === bookId)
+      useLocalFileStore().showBookFile(tabId, path, bookTitleFromLibrary.value || bookTitle)
   })
 
   const hasToc = computed(() => tocLoaded.value && tocEntries.value.length > 0)

@@ -58,6 +58,8 @@ const props = defineProps<{
   editable?: boolean
   /** Another view of the document is open (PagedViewHost isEditedElsewhere). */
   isEditedElsewhere?: () => boolean
+  /** Editing: resolves once the file holds every edit drawn here; null while it does (useFastDocViewDocument.ts). */
+  whenDrawsInFile?: () => Promise<void> | null
   /** A page was drawn (its text is in): editing marks its text and puts the caret back. */
   pageFilled?: (page: HTMLElement) => void
   /** Told before a page's text is drawn, what it takes the place of still standing. */
@@ -219,6 +221,12 @@ function createSource(): PagedDocumentSource & { refresh(isIndexNew?: boolean): 
     },
     /** Index data that grows with the index: weights, sections. */
     async refresh(isIndexNew = false): Promise<void> {
+      // an edit drawn here and not in the file yet: the service still numbers the blocks as before it
+      do {
+        for (let inFile = props.whenDrawsInFile?.(); inFile; inFile = props.whenDrawsInFile?.()) await inFile
+        // the count is the view's by now, the prop only once the parent has rendered (a refused Enter taken back changes it in the turn that ends the wait: with the old count a block that is not there was asked for, and the pages went)
+        await nextTick()
+      } while (props.whenDrawsInFile?.())
       const before = renumbered
       const state = { known: props.summary.knownBlockCount, complete: props.summary.isIndexComplete,
         settled: props.summary.settledBlockCount ?? props.summary.knownBlockCount }
@@ -293,17 +301,28 @@ async function openSource(): Promise<PagedDocumentSource> {
   return withEndnotes(source, endnotes)
 }
 
-// the index grows: its data again, at most every 2 s, and once more when it completes (every note is listed then)
+// the index grows, or an edit changed the block count: its data again, at most every 2 s, and once more when it completes (every note is listed then)
 let lastRefresh = 0
+let editRefresh: ReturnType<typeof setTimeout> | null = null
+/** After an edit; one that comes within the 2 s is not passed over, the reading waits for their end: the last one is always read after the last edit. */
+function refreshAfterEdit() {
+  editRefresh ??= setTimeout(() => {
+    editRefresh = null
+    lastRefresh = Date.now()
+    source?.refresh().catch(logged('FastDocViewPagedView: refresh'))
+  }, Math.max(0, lastRefresh + 2000 - Date.now()))
+}
 watch(() => [props.summary.knownBlockCount, props.summary.isIndexComplete] as const, async ([, complete], [, wasComplete]) => {
   if (!source) return
   const now = Date.now()
   if (complete && !wasComplete) await Promise.all([source.refresh(true), afterNotes(async () => endnotes?.load())]).catch(logged('FastDocViewPagedView: refresh'))
+  else if (complete) refreshAfterEdit()
   else if (now - lastRefresh > 2000) { lastRefresh = now; await source.refresh().catch(logged('FastDocViewPagedView: refresh')) }
   indexChanged?.()
 })
 
 onBeforeUnmount(() => {
+  if (editRefresh !== null) clearTimeout(editRefresh)
   // the pictures' object URLs end with the view
   for (const request of pictureSources.values()) void request.then(url => { if (url?.startsWith('blob:')) URL.revokeObjectURL(url) })
   pictureSources.clear()

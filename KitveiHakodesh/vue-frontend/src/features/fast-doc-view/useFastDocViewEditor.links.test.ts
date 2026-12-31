@@ -11,7 +11,11 @@ vi.mock('@/features/notebooks/notebookDomText', async (original) => {
   return { ...real, readDrawing: readDrawing.mockImplementation(real.readDrawing) }
 })
 
+import { COPIED, installTestClipboard } from './testClipboard'
+import { COPY_ID_TYPE, copyUnderWay, isCopyUnderWay } from './fastDocViewClipboardWriting'
+import { FastDocViewTextChanged, RefusedEdit, type FastDocViewBeforeEdit, type FastDocViewEditorHooks } from './fastDocViewEditing'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
+import { paragraphNow, type ParagraphsNow } from './fastDocViewReopened'
 
 // jsdom has no layout and no Range.getClientRects (the editor asks where the caret is drawn): nothing drawn
 Range.prototype.getClientRects = () => [] as unknown as DOMRectList
@@ -38,16 +42,17 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
   host.innerHTML = html.map((one, index) => `<div data-index="${index}"><div data-fast-doc-view-text-root>${one}</div></div>`).join('')
   document.body.append(host)
   const written: string[] = []
-  const clipboard = { writeText: vi.fn(async (text: string) => { written.push(text) }), write: vi.fn() }
-  Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: clipboard })
+  const clipboard = installTestClipboard(async (text) => { written.push(text) })
   const edits: Record<string, unknown>[] = []
   let refuses = false
   const others: (() => void)[] = []
   let spliced: (first: number, oldLast: number, newLast: number, own: boolean) => void = () => {}, whole: (own: boolean) => void = () => {}
+  let opensAgain: NonNullable<FastDocViewEditorHooks['opensAgain']> = () => []
   const session = {
     filePath: 'x.docx',
-    edit: vi.fn(async (action: Record<string, unknown>, _drawn?: unknown, _madeBy?: unknown, atTurn?: () => Record<string, unknown> | null) => {
+    edit: vi.fn(async (action: Record<string, unknown>, _drawn?: unknown, _madeBy?: unknown, atTurn?: () => Record<string, unknown> | null, beforeEdit?: FastDocViewBeforeEdit) => {
       others.splice(0).forEach((edit) => edit())      // edits queued before this one, another window's
+      if (beforeEdit) await beforeEdit((atTurn ? atTurn() : action) as never, session.selectionCopy)
       if (atTurn) { const now = atTurn(); if (!now) throw new Error('changed'); action = now }
       if (refuses && action.action !== 'undo') throw new Error('refused')
       edits.push(action)
@@ -55,14 +60,14 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     }),
     drawLocally: vi.fn(),
     paragraphText: vi.fn(async (block: number) => texts[block] ?? ''),
-    knownText: (block: number) => texts[block],
-    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(async (..._range: unknown[]) => 'copied'), noteText: vi.fn(),
+    knownText: (block: number): string | undefined => texts[block],
+    save: vi.fn(async (_ready?: Promise<unknown>) => {}), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(async (..._range: unknown[]) => COPIED), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(),
-    attachEditor: () => {},
+    attachEditor: (hooks: FastDocViewEditorHooks) => { opensAgain = hooks.opensAgain! },
   }
   const fastDocument = {
     blockAt: (index: number) => index < html.length ? { kind: typeof kind === 'string' ? kind : kind[index], html: html[index] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length),
-    drawLocally: vi.fn(), redrawFromFile: vi.fn(), refetchBlocks: vi.fn(), refetchRange: vi.fn(),
+    drawLocally: vi.fn(), redrawFromFile: vi.fn(), takeBackDrawn: vi.fn(), refetchBlocks: vi.fn(), refetchRange: vi.fn(),
     onSpliced: (listener: typeof spliced) => { spliced = listener; return () => {} }, onWholeChange: (listener: typeof whole) => { whole = listener; return () => {} }, readBlocks: vi.fn(async () => []), origin: {}, summary: ref(null),
   }
   const scope = effectScope()
@@ -90,7 +95,20 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     ;[...host.children].forEach((one, index) => one.setAttribute('data-index', String(index)))
     spliced(block, block, block + 1, false)
   }
-  return { others, addParagraph, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
+  /** The file opened again as `now` (another program wrote it): its rows drawn from it before the editor goes on. */
+  const openAgain = async (now: string[]) => {
+    let told!: (now: ParagraphsNow) => void
+    const asked = opensAgain(new Promise((resolve) => { told = resolve }))
+    const paragraphs = await Promise.all(asked.map(async (was) => [was.block, await paragraphNow(was, now.length, async (block) => now[block])] as const))
+    html.splice(0, html.length, ...now.map((text) => `<p>${text}</p>`))
+    texts.splice(0, texts.length, ...now)
+    host.innerHTML = html.map((one, index) => `<div data-index="${index}"><div data-fast-doc-view-text-root>${one}</div></div>`).join('')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    fastDocument.blockCount.value = now.length      // (the view's own count follows later)
+    told(new Map(paragraphs))
+    await new Promise((resolve) => setTimeout(resolve, 60))
+  }
+  return { openAgain, others, fastDocument, drawLocally: fastDocument.drawLocally, addParagraph, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
     settled: async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 1)) } }
 }
 
@@ -134,7 +152,7 @@ describe('a selection whose first row is gone, begun after a link the file does 
     const copied = t.editor.copySelection()
     t.row(0).remove()
     await copied
-    expect(t.session.selectionText).toHaveBeenCalledWith(0, LINKED_IN_FILE.indexOf('more') + 2, 2, 5, { placesBefore: 0, endPlacesBefore: ALL_PLACES })
+    expect(t.session.selectionCopy).toHaveBeenCalledWith(0, LINKED_IN_FILE.indexOf('more') + 2, 2, 5, { placesBefore: 0, endPlacesBefore: ALL_PLACES })
   })
 })
 
@@ -172,7 +190,7 @@ describe('copy and cut beside such a link', () => {
     const copied = t.editor.copySelection()
     if (!mounted) t.row(0).remove()
     await copied
-    expect(t.session.selectionText).toHaveBeenCalledWith(0, 4, 1, 2, { placesBefore: ALL_PLACES })
+    expect(t.session.selectionCopy).toHaveBeenCalledWith(0, 4, 1, 2, { placesBefore: ALL_PLACES })
     expect(t.written).toEqual(['copied'])
   })
 
@@ -186,8 +204,8 @@ describe('copy and cut beside such a link', () => {
     other.select(other.at(0, 'two', 1), other.at(1, 'Title', 2))
     await other.editor.copySelection()
     other.host.remove()
-    expect(t.session.selectionText.mock.calls).toEqual([[0, 4, 1, 2, { placesBefore: 0 }], [0, 4, 1, 2, { placesBefore: 0 }]])
-    expect(other.session.selectionText).toHaveBeenCalledWith(0, 1, 1, 4, { endPlacesBefore: ALL_PLACES })
+    expect(t.session.selectionCopy.mock.calls).toEqual([[0, 4, 1, 2, { placesBefore: 0 }], [0, 4, 1, 2, { placesBefore: 0 }]])
+    expect(other.session.selectionCopy).toHaveBeenCalledWith(0, 1, 1, 4, { endPlacesBefore: ALL_PLACES })
   })
 
   it('a cut that is refused leaves the clipboard as it was', async () => {
@@ -199,12 +217,12 @@ describe('copy and cut beside such a link', () => {
     expect([t.written, t.edits]).toEqual([[], []])
     // refused by the service (a field in a paragraph between), not by the page: told with the text, before the write
     const plain = setUp(['<p>one</p>', '<p>two</p>'], ['one', 'two'])
-    plain.session.selectionText.mockRejectedValue(new Error('refused'))
+    plain.session.selectionCopy.mockRejectedValue(new Error('refused'))
     plain.select(plain.at(0, 'one', 1), plain.at(1, 'two', 2))
     plain.editor.cutSelection()
     await plain.settled()
     plain.host.remove()
-    expect(plain.session.selectionText).toHaveBeenCalledWith(0, 1, 1, 2, { cutOffset: 1, cutEndOffset: 2 })
+    expect(plain.session.selectionCopy).toHaveBeenCalledWith(0, 1, 1, 2, { cutOffset: 1, cutEndOffset: 2 })
     expect([plain.written, plain.edits]).toEqual([[], []])
   })
 
@@ -224,15 +242,46 @@ describe('copy and cut beside such a link', () => {
     expect(t.edits.length).toBe(1)
   })
 
-  it('Ctrl+X inside one paragraph: the browser\'s own, but where it would be refused (the browser writes the clipboard first)', async () => {
-    const cut = (t: ReturnType<typeof setUp>) => { const event = new Event('cut', { bubbles: true, cancelable: true }); t.host.dispatchEvent(event); return event.defaultPrevented }
-    const plain = setUp(['<p>one <a href="#x">link</a></p>'], ['one link'])
-    plain.select(plain.at(0, 'one', 1), plain.at(0, 'one', 3))
-    expect(cut(plain)).toBe(false)
-    plain.host.remove()
+  /** The event of Ctrl+C / Ctrl+X on the text; what it put on the clipboard itself beside its name, undefined: left to the browser. */
+  const keyed = (t: ReturnType<typeof setUp>, type: 'copy' | 'cut') => {
+    const put: Record<string, string> = {}
+    const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clipboardData: { setData: (kind: string, text: string) => { put[kind] = text } } })
+    t.host.dispatchEvent(event)
+    if (!event.defaultPrevented) return undefined
+    const { [COPY_ID_TYPE]: id, ...rest } = put
+    expect(id).toBeTruthy()
+    return rest
+  }
+  for (const type of ['copy', 'cut'] as const) it(`a ${type} inside one paragraph: its drawn text at once, then what the service says; the selection of the key, though it moves`, async () => {
+    const t = setUp(['<p>one two</p>'], ['one two'])
+    t.select(t.at(0, 'one', 0), t.at(0, 'one', 3))
+    let answer!: (text: string) => void
+    t.session.selectionCopy.mockImplementationOnce(() => new Promise<typeof COPIED>((resolve) => { answer = (text) => resolve({ ...COPIED, text }) }))
+    expect(keyed(t, type)).toEqual({ 'text/plain': 'one' })
+    expect(t.clipboard.write).toHaveBeenCalledTimes(1)      // begun at the key: the window may lose the focus before the answer
+    expect(t.row(0).textContent).toBe(type === 'cut' ? ' two' : 'one two')
+    t.select(t.at(0, 'two', 0), t.at(0, 'two', 3))
+    await vi.waitFor(() => expect(t.session.selectionCopy).toHaveBeenCalled())
+    expect([t.written, t.edits]).toEqual([[], []])
+    answer('one')
+    await vi.waitFor(() => expect(t.written).toEqual(['one']))
+    await t.settled()
+    expect(t.clipboard.html).toEqual(['<p>copied</p>'])
+    expect(t.session.selectionCopy).toHaveBeenCalledWith(0, 0, 0, 3, expect.anything())
+    expect(t.edits).toEqual(type === 'copy' ? [] : [expect.objectContaining({ action: 'text', block: 0, offset: 0, length: 3, text: '' })])
+  })
+  it('nothing selected: the browser\'s; over paragraphs: the drawn letters at once, then the service\'s', async () => {
+    const t = setUp(['<p>one</p>', '<p>two</p>'], ['one', 'two'])
+    t.select(t.at(0, 'one', 1), t.at(0, 'one', 1))
+    expect([keyed(t, 'copy'), keyed(t, 'cut')]).toEqual([undefined, undefined])
+    t.select(t.at(0, 'one', 1), t.at(1, 'two', 2))
+    expect(keyed(t, 'copy')).toEqual({ 'text/plain': 'netw' })
+    await vi.waitFor(() => expect(t.written).toEqual(['copied']))
+  })
+  it('Ctrl+X inside one paragraph that is refused: nothing deleted, told; its text is on the clipboard, as VS Code\'s cut in a read-only editor leaves it', async () => {
     const t = two()
     t.select(t.at(0, 'more', 0), t.at(0, 'more', 4))
-    expect(cut(t)).toBe(true)
+    expect(keyed(t, 'cut')).toEqual({ 'text/plain': 'more' })
     await vi.waitFor(() => expect(showToast).toHaveBeenCalled(), 3000)      // (the drawing gets its frames to become the file's)
     expect([t.written, t.edits]).toEqual([[], []])
   })
@@ -247,13 +296,82 @@ describe('copy and cut beside such a link', () => {
   })
 })
 
-describe('a cut while another window edits', () => {
-  const four = () => setUp(['<p>zero</p>', '<p>one</p>', '<p>two</p>', '<p>three</p>'], ['zero', 'one', 'two', 'three'])
+describe('a cut over paragraphs the page draws', () => {
+  const three = () => { const t = setUp(['<p>one</p>', '<p>two</p>', '<p>three</p>'], ['one', 'two', 'three']); t.select(t.at(0, 'one', 1), t.at(1, 'two', 2)); return t }
+  const cutHtml = [0, 1, [{ kind: 'paragraph', html: '<p>oo</p>' }]]
+
+  it('drawn at the press, before its text is read; the document changes once the clipboard holds it', async () => {
+    const t = three(), order: string[] = []
+    let written!: () => void
+    t.session.selectionCopy.mockImplementation(async () => { order.push(`read, ${t.edits.length} edits`); return COPIED })
+    t.clipboard.writeText.mockImplementation(async () => { order.push(`write, ${t.edits.length} edits`); await new Promise<void>((go) => { written = go }) })
+    t.editor.cutSelection()
+    expect(t.drawLocally.mock.calls).toEqual([cutHtml])
+    await t.settled()
+    expect([order, t.edits]).toEqual([['read, 0 edits', 'write, 0 edits'], []])
+    written()
+    await t.settled()
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, offset: 1, endBlock: 1, endOffset: 2, lines: [''] })])
+  })
+
+  for (const refusing of ['clipboard', 'service'] as const) it(`refused by the ${refusing}: nothing deleted, its text put back in the drawing with nothing else drawn again, told`, async () => {
+    const t = three()
+    if (refusing === 'clipboard') t.clipboard.writeText.mockRejectedValue(new Error('no clipboard'))
+    else t.session.selectionCopy.mockRejectedValue(new Error('refused'))
+    t.editor.cutSelection()
+    await t.settled()
+    expect([t.written, t.edits]).toEqual([[], []])
+    expect(t.fastDocument.takeBackDrawn.mock.calls).toEqual([[0, 1, 0, { replaced: { offset: 1, endBlock: 0, endOffset: 1, lines: ['ne', 'tw'] } }]])
+    expect(t.session.reloadAll).not.toHaveBeenCalled()
+    expect(showToast).toHaveBeenCalledTimes(1)
+  })
+
+  it('inside one paragraph, refused by the clipboard: drawn at the press, nothing deleted, its letters put back in the drawing, told', async () => {
+    const t = three()
+    t.clipboard.writeText.mockRejectedValue(new Error('no clipboard'))
+    t.select(t.at(2, 'three', 1), t.at(2, 'three', 3))
+    t.editor.cutSelection()
+    expect(t.row(2).textContent).toBe('tee')
+    await t.settled()
+    expect([t.written, t.edits]).toEqual([[], []])
+    expect(t.fastDocument.takeBackDrawn.mock.calls).toEqual([[2, 2, 2, { textChanges: [expect.objectContaining({ offset: 1, length: 0, text: 'hr' })] }]])
+    expect(showToast).toHaveBeenCalledTimes(1)
+  })
+
+  it('skipped before its turn: no copy is under way any more, which the next paste would wait for', async () => {
+    const t = three()
+    t.session.edit.mockRejectedValueOnce(new Error('an earlier edit failed'))
+    t.editor.cutSelection()
+    expect(isCopyUnderWay()).toBe(true)
+    await t.settled()
+    expect([isCopyUnderWay(), t.written]).toEqual([false, []])
+  })
+
+  it('another window\'s edit made before its turn: what was selected is copied and goes, or nothing where its text changed', async () => {
+    const moved = three()
+    moved.others.push(() => moved.spliced(0, -1, 0, false))
+    moved.editor.cutSelection()
+    await moved.settled()
+    expect(moved.session.selectionCopy).toHaveBeenCalledWith(1, 1, 2, 2, { cutOffset: 1, cutEndOffset: 2 })
+    expect(moved.edits).toEqual([expect.objectContaining({ action: 'replace', block: 1, offset: 1, endBlock: 2, endOffset: 2 })])
+    moved.host.remove()
+    const changed = three()
+    changed.others.push(() => changed.spliced(1, 1, 1, false))
+    changed.editor.cutSelection()
+    await changed.settled()
+    expect([changed.written, changed.edits]).toEqual([[], []])
+    expect(showToast).toHaveBeenCalled()
+  })
+})
+
+describe('a cut the page does not draw, while another window edits', () => {
+  // (not drawn: what the file says there is not known here)
+  const four = () => { const t = setUp(['<p>zero</p>', '<p>one</p>', '<p>two</p>', '<p>three</p>'], ['zero', 'one', 'two', 'three']); t.session.knownText = () => undefined; return t }
   const start = (t: ReturnType<typeof setUp>) => { t.select(t.at(1, 'one', 1), t.at(2, 'two', 2)) }
   const waits = { 'its text is read': 'read', 'the clipboard is written': 'write', 'its delete waits its turn': 'turn' } as const
   /** `edit` runs while the cut waits at `at`. */
   const during = (t: ReturnType<typeof setUp>, at: typeof waits[keyof typeof waits], edit: () => void) => {
-    if (at === 'read') t.session.selectionText.mockImplementationOnce(async () => { edit(); return 'other' })
+    if (at === 'read') t.session.selectionCopy.mockImplementationOnce(async () => { edit(); return { text: 'other', html: '' } })
     else if (at === 'write') t.clipboard.writeText.mockImplementationOnce(async (text: string) => { edit(); t.written.push(text) })
     else t.others.push(edit)
   }
@@ -336,7 +454,7 @@ describe('the document\'s own edges, and the last keys', () => {
     else press(t, type)
     await t.settled()
     expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, offset: -1, endBlock: 0, endOffset: -1, lines: [''] })])
-    if (type === 'cut') expect(t.session.selectionText).toHaveBeenCalledWith(0, 0, 0, 0, { endPlacesBefore: ALL_PLACES, cutOffset: -1, cutEndOffset: -1 })
+    if (type === 'cut') expect(t.session.selectionCopy).toHaveBeenCalledWith(0, 0, 0, 0, { endPlacesBefore: ALL_PLACES, cutOffset: -1, cutEndOffset: -1 })
   })
 
   it('select all of an empty document is a caret', async () => {
@@ -356,7 +474,7 @@ describe('the document\'s own edges, and the last keys', () => {
     t.row(1).remove(); t.row(2).remove()
     t.editor.selectAll()
     if (way === 'not copied') t.clipboard.writeText.mockRejectedValueOnce(new Error('no clipboard'))
-    if (way === 'refused') t.session.selectionText.mockRejectedValueOnce(new Error('refused'))
+    if (way === 'refused') t.session.selectionCopy.mockRejectedValueOnce(new Error('refused'))
     if (way === 'key') { t.session.edit.mockRejectedValueOnce(new Error('refused')); press(t, 'deleteContentBackward') }
     else t.editor.cutSelection()
     await vi.waitFor(() => expect(showToast).toHaveBeenCalled(), 3000)
@@ -375,7 +493,7 @@ describe('the document\'s own edges, and the last keys', () => {
     const field = ribbon.firstElementChild as HTMLInputElement
     t.host.focus()
     t.editor.selectAll()
-    t.session.selectionText.mockImplementationOnce(async () => {
+    t.session.selectionCopy.mockImplementationOnce(async () => {
       field.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
       field.focus()
       throw new Error('refused')
@@ -421,7 +539,7 @@ describe('the document\'s own edges, and the last keys', () => {
     t.editor.selectAll()
     t.editor.cutSelection()
     await t.settled()
-    expect(t.session.selectionText).toHaveBeenCalledWith(0, 0, 1, 3, { cutOffset: -1, cutEndOffset: -1, endPlacesBefore: ALL_PLACES })
+    expect(t.session.selectionCopy).toHaveBeenCalledWith(0, 0, 1, 3, { cutOffset: -1, cutEndOffset: -1, endPlacesBefore: ALL_PLACES })
     expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', offset: -1, endOffset: -1 })])
   })
 
@@ -431,7 +549,7 @@ describe('the document\'s own edges, and the last keys', () => {
     await t.editor.copySelection()
     t.select(t.at(0, 'see ', 4), t.at(1, 'two', 2))
     await t.editor.copySelection()
-    expect(t.session.selectionText.mock.calls).toEqual([[0, 4, 1, 2, { placesBefore: ALL_PLACES }], [0, 4, 1, 2, { placesBefore: 0 }]])
+    expect(t.session.selectionCopy.mock.calls).toEqual([[0, 4, 1, 2, { placesBefore: ALL_PLACES }], [0, 4, 1, 2, { placesBefore: 0 }]])
   })
 
   it('the drawing is read when a selection is used, not each time it changes', async () => {
@@ -566,5 +684,182 @@ describe('Enter with a look chosen at the caret', () => {
     await t.settled()
     expect(t.edits.length).toBe(1)
     expect(t.edits[0]).not.toHaveProperty('bold')
+  })
+})
+
+/** What a paste pressed now takes of a copy of ours, the clipboard holding what the last event put there; null: the clipboard as it is. */
+const comingNow = (put: Record<string, string> = {}) => copyUnderWay({ text: put['text/plain'] ?? '', id: put[COPY_ID_TYPE] ?? '' })
+/** Ctrl+C, and what it put on the clipboard itself. */
+const copyKey = (t: ReturnType<typeof setUp>) => {
+  const put: Record<string, string> = {}
+  t.host.dispatchEvent(Object.assign(new Event('copy', { bubbles: true, cancelable: true }), { clipboardData: { setData: (kind: string, text: string) => { put[kind] = text } } }))
+  return put
+}
+
+it('a copy that waits behind a caret still landing: a paste pressed behind it is told what it copies, one after it has the clipboard', async () => {
+  const t = setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
+  t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
+  t.editor.caretTo({ block: 0, offset: 1 })
+  const put = copyKey(t), coming = comingNow(put)
+  expect([put, coming !== null, t.written]).toEqual([{}, true, []])      // (the clipboard stays as it was: maybe nothing is selected in its turn)
+  await t.settled()      // (nothing is selected where the caret lands: what a paste has then is the clipboard as it was)
+  expect([await coming, comingNow(), t.written]).toEqual([null, null, []])
+  t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
+  const next = comingNow(copyKey(t))
+  await t.settled()
+  expect([await next, comingNow(), t.written]).toEqual([COPIED, null, ['copied']])
+})
+
+for (const type of ['copy', 'cut'] as const) it(`all selected and a ${type} the service refuses: the clipboard as it was, told, nothing deleted; a paste behind it takes what is there`, async () => {
+  const t = setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two']), put: Record<string, string> = {}
+  t.session.selectionCopy.mockRejectedValue(new Error('refused'))
+  t.editor.selectAll()
+  t.host.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clipboardData: { setData: (kind: string, text: string) => { put[kind] = text } } }))
+  const coming = comingNow()
+  expect([put, coming !== null]).toEqual([{}, true])
+  await t.settled()
+  expect([await coming, comingNow(), t.written, t.edits]).toEqual([null, null, [], []])
+  expect(showToast).toHaveBeenCalledTimes(1)
+})
+
+it('two copies one behind the other, the second of nothing: the first is on the clipboard, and what a paste behind both takes', async () => {
+  const t = setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
+  t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
+  copyKey(t)
+  t.editor.caretTo({ block: 0, offset: 1 })
+  copyKey(t)
+  const coming = comingNow()
+  await t.settled()
+  expect([await coming, t.written]).toEqual([COPIED, ['copied']])
+})
+
+it('a copy over paragraphs, a click, a copy at the bare caret, a paste: the first copy is on the clipboard, and is what is pasted', async () => {
+  const t = setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
+  t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
+  const put = copyKey(t)
+  t.select(t.at(1, 'two', 2), t.at(1, 'two', 2))
+  expect(copyKey(t)).toEqual({})
+  const coming = comingNow(put)
+  expect(coming).not.toBeNull()
+  await t.settled()
+  expect([await coming, t.written]).toEqual([COPIED, ['copied']])
+})
+
+describe('Ctrl+Left / Right with letters selected', () => {
+  it.each([['ArrowRight', [4, 5], 7], ['ArrowRight', [5, 4], 7], ['ArrowLeft', [5, 6], 4], ['ArrowLeft', [9, 5], 4]] as const)('%s, %j selected: the word\'s own edge from the end that moves, not the browser\'s step', (key, [from, to], caret) => {
+    const t = setUp(['<p>one two three</p>'], ['one two three'])
+    t.select(t.at(0, 'one', from), t.at(0, 'one', to))
+    const event = new KeyboardEvent('keydown', { key, code: key, ctrlKey: true, bubbles: true, cancelable: true })
+    t.host.dispatchEvent(event)
+    const { anchorOffset, isCollapsed } = getSelection()!
+    expect([event.defaultPrevented, isCollapsed, anchorOffset]).toEqual([true, true, caret])
+  })
+})
+
+describe('Ctrl+S behind a letter that waits', () => {
+  it('its paragraph\'s text not known yet: the save comes after the letter', async () => {
+    const t = setUp(['<p>one</p>'], ['one'])
+    t.session.knownText = () => undefined
+    let saved: unknown[] | null = null
+    t.session.save.mockImplementation(async (ready?: Promise<unknown>) => { await ready; saved = [...t.edits] })
+    t.select(t.at(0, 'one', 3), t.at(0, 'one', 3))
+    document.dispatchEvent(new Event('selectionchange'))
+    t.host.dispatchEvent(Object.assign(new InputEvent('beforeinput', { inputType: 'insertText', data: 'x', bubbles: true, cancelable: true }), { getTargetRanges: () => [] }))
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', ctrlKey: true, bubbles: true, cancelable: true }))
+    await t.settled()
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'text', text: 'x', offset: 3 })])
+    expect(saved).toEqual(t.edits)
+    expect(t.session.save).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the file opened again (another program wrote it, the service was started anew)', () => {
+  const WAS = ['one', 'two', 'three words', 'four', 'five']
+  /** The caret behind "thr", then the file is `now`: where it is after, or null. */
+  const after = async (now: string[], was = WAS, at = 2) => {
+    const t = setUp(was.map((text) => `<p>${text}</p>`), [...was])
+    t.select(t.at(at, was[at]!, 3), t.at(at, was[at]!, 3))
+    document.dispatchEvent(new Event('selectionchange'))
+    await t.openAgain(now)
+    const { anchorNode, anchorOffset } = getSelection()!
+    return anchorNode instanceof Text && t.host.contains(anchorNode) ? `${anchorNode.data.slice(0, anchorOffset)}|${anchorNode.data.slice(anchorOffset)}` : null
+  }
+  it.each([
+    ['as it was', WAS, 'thr|ee words'], ['a paragraph right above', ['one', 'two', 'new', 'three words', 'four', 'five'], 'thr|ee words'], ['one at the start', ['new', ...WAS], 'thr|ee words'],
+    ['one below', [...WAS, 'new'], 'thr|ee words'], ['one gone above', WAS.slice(1), 'thr|ee words'], ['its own words changed', ['one', 'two', 'my three words', 'four', 'five'], 'my thr|ee words'],
+    ['its paragraph gone', ['one', 'two', 'four', 'five'], null], ['its paragraph gone, the next one like the one before that', ['one', 'two', 'four', 'four', 'five'], null, ['one', 'two', 'three words', 'four', 'four', 'five']], ['paragraphs above and below', ['new', ...WAS, 'new'], null], ['another file altogether', ['a', 'b', 'c', 'd', 'e'], null],
+  ])('%s', async (_, now, caret, was = WAS) => expect(await after(now, was as string[])).toBe(caret))
+  it('one of many alike, one more put in among them: which it was is not known', async () => {
+    expect(await after(['same', 'same', 'same', 'same', 'same', 'same'], ['same', 'same', 'same', 'same', 'same'])).toBeNull()
+  })
+})
+
+describe('a command on what is selected (commandInTurn)', () => {
+  const type = (t: ReturnType<typeof setUp>, data: string) => t.host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data, bubbles: true, cancelable: true }))
+  /** The next edit is on its way till it is answered: made, or refused. */
+  const held = (t: ReturnType<typeof setUp>) => {
+    const make = t.session.edit.getMockImplementation()!
+    let answer!: (refusal: Error | null) => void
+    const answered = new Promise<Error | null>((resolve) => { answer = resolve })
+    t.session.edit.mockImplementationOnce(async (...asked) => {
+      const refusal = await answered
+      if (refusal) throw refusal
+      return make(...asked)
+    })
+    return answer
+  }
+  const opened = () => {
+    const t = setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
+    t.select(t.at(0, 'one', 1), t.at(0, 'one', 1))
+    document.dispatchEvent(new Event('selectionchange'))
+    return t
+  }
+
+  it('nothing waits: made in the key', () => {
+    const t = opened(), command = vi.fn()
+    t.editor.commandInTurn(command)
+    expect(command).toHaveBeenCalledTimes(1)
+  })
+
+  it('behind an edit that moves the caret, in order with the keys typed before and after it', async () => {
+    const t = opened(), answer = held(t), made: string[] = []
+    void t.editor.pasteContent(['X'])
+    t.editor.commandInTurn(() => made.push(`first behind ${t.edits.map(({ text }) => text)}`))
+    type(t, 'y')
+    t.editor.commandInTurn(() => made.push(`second behind ${t.edits.map(({ text }) => text)}`))
+    await t.settled()
+    expect(made).toEqual([])
+    answer(null)
+    await vi.waitFor(() => expect(made).toEqual(['first behind X', 'second behind X,y']), 3000)
+  })
+
+  it('behind a format, which leaves what is selected: made in the key', async () => {
+    const t = opened(), command = vi.fn()
+    t.select(t.at(0, 'one', 0), t.at(0, 'one', 3))
+    const answer = held(t)
+    t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    t.editor.commandInTurn(command)
+    expect(command).toHaveBeenCalledTimes(1)
+    answer(null)
+    await t.settled()
+  })
+
+  it('behind an edit that is refused, the text as it was: made', async () => {
+    const t = opened(), command = vi.fn(), answer = held(t)
+    void t.editor.pasteContent(['X'])
+    t.editor.commandInTurn(command)
+    answer(new RefusedEdit())
+    await vi.waitFor(() => expect(command).toHaveBeenCalledTimes(1), 3000)
+    expect([t.edits, showToast.mock.calls.length]).toEqual([[], 1])
+  })
+
+  it('behind an edit whose text another view changed: what is selected then is not what was meant, so not made, and told', async () => {
+    const t = opened(), command = vi.fn(), answer = held(t)
+    void t.editor.pasteContent(['X'])
+    t.editor.commandInTurn(command)
+    answer(new FastDocViewTextChanged())
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(2), 3000)      // (the edit's own message, and the command's)
+    await t.settled()
+    expect([command.mock.calls.length, t.edits]).toEqual([0, []])
   })
 })

@@ -32,6 +32,7 @@ Ops go through `serviceCall` (MessagePack envelope, camelCase keys) - see `webvi
 - `fastDocViewBlocks` `{ documentId, first: int, count: int }` -> `{ version: int, blockCount: int, blocks }`: `version` = how many changes the open copy had when they were read, `blockCount` = how many blocks it had then (the open reply, a save's summary and each edit's result carry it too; NOTES.md, "One fetch at a time"), `blocks` = array of `{ index: int, kind: string, html: string, notes: [{ kind: "footnote" | "endnote", number: int, label: string, html: string }] }`, in index order, clamped to the known blocks. `count` is at most 100.
 - `fastDocViewHeadings` `{ documentId }` -> array of `{ blockIndex: int, level: int, text: string }` (level 1 = top); the ones known so far while the index builds.
 - `fastDocViewWeights` `{ documentId }` -> bytes (MessagePack bin): Int32 little-endian per block, the estimated text length. Used only when the length equals `blockCount`.
+- `fastDocViewWatch` `{ documentId, seen }` -> `{ changed: bool, stamp }`: waits up to 20 seconds; true once another program changed the file (whole and readable) and nothing is unsaved here (`seen`: the `stamp` of a change told already, not told again). The page (useFastDocViewFileWatch.ts) asks again, and opens a changed file again.
 - `fastDocViewScan` `{ documentId, blocks: int, sectionsVersion: int }` -> `{ knownBlockCount: int, isIndexComplete: bool, footnoteCount: int, endnoteCount: int, sections, sectionsVersion: int }` (sections only when newer than the `sectionsVersion` the caller holds, so every view of a shared copy gets each change; the open reply carries `sectionsVersion` 1): builds up to `blocks` more of the index but stops after about 5 ms (Core `ScanTimeBudget`), so a block fetch never waits long for the document lock; renders and sends nothing else. Note counts grow with the index; the page updates its summary from every reply.
 - `fastDocViewSections` `{ documentId }` -> array of `{ firstBlockIndex: int, textWidthTwips: int }`: page text width per Word section (page width - margins - gutter), block order; the page sizes each block's column from it, scaled with zoom.
 - `fastDocViewBookmark` `{ documentId, name }` -> `{ blockIndex: int | null }`: the block of an internal link's target (`<a href="#bookmark-<escaped name>">`); the page jumps there windowed.
@@ -54,11 +55,10 @@ Ops go through `serviceCall` (MessagePack envelope, camelCase keys) - see `webvi
   - `fastDocViewSaveEdits` `{ documentId, overwrite }` -> `{ summary, changedOutside, cannotOverwrite, historyKept }`: the saved file opened
     again (`summary`, a new `documentId`), or `changedOutside` (nothing written: ask the user; `overwrite` writes over it, refused
     with `cannotOverwrite` when the references the body uses are gone); `historyKept`: undo goes on across the save (false: the old text it needs could not be kept, told to the user).
-  - `fastDocViewSelectionText` `{ documentId, block, offset, endBlock, endOffset }` -> the plain text of that range (copy / cut,
-    select-all included) as the page copy shapes it: one line per paragraph (edit offsets; hyperlink text and text boxes included),
+  - `fastDocViewSelectionCopy` `{ documentId, block, offset, endBlock, endOffset }` -> `{ text, html }`, that range for the clipboard (every copy / cut of the
+    text, select-all included). `text`: as the page copy shapes it: one line per paragraph (edit offsets; hyperlink text and text boxes included),
     table cells one per line, no trailing line end, blocks clamped; tables and field / tracked-deletion paragraphs whole.
-  - `fastDocViewSelectionHtml` (same args) -> the same range as clipboard HTML, written beside the text by copy / cut over
-    paragraphs: `h1`-`h6` for heading styles, `li` in nested `ul` / `ol` for list items, `p` else (alignment, direction), each run's
+    `html`: `h1`-`h6` for heading styles, `li` in nested `ul` / `ol` for list items, `p` else (alignment, direction), each run's
     direct formatting as an inline-styled `span`; read in batches of blocks.
   - `fastDocViewSaveEditsAsCopy` `{ documentId }` -> `{ path, textOnly }`: the rescue after `cannotOverwrite` - the held version written
     to a new file beside the original ("<name> (my version).docx", numbered when taken), the original untouched, the edits still held;

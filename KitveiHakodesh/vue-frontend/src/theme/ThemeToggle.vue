@@ -1,22 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import {
-  IconBrightnessHigh20Regular,
-  IconWeatherMoon20Regular,
-} from '@iconify-prerendered/vue-fluent'
+import { useDarkModeLook } from './darkModeLook'
 import { useThemeStore } from './themeStore'
 
 const store = useThemeStore()
-const isDark = computed(() => store.themePreset.includes('-dark'))
+const { icon, label } = useDarkModeLook()
 </script>
 
 <template>
-  <button
-    class="bar-btn"
-    :title="isDark ? $t('theme.toLight') : $t('theme.toDark')"
-    @click.stop="store.toggleDarkMode()"
-  >
-    <IconBrightnessHigh20Regular v-if="isDark" />
-    <IconWeatherMoon20Regular v-else />
+  <button class="bar-btn" :title="`${label} (Ctrl+Shift+L)`" @click.stop="store.cycleDarkMode()">
+    <component :is="icon" />
   </button>
 </template>

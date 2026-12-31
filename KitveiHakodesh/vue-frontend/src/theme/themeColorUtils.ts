@@ -36,6 +36,20 @@ export function mixHex(a: string, b: string, t: number): string {
   )
 }
 
+/** WCAG relative luminance of a hex color, 0 (black) to 1 (white). */
+function luminance(hex: string): number {
+  const { r, g, b } = hexToRgbObj(hex)
+  const lin = (x: number) => (x / 255 <= 0.04045 ? x / 255 / 12.92 : ((x / 255 + 0.055) / 1.055) ** 2.4)
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+/** WCAG contrast ratio of two hex colors, 1 (the same) to 21 (black on white). */
+export function contrastRatio(a: string, b: string): number {
+  const la = luminance(a)
+  const lb = luminance(b)
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+}
+
 export function isDarkColor(hex: string): boolean {
   const { r, g, b } = hexToRgbObj(hex)
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.5

@@ -50,6 +50,9 @@ public sealed class FastDocViewEditArgs
     public bool ContinuesUndoStep { get; set; }
     /// <summary>What it takes out ("text" / "replace") or formats ("format", "paragraph", "style", "createStyle", "updateStyle") was selected, not beside a caret: its undo selects it again, and so does a format's redo.</summary>
     public bool OfSelection { get; set; }
+    /// <summary>The blocks [ShownFirst, ShownEnd) the page shows, by the numbering before the edit: those of them it changed come back drawn (<see cref="FastDocViewEditResult.Drawn"/>). None: none do.</summary>
+    public int ShownFirst { get; set; }
+    public int ShownEnd { get; set; }
     /// <summary>With <see cref="OfSelection"/>: it was moved to its start, where its caret is. Over cells of a table a delete and Enter leave the caret there; an undo selects it again the same way round.</summary>
     public bool PointIsStart { get; set; }
     /// <summary>"replace": of a cut. Over every cell of a table it takes the table.</summary>
@@ -108,6 +111,12 @@ public sealed class FastDocViewEditArgs
     /// <summary>"format": Grow (+) / Shrink (-) Font steps; runs without their own size start from <see cref="GrowBaseHalfPoints"/>.</summary>
     public int? GrowSteps { get; set; }
     public int GrowBaseHalfPoints { get; set; } = 22;
+    /// <summary>"format" of what is pasted in a note: as <see cref="FastDocViewPastedRun.SetsApart"/>.</summary>
+    public bool SetsApart { get; set; }
+    public bool? BidiBold { get; set; }
+    public bool? BidiItalic { get; set; }
+    public int? BidiFontSizeHalfPoints { get; set; }
+    public string? BidiFontName { get; set; }
     /// <summary>
     /// "format": Word's "Clear character formatting" (Ctrl+Space) - every direct run property removed first
     /// (<see cref="DocxRunFormat.Clear"/>). "text": the new text has no direct run formatting (typed after Ctrl+Space at a caret).
@@ -146,6 +155,8 @@ public sealed class FastDocViewEditArgs
     public string? List { get; set; }
     /// <summary>"paragraph": this many characters at the first paragraph's start deleted in the same edit (a list marker typed as text, "1. ").</summary>
     public int DeleteTextStart { get; set; }
+    /// <summary>"paragraph": a button pressed: what the format gives is taken away where it is there already (<see cref="DocxParagraphFormat.Toggle"/>).</summary>
+    public string? Toggle { get; set; }
     public bool Descending { get; set; }
     /// <summary>"replaceMatches" (find / replace): what is found, as in <see cref="FastDocViewFindArgs"/>.</summary>
     public string? Query { get; set; }
@@ -255,8 +266,11 @@ public sealed class FastDocViewPastedStyle
     public string Name { get; set; } = "";
     /// <summary>Shown in Home > Styles (w:qFormat).</summary>
     public bool Gallery { get; set; }
+    /// <summary>Of the Latin letters; the Bidi ones: of the right-to-left ones.</summary>
     public bool? Bold { get; set; }
+    public bool? BidiBold { get; set; }
     public bool? Italic { get; set; }
+    public bool? BidiItalic { get; set; }
     public bool? Underline { get; set; }
     public string? Color { get; set; }
     public string? Shading { get; set; }
@@ -287,7 +301,21 @@ public sealed class FastDocViewPastedRun
     public string? Color { get; set; }
     public string? Highlight { get; set; }
     public int? FontSizeHalfPoints { get; set; }
+    public string? FontName { get; set; }
+    /// <summary>The Latin letters' and the right-to-left ones' apart (<see cref="DocxRunFormat.SetsApart"/>): the Bidi ones are the second set's.</summary>
+    public bool SetsApart { get; set; }
+    public bool? BidiBold { get; set; }
+    public bool? BidiItalic { get; set; }
+    public int? BidiFontSizeHalfPoints { get; set; }
+    public string? BidiFontName { get; set; }
     public bool ClearFormat { get; set; }
+
+    internal DocxRunFormat? Format =>
+        ClearFormat || SetsApart || Bold is not null || Italic is not null || Underline is not null || Color is not null || Highlight is not null || FontSizeHalfPoints is not null || FontName is not null
+            ? new DocxRunFormat(Bold, Italic, Underline, Color, Highlight, FontSizeHalfPoints, ClearFormat)
+            {
+                FontName = FontName, SetsApart = SetsApart, BidiBold = BidiBold, BidiItalic = BidiItalic, BidiFontSizeHalfPoints = BidiFontSizeHalfPoints, BidiFontName = BidiFontName,
+            } : null;
 }
 
 /// <summary>A note's plain text (one line per note paragraph) and its id, for the page's note editor.</summary>
@@ -637,6 +665,8 @@ public sealed class FastDocViewEditResult
     /// <summary>What an edit, an undo or a redo changed: the block ranges, in the order they were made, and which blocks outside them read otherwise
     /// (<see cref="DocxEditOutcome.Told"/>; VS Code tells an edit and its undo by the same events too, textModel.ts _applyUndo -> _doApplyEdits). Empty: nothing.</summary>
     public FastDocViewBlocksChange[] BlocksChanged { get; set; } = [];
+    /// <summary>The changed blocks the page shows (<see cref="FastDocViewEditArgs.ShownFirst"/>), as they are drawn now: it does not ask for them again. Null: none told.</summary>
+    public FastDocViewBlocks? Drawn { get; set; }
     /// <summary>Which headers and footers the sections show may be others now: the page asks for the sections again. No block is drawn otherwise.</summary>
     public bool HasOtherHeaders { get; set; }
     /// <summary>The headers and footers whose text changed (their ids), drawn again where they are shown; null: any may have.</summary>
@@ -815,7 +845,14 @@ public sealed class FastDocViewSaveCopyResult
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
-public sealed class FastDocViewSelectionTextArgs
+public sealed class FastDocViewSelectionCopy
+{
+    public string Text { get; set; } = "";
+    public string Html { get; set; } = "";
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewSelectionCopyArgs
 {
     public string DocumentId { get; set; } = "";
     public int Block { get; set; }
@@ -828,9 +865,25 @@ public sealed class FastDocViewSelectionTextArgs
     public int? EndPlacesBefore { get; set; }
     /// <summary>The range is one cell of a table, selected as a cell and not as its text.</summary>
     public bool IsCell { get; set; }
-    /// <summary>The text is for a cut, whose "replace" will have these offsets: refused where that edit would be. Null: a copy.</summary>
+    /// <summary>It is for a cut, whose "replace" will have these offsets: refused where that edit would be. Null: a copy.</summary>
     public int? CutOffset { get; set; }
     public int? CutEndOffset { get; set; }
+    /// <summary>The note, header or footer it is in, whose own paragraphs <see cref="Block"/> and <see cref="EndBlock"/> then are; null: the document's text.</summary>
+    public FastDocViewSelectionStory? Story { get; set; }
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewSelectionStory
+{
+    /// <summary>The note referenced <see cref="Ordinal"/>-th in block <see cref="Block"/>, <see cref="NoteId"/> and <see cref="NoteKind"/> as in <see cref="FastDocViewEditArgs"/>.</summary>
+    public int Block { get; set; }
+    public int Ordinal { get; set; }
+    public int NoteId { get; set; }
+    public string NoteKind { get; set; } = "";
+    /// <summary>A header's or footer's part (<see cref="FastDocViewHeaderFooterText.PartName"/>); null: it is a note.</summary>
+    public string? PartName { get; set; }
+    /// <summary>What the selected paragraphs' fields show (<see cref="DocxStorySelection.ShownFields"/>).</summary>
+    public string?[][]? ShownFields { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -1018,8 +1071,9 @@ public sealed partial class FastDocViewOpenDocuments
         {
             UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
             ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints,
+            SetsApart = args.SetsApart, BidiBold = args.BidiBold, BidiItalic = args.BidiItalic, BidiFontSizeHalfPoints = args.BidiFontSizeHalfPoints, BidiFontName = args.BidiFontName,
         },
-        args.ResetParagraphs, args.ToDocumentEnd) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart };
+        args.ResetParagraphs, args.ToDocumentEnd) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart, PlacesBefore = args.PlacesBefore, EndPlacesBefore = args.EndPlacesBefore };
 
     /// <summary>The end of an edit of whole paragraphs: int.MaxValue takes the last one whole, though the selection only comes to its start (an empty last line and Ctrl+A).</summary>
     private static int WholeEndOf(FastDocViewEditArgs args) => args.ToDocumentEnd ? int.MaxValue : args.EndOffset;
@@ -1030,8 +1084,8 @@ public sealed partial class FastDocViewOpenDocuments
         Alignment = args.Alignment, RightToLeft = args.RightToLeft, IndentStart = args.IndentStart, IndentEnd = args.IndentEnd,
         FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, ListItemsOnly = args.ListItemsOnly, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
         Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
-        DeleteTextStart = args.DeleteTextStart,
-    }, args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart };
+        DeleteTextStart = args.DeleteTextStart, Toggle = args.Toggle,
+    }, args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart, PlacesBefore = args.PlacesBefore, EndPlacesBefore = args.EndPlacesBefore };
 
     /// <summary>The live test's timing log (notebook-live.yml sets it): each edit's stages in the service, on the service's stderr.</summary>
     private static readonly bool LogsEditTimings = Environment.GetEnvironmentVariable("KH_EDIT_TIMINGS") == "1";
@@ -1046,12 +1100,12 @@ public sealed partial class FastDocViewOpenDocuments
         {
             int version = _versions.GetValueOrDefault(args.DocumentId);
             bool isChanged = args.Action is not ("flush" or "revert");
+            FastDocViewEditResult edited;
             try
             {
-                FastDocViewEditResult edited = edit(document);
+                edited = edit(document);
                 isChanged = args.Action switch { "flush" or "revert" => false, "start" => edited.Recovered, "undo" or "redo" => edited.BlocksChanged.Length > 0, _ => true };
                 edited.Version = isChanged ? version + 1 : version;
-                return edited;
             }
             catch (Exception exception) when (exception is DocxEditRefusedException or global::FastDocView.Docx.DocxPlaceOutsideParagraphException)
             {
@@ -1059,7 +1113,36 @@ public sealed partial class FastDocViewOpenDocuments
                 throw;
             }
             finally { if (isChanged) _versions[args.DocumentId] = version + 1; }
+            // the edit is made: its drawing failing is not told as the edit's failure (the page asks for the blocks, and is told of theirs)
+            try
+            {
+                if (isChanged && DrawnSpan(args, edited, document.BlockCount) is var (first, count) && count > 0) edited.Drawn = RenderBlocks(document, edited.Version, first, count);
+            }
+            catch (Exception exception) { HandledErrorLog.Report("Fast doc view: drawing the blocks of an edit that was made", exception); }
+            return edited;
         }, args.Action);
+
+    /// <summary>The span of the blocks <paramref name="edited"/> changed that the page shows. None when any block may look otherwise, or the page's numbers
+    /// can't be told after it (several changes that moved blocks): the page asks for what it shows then.</summary>
+    private static (int First, int Count) DrawnSpan(FastDocViewEditArgs args, FastDocViewEditResult edited, int blockCount)
+    {
+        FastDocViewBlocksChange[] changes = edited.BlocksChanged;
+        if (args.ShownEnd <= args.ShownFirst || changes.Length == 0 || Array.Exists(changes, one => one.IsWhole)) return default;
+        if (changes.Length > 1 && Array.Exists(changes, one => one.NewLast != one.OldLast)) return default;
+        int shownLast = Math.Min(blockCount, args.ShownEnd + Math.Max(0, changes[0].NewLast - changes[0].OldLast)) - 1, first = int.MaxValue, last = -1;
+        foreach (FastDocViewBlocksChange change in changes)
+        {
+            int[] pairs = change.ChangedBlocks ?? [change.First, change.NewLast];
+            for (int i = 0; i + 1 < pairs.Length; i += 2)
+            {
+                int from = Math.Max(pairs[i], args.ShownFirst), to = Math.Min(pairs[i + 1], shownLast);
+                if (to < from) continue;
+                first = Math.Min(first, from);
+                last = Math.Max(last, to);
+            }
+        }
+        return last < first ? default : (first, Math.Min(last - first + 1, MaxBlocksPerRequest));
+    }
 
     private FastDocViewEditResult ApplyEditActionCore(FastDocViewEditArgs args)
     {
@@ -1153,17 +1236,17 @@ public sealed partial class FastDocViewOpenDocuments
                     // found by its Word name (a localized Word gives built-in styles other ids); one of Word's own that the document
                     // has not is made as Word makes it, with the edit (FastDocView, DocxWindowedDocument.BuiltInStyles.cs)
                     string? styleName = Notebooks.NotebookTemplate.StyleName(args.StyleId);
-                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName, null, args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName, null, args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart, PlacesBefore = args.PlacesBefore, EndPlacesBefore = args.EndPlacesBefore });
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "createStyle":
                     outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphCreateStyle(args.EndBlock, NewStyleNameOf(args), args.Offset, WholeEndOf(args),
-                        PendingLookOf(args)) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
+                        PendingLookOf(args)) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart, PlacesBefore = args.PlacesBefore, EndPlacesBefore = args.EndPlacesBefore });
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "updateStyle":
                     outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, WholeEndOf(args),
-                        null, PendingLookOf(args)) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
+                        null, PendingLookOf(args)) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart, PlacesBefore = args.PlacesBefore, EndPlacesBefore = args.EndPlacesBefore });
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "renameStyle":
@@ -1466,7 +1549,9 @@ public sealed partial class FastDocViewOpenDocuments
     public FastDocViewEditHistory EditHistory(FastDocViewEditHistoryArgs args) =>
         Use(args.DocumentId, document =>
         {
-            (DocxEditStep[] undo, DocxEditStep[] redo) = Editable(document).EditSteps(MaxListedSteps);
+            DocxWindowedDocument docx = Editable(document);
+            docx.ThrowIfChangedOutsideUnedited();      // as every edit: the page opens the file again
+            (DocxEditStep[] undo, DocxEditStep[] redo) = docx.EditSteps(MaxListedSteps);
             return new FastDocViewEditHistory { Undo = Array.ConvertAll(undo, Listed), Redo = Array.ConvertAll(redo, Listed) };
 
             static FastDocViewEditStep Listed(DocxEditStep step) => new() { Kind = step.Kind.ToString(), Text = step.Text ?? "" };
@@ -1813,21 +1898,25 @@ public sealed partial class FastDocViewOpenDocuments
         }
     }
 
-    /// <summary>The plain text of a selection (copy / cut, select-all included): paragraphs joined by '\n', as edit offsets count it.</summary>
-    public string SelectionText(FastDocViewSelectionTextArgs args) =>
+    /// <summary>
+    /// A selection for the clipboard (copy / cut, select-all included): its plain text, paragraphs joined by '\n', as edit offsets count it, and its HTML
+    /// (<see cref="DocxWindowedDocument.SelectionHtml"/>: Word-like paragraphs, headings and lists, each run's formatting inline), read in windows of blocks.
+    /// </summary>
+    public FastDocViewSelectionCopy SelectionCopy(FastDocViewSelectionCopyArgs args) =>
         Refusable(() => Use(args.DocumentId, document =>
         {
             DocxWindowedDocument docx = Editable(document);
+            if (args.Story is { } story)
+            {
+                var selection = new DocxStorySelection(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.PlacesBefore, args.EndPlacesBefore, story.ShownFields);
+                (string text, string html) = story.PartName is { } part ? docx.HeaderFooterSelection(part, selection)
+                    : docx.NoteSelection(story.Block, story.Ordinal, (NoteKindOf(story.NoteKind), story.NoteId), selection);
+                return new FastDocViewSelectionCopy { Text = text, Html = html };
+            }
             if (args is { CutOffset: { } from, CutEndOffset: { } to }) docx.CheckDelete(args.Block, from, args.EndBlock, to, args.PlacesBefore, args.EndPlacesBefore);
-            return docx.SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.PlacesBefore, args.EndPlacesBefore, args.IsCell);
+            (string bodyText, string bodyHtml) = docx.SelectionCopy(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.PlacesBefore, args.EndPlacesBefore, args.IsCell);
+            return new FastDocViewSelectionCopy { Text = bodyText, Html = bodyHtml };
         }));
-
-    /// <summary>
-    /// The selection as clipboard HTML (copy / cut over paragraphs): Word-like paragraphs, headings and lists with each run's
-    /// formatting inline (<see cref="DocxWindowedDocument.SelectionHtml"/>), read in windows of blocks.
-    /// </summary>
-    public string SelectionHtml(FastDocViewSelectionTextArgs args) =>
-        Refusable(() => Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.PlacesBefore, args.EndPlacesBefore, args.IsCell)));
 
     /// <summary>
     /// What makes the document's paragraphs of a paste's. The styles it brings, for a document that lacks them: each definition once, with its first paragraph (the document has the style
@@ -1842,9 +1931,7 @@ public sealed partial class FastDocViewOpenDocuments
         string? DefinitionOf(string? id) => id is null || !defined.Add(id) ? null
             : brought.TryGetValue(id, out FastDocViewPastedStyle? look) ? Notebooks.PastedStyleDefinition.Of(Notebooks.NotebookTemplate.StyleName(id)!, look, docx.DefaultParagraphStyleId) : null;
         return paragraph => new DocxPastedParagraph(
-            Array.ConvertAll(paragraph.Runs, run => new DocxPastedRun(run.Text,
-                run.ClearFormat || run.Bold is not null || run.Italic is not null || run.Underline is not null || run.Color is not null || run.Highlight is not null || run.FontSizeHalfPoints is not null
-                    ? new DocxRunFormat(run.Bold, run.Italic, run.Underline, run.Color, run.Highlight, run.FontSizeHalfPoints, run.ClearFormat) : null)),
+            Array.ConvertAll(paragraph.Runs, run => new DocxPastedRun(run.Text, run.Format)),
             paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), DefinitionOf(paragraph.StyleId),
             paragraph.ListKind, paragraph.ListLevel);
     }

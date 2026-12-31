@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 namespace KitveiHakodeshService.Tests;
 
 /// <summary>
-/// A TOC path shown beside its book's title leaves out a root that only repeats the title (SeforimDbTitleRoot): the cases
+/// A TOC path shown beside its book's title has of its root only what it adds to the title (SeforimDbTitleRoot): the cases
 /// the page's TOC tree is tested with (titleRoot.test.ts), then each case as a book, through both path queries.
 /// Run: --title-root-selftest &lt;titleRoot.cases.json&gt;; with a seforim.db after it, lists instead every root of that
 /// library that differs from its title, and what the service does with it.
@@ -19,7 +19,7 @@ internal static class TitleRootCheck
 
         using var cases = JsonDocument.Parse(File.ReadAllText(casesFile));
         var books = cases.RootElement.EnumerateArray().Select(c =>
-            (Title: c.GetProperty("title").GetString()!, Root: c.GetProperty("root").GetString()!, Repeats: c.GetProperty("repeats").GetBoolean())).ToList();
+            (Title: c.GetProperty("title").GetString()!, Root: c.GetProperty("root").GetString()!, Added: c.GetProperty("added").GetString()!)).ToList();
         string folder = Path.Combine(AppContext.BaseDirectory, "test-work", "title-root-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
@@ -29,25 +29,30 @@ internal static class TitleRootCheck
             var queries = new SeforimDbQueries(file);
             for (int i = 0; i < books.Count; i++)
             {
-                var (title, root, repeats) = books[i];
-                Check(SeforimDbTitleRoot.RepeatsTitle(title, root) == repeats, $"{title} / {root}: repeats should be {repeats}");
+                var (title, root, added) = books[i];
+                string got = SeforimDbTitleRoot.AddedToTitle(title, root);
+                Check(got == added, $"{title} / {root}: added '{got}', should be '{added}'");
                 // Lines of the book: under the root itself, under chapter 1 section 1, under chapter 1 section 2.
                 int rootLine = i * 3 + 1;
-                string before = repeats ? "" : root + " ";
+                string before = added == "" ? "" : added + " ";
                 var paths = SeforimDbQueries.TocPathOfLines(queries.GetTocPathsForLines([rootLine, rootLine + 1]));
-                Check(paths.GetValueOrDefault(rootLine) == (repeats ? null : root), $"{title} / {root}: path of a line under the root");
+                Check(paths.GetValueOrDefault(rootLine) == (added == "" ? null : added), $"{title} / {root}: path of a line under the root");
                 Check(paths.GetValueOrDefault(rootLine + 1) == before + "c1 s1", $"{title} / {root}: path of a line");
                 var range = queries.GetEnclosingTocPathForLineRanges([new(7, rootLine + 1, rootLine + 2), new(8, rootLine, rootLine + 2)]);
                 Check(range.Single(r => r.GroupKey == 7).TocPath == before + "c1", $"{title} / {root}: path of a range");
-                Check(range.SingleOrDefault(r => r.GroupKey == 8)?.TocPath == (repeats ? null : root), $"{title} / {root}: path of a range under the root");
+                Check(range.SingleOrDefault(r => r.GroupKey == 8)?.TocPath == (added == "" ? null : added), $"{title} / {root}: path of a range under the root");
             }
+            // The book's name once more under a root that is left out; a siman number written like it is not that.
+            Check(SeforimDbTitleRoot.PathBesideTitle("ספר עטרת מנחם", "עטרת מנחם", "s1", "עטרת מנחם") == "s1", "the name again under the root");
+            Check(SeforimDbTitleRoot.PathBesideTitle("עטרת מנחם", "עטרת מנחם", null, "עטרת מנחם") == null, "nothing but the name");
+            Check(SeforimDbTitleRoot.PathBesideTitle("רי\"ף", "רף", "s1", "שו״ת הרי״ף") == "רף s1", "a siman number like the name");
         }
         finally { SqliteConnection.ClearAllPools(); Directory.Delete(folder, recursive: true); }
         Console.WriteLine($"title root selftest: {(failures == 0 ? "PASS" : failures + " FAILED")}");
         return failures;
     }
 
-    private static void CreateLibrary(string file, List<(string Title, string Root, bool Repeats)> books)
+    private static void CreateLibrary(string file, List<(string Title, string Root, string Added)> books)
     {
         using var connection = new SqliteConnection("Data Source=" + file);
         connection.Open();
@@ -90,17 +95,17 @@ internal static class TitleRootCheck
         using var command = connection.CreateCommand();
         command.CommandText = @"SELECT b.id, b.title, tt.text FROM tocEntry te JOIN tocText tt ON tt.id = te.textId JOIN book b ON b.id = te.bookId
                                 WHERE te.parentId IS NULL ORDER BY b.id, te.id";
-        int same = 0, leftOut = 0, kept = 0;
+        int same = 0, leftOut = 0, shortened = 0, kept = 0;
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
             string title = reader.GetString(1), root = reader.GetString(2);
             if (title == root) { same++; continue; }
-            bool repeats = SeforimDbTitleRoot.RepeatsTitle(title, root);
-            if (repeats) leftOut++; else kept++;
-            Console.WriteLine($"{(repeats ? "LEFT-OUT" : "KEPT")} | {reader.GetInt32(0)} | {title} | {root}");
+            string added = SeforimDbTitleRoot.AddedToTitle(title, root);
+            if (added == "") leftOut++; else if (added != root) shortened++; else kept++;
+            Console.WriteLine($"{(added == "" ? "LEFT-OUT" : added != root ? "SHORT" : "KEPT")} | {reader.GetInt32(0)} | {title} | {root} | {added}");
         }
-        Console.WriteLine($"roots: {same} same as the title, {leftOut} written differently and left out, {kept} kept");
+        Console.WriteLine($"roots: {same} same as the title, {leftOut} written differently and left out, {shortened} shortened to what they add, {kept} kept");
         return 0;
     }
 }

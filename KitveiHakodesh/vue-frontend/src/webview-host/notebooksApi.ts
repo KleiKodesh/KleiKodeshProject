@@ -3,7 +3,8 @@
  * FastDocViewOpenDocuments.Editing + NotebookFiles; one Dispatcher case per op).
  */
 import { ServiceError, serviceCall, typedServiceError } from './serviceClient'
-import type { FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
+import { clickedWindow } from './serviceReplyBuffer'
+import type { FastDocViewBlocks, FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
 
 export interface NotebookFile {
   path: string
@@ -53,6 +54,8 @@ export interface FastDocViewEditResult {
   replaced?: number
   /** What the edit, undo or redo changed: the block ranges, in the order they were made, and what else reads otherwise (empty: nothing) */
   blocksChanged?: FastDocViewBlocksChange[]
+  /** The changed blocks among those the page said it shows, as they are drawn now: not asked for again */
+  drawn?: FastDocViewBlocks | null
   /** Which headers and footers the sections show may be others now: the sections are read again, no block is drawn otherwise */
   hasOtherHeaders?: boolean
   /** The headers and footers whose text changed (their ids), drawn again where they are shown; null: any may have */
@@ -180,20 +183,20 @@ export type FastDocViewEditAction =
    * Formatting" (the paragraphs the range touches reset to Normal too); toDocumentEnd: the selection goes on to the document's end
    * (Ctrl+A, Ctrl+Shift+End), its last paragraph mark included
    */
-  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean } & FastDocViewRunFormat & FastDocViewEditPlaces)
   /** paragraph style on paragraphs block..endBlock (in a table: its cell paragraphs from offset to endOffset); styleId null = Normal */
   /** styleId: a notebook style id (Normal, Heading1-6: added when missing) or a document style's Word name (Home > Styles' gallery) */
-  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleId: FastDocViewParagraphStyleId | string | null }
+  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleId: FastDocViewParagraphStyleId | string | null } & FastDocViewEditPlaces
   /** Home > Styles > Create a Style: a paragraph style `styleName` with the look of the text at `offset`, put on paragraphs block..endBlock, one undo step */
   /** the run format fields: a format pending at the caret, part of the look */
-  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat & FastDocViewEditPlaces)
   /** a style's right-click menu > Update to Match Selection: the style gets the look of the text at `offset` (and goes on block..endBlock); styleId as in 'style' */
-  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat & FastDocViewEditPlaces)
   /** the user's own style (by its id) renamed / deleted, its paragraphs then in the default style; `block`: where the caret is */
   | { action: 'renameStyle'; block: number; styleId: string; styleName: string }
   | { action: 'deleteStyle'; block: number; styleId: string }
   /** Home > Paragraph / the Paragraph dialog: paragraph properties on paragraphs block..endBlock (a field left out is not touched), one undo step */
-  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean } & FastDocViewParagraphFormat)
+  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean } & FastDocViewParagraphFormat & FastDocViewEditPlaces)
   /** Home > Sort: paragraphs block..endBlock in order of their text, one undo step */
   | { action: 'sortParagraphs'; block: number; endBlock: number; descending?: boolean }
   /**
@@ -309,9 +312,18 @@ export async function fastDocViewNoteProperties(documentId: string): Promise<Fas
 }
 
 /** A rich paste's run: its text and formatting (clearFormat: the formatting of the text it joins dropped first). */
-export interface FastDocViewPastedRun extends FastDocViewRunFormat {
+export interface FastDocViewPastedRun extends FastDocViewRunFormat, FastDocViewSetsApart {
   text: string
   clearFormat?: boolean
+}
+
+export interface FastDocViewSetsApart {
+  /** The Latin letters' formatting and the right-to-left ones' differ (Word keeps both for every run): bold, italic, size and font are then the Latin set's alone, the bidi ones the other's. */
+  setsApart?: boolean
+  bidiBold?: boolean
+  bidiItalic?: boolean
+  bidiFontSizeHalfPoints?: number
+  bidiFontName?: string
 }
 
 /**
@@ -347,8 +359,11 @@ export interface FastDocViewPastedStyle {
   name: string
   /** Shown in Home > Styles. */
   gallery: boolean
+  /** Of the Latin letters, the bidi ones of the right-to-left ones. */
   bold?: boolean
+  bidiBold?: boolean
   italic?: boolean
+  bidiItalic?: boolean
   underline?: boolean
   color?: string
   shading?: string
@@ -398,7 +413,8 @@ export type FastDocViewParagraphStyleId = 'Normal' | 'Heading1' | 'Heading2' | '
  * list: 'none', 'bullet:<char>', 'number:<ST_NumberFormat>:<lvlText>' ('continue:' before it joins any number list above), 'multilevel:decimal|outline|hebrew'.
  */
 export interface FastDocViewParagraphFormat {
-  alignment?: 'left' | 'center' | 'right' | 'both' | ''
+  /** 'visualLeft', 'visualRight': the side seen; the service makes it logical by the first paragraph's direction. */
+  alignment?: 'left' | 'center' | 'right' | 'both' | 'visualLeft' | 'visualRight' | ''
   rightToLeft?: boolean
   indentStart?: number
   indentEnd?: number
@@ -415,6 +431,8 @@ export interface FastDocViewParagraphFormat {
   list?: string
   /** This many characters at the first paragraph's start deleted in the same edit (a list marker typed as text). */
   deleteTextStart?: number
+  /** A button pressed: what the format gives is taken away where it is there already, which the service reads in the edit (DocxParagraphFormat.Toggle). */
+  toggle?: 'bullet' | 'number' | 'list' | 'borders' | 'spaceBefore' | 'spaceAfter'
 }
 
 /** A paragraph's resolved look (style + its own properties), twips; alignment logical as FastDocViewParagraphFormat's. */
@@ -538,11 +556,12 @@ export async function fastDocViewStopReplace(stopId: string): Promise<void> {
   stoppedReplaces.add(stopId)
   await fastDocViewStop(stopId)
 }
-export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction): Promise<FastDocViewEditResult> {
+/** `shown`: the blocks [first, end) the page shows, by its numbers before the edit: those the edit changes come back drawn. */
+export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction, shown?: readonly [number, number] | null): Promise<FastDocViewEditResult> {
   const stopId = edit.action === 'replacePlain' ? edit.stopId : undefined
   try {
     if (stopId && stoppedReplaces.has(stopId)) await fastDocViewStop(stopId)      // told again just ahead of it: refused as stopped
-    return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit }))!
+    return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit, ...(shown ? { shownFirst: shown[0], shownEnd: shown[1] } : {}) }, undefined, { frameOf: clickedWindow() }))!
   } finally { if (stopId) stoppedReplaces.delete(stopId) }
 }
 
@@ -650,26 +669,25 @@ export async function fastDocViewSaveEdits(documentId: string, overwrite = false
 /**
  * Which of what the offsets do not count (a picture, a link holding a field's code) the range takes at its ends: FastDocViewEditPlaces (the end not told: only
  * at the paragraph's end).
- * `cutOffset`, `cutEndOffset`: the text is asked for a cut, whose "replace" will have these offsets: refused where the edit would be, nothing is edited.
+ * `cutOffset`, `cutEndOffset`: it is asked for a cut, whose "replace" will have these offsets: refused where the edit would be, nothing is edited.
  */
-export interface FastDocViewSelectionSides extends FastDocViewEditPlaces { cutOffset?: number; cutEndOffset?: number; /** The range is one cell of a table, selected as a cell. */ isCell?: boolean }
+export interface FastDocViewSelectionSides extends FastDocViewEditPlaces { cutOffset?: number; cutEndOffset?: number; /** The range is one cell of a table, selected as a cell. */ isCell?: boolean; story?: FastDocViewSelectionStory }
 /** In a "replace": `offset`, the document's start with all that stands there; `endOffset`, its end (the service's DocxParagraphReplaceRange.DocumentEdge). */
 export const FAST_DOC_VIEW_DOCUMENT_EDGE = -1
 
-/** The range [block offset, endBlock endOffset) as clipboard HTML (Word-like paragraphs, headings, lists, run formatting inline). */
-export async function fastDocViewSelectionHtml(documentId: string, block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
-  return (await serviceCall<string>('fastDocViewSelectionHtml', { documentId, block, offset, endBlock, endOffset, ...sides })) ?? ''
-}
+export interface FastDocViewSelectionCopy { text: string; html: string }
+/** The note (referenced `ordinal`-th in block `block`), header or footer (`partName`) a selection is in, whose own paragraphs its blocks then are; `shownFields`: what each one's fields that are one character show. */
+export type FastDocViewSelectionStory = ({ block: number; ordinal: number; noteId: number; noteKind: FastDocViewNoteKind } | { partName: string }) & { shownFields?: string[][] }
 
 /**
- * The plain text from `offset` of `block` to `endOffset` of `endBlock` (copy / cut, select-all included), shaped as the
+ * The range for the clipboard (copy / cut, select-all included): `html`, Word-like paragraphs, headings, lists, run formatting inline; `text`, the plain text from `offset` of `block` to `endOffset` of `endBlock`, shaped as the
  * page copy: one line per paragraph, counted as edit offsets count them, hyperlink / content control text where it sits,
  * a text box's paragraphs after their paragraph; no trailing line end, out-of-range blocks clamped. A table, or a
  * paragraph the editor does not model (a field, a tracked deletion), gives all its paragraphs whole: offsets are not
  * applied inside it (a selection starting or ending there takes all of that block).
  */
-export async function fastDocViewSelectionText(documentId: string, block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
-  return (await serviceCall<string>('fastDocViewSelectionText', { documentId, block, offset, endBlock, endOffset, ...sides })) ?? ''
+export async function fastDocViewSelectionCopy(documentId: string, block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<FastDocViewSelectionCopy> {
+  return (await serviceCall<FastDocViewSelectionCopy>('fastDocViewSelectionCopy', { documentId, block, offset, endBlock, endOffset, ...sides })) ?? { text: '', html: '' }
 }
 
 export interface FastDocViewSaveCopyResult {

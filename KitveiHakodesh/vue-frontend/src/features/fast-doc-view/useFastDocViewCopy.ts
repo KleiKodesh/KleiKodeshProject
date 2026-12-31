@@ -32,6 +32,7 @@ export interface FastDocViewCopyOptions {
  * In the Pages view every copy of the text is made here, from the drawing without what the pages add to it (fastDocViewSelectedDrawing.ts).
  * Any other selection that is whole in the DOM keeps the browser's own copy (its formatting stays). Nothing is held between
  * copies: the blocks are read when the copy happens and only the text going onto the clipboard is in memory.
+ * In a document being edited the copy of its text is the editor's, before this one (useFastDocViewEditor.ts onCopyOrCut).
  * The write of blocks read from the service is asynchronous (the clipboard API, inside the key press's activation window); a failure shows a message.
  */
 export function useFastDocViewCopy(options: FastDocViewCopyOptions) {

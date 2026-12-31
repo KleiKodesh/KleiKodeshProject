@@ -55,6 +55,8 @@ export interface BookViewTextInteractionsOptions {
   activeVersionId: () => number | null
   /** A line's HTML as drawn (the renderer's): the copy's formatted text. */
   renderedLineContent: (raw: string, lineIndex: number, lineId: number) => string
+  /** The seif label shown before a line, if any; `contentAt`: the text of the lines around it (seifLabel.ts). */
+  seifLabel?: (lineIndex: number, contentAt: (index: number) => string | null | undefined) => string | undefined
   /** Changes when the text is replaced under the same lines (a version swap): drops the kept selection ends. */
   selectionKey: () => string
   cleanTextFlags: () => number
@@ -249,6 +251,7 @@ export function useBookViewTextInteractions(o: BookViewTextInteractionsOptions) 
     currentTocPath: o.currentTocPath,
     getNoteById,
     getRenderedLineContent: o.renderedLineContent,
+    seifLabel: o.seifLabel,
     cleanTextFlags: o.cleanTextFlags,
     isCommentary: o.isCommentary,
     onHighlight,

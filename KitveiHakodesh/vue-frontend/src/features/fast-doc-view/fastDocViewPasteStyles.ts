@@ -58,11 +58,19 @@ function halfPointsOf(css: string | null): number | undefined {
   const twips = twipsOf(css)
   return twips === undefined || twips < 20 ? undefined : Math.round(twips / 10)
 }
-/** The first family named; a generic one is none. */
-function familyOf(css: string | null): string | undefined {
-  const family = nameOf(css?.split(',')[0] ?? '')
-  return family && !/^(serif|sans-serif|monospace|cursive|fantasy|inherit)$/i.test(family) ? family : undefined
+const NO_FONT = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|fangsong|system-ui|ui-[\w-]+|-apple-system|BlinkMacSystemFont|inherit|initial|unset|revert|revert-layer|var\(.*)$/i
+/** Word's longest font name (ST_String of w:rFonts). */
+const LONGEST_FONT = 31
+/** The first font a list of families names: no generic one, none too long for Word. Word takes the first it has installed (scripts/word-font-said-once-probe.ps1, run); the page does not know which those are. */
+export function familyOf(css: string | null): string | undefined {
+  for (const one of css?.match(/"[^"]*"|'[^']*'|[^,]+/g) ?? []) {
+    const family = nameOf(one)
+    if (family && family.length <= LONGEST_FONT && !NO_FONT.test(family)) return family
+  }
+  return undefined
 }
+export const isBold = (weight: string | null): boolean | undefined => weight ? /^bold/i.test(weight) || Number(weight) >= 600 : undefined
+export const isItalic = (slant: string | null): boolean | undefined => slant ? /^(italic|oblique)/i.test(slant) : undefined
 /** One side of the margins: its own declaration, else the shorthand's (top right bottom left). */
 function margin(css: string, side: 'top' | 'right' | 'bottom' | 'left'): number | undefined {
   const own = twipsOf(declaration(css, `margin-${side}`))
@@ -78,10 +86,11 @@ type Look = Omit<FastDocViewPastedStyle, 'name' | 'gallery'>
 function lookOfRule(css: string, colorOf: (css: string) => string | null): Look {
   const rtl = /rtl/i.test(declaration(css, 'direction') ?? '')
   const look: Look = {}
-  const weight = declaration(css, 'font-weight')
-  if (weight) look.bold = /^bold/i.test(weight) || Number(weight) >= 600
-  const slant = declaration(css, 'font-style')
-  if (slant) look.italic = /^(italic|oblique)/i.test(slant)
+  const bold = isBold(declaration(css, 'font-weight')), italic = isItalic(declaration(css, 'font-style'))
+  look.bold = isBold(declaration(css, 'mso-ansi-font-weight')) ?? bold
+  look.bidiBold = isBold(declaration(css, 'mso-bidi-font-weight')) ?? bold
+  look.italic = isItalic(declaration(css, 'mso-ansi-font-style')) ?? italic
+  look.bidiItalic = isItalic(declaration(css, 'mso-bidi-font-style')) ?? italic
   const decoration = declaration(css, 'text-decoration')
   if (decoration) look.underline = /underline/i.test(decoration)
   const color = declaration(css, 'color')

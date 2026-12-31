@@ -20,7 +20,10 @@ const sidesOf = ({ places, within }: { places?: number; within?: number }) => ({
 const toPlace = (at: NotePlace): Place => ({ ...sidesOf(at), block: -1 - at.paragraph, offset: at.offset })
 const toNote = (at: Place): NotePlace => ({ ...sidesOf(at), paragraph: noteParagraphOf(at.block), offset: at.offset })
 
-export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField | null) {
+export function withNoteTyping(editor: Editor, typedIn: () => FastDocViewNoteField | null) {
+  /** A command of the text runs in its turn: it acts on the text, whatever is typed in by then (VS Code: a command runs on the editor its key went to, editorExtensions.ts EditorCommand.runEditorCommand). */
+  let isOfText = false
+  const note = () => isOfText ? null : typedIn()
   const refused = () => showToast(t('notebooks.cannotEditHere'))
   const isOfNote = (target: Target) => !!target?.places && target.places[0].block < 0
   /** A command on `target`: the note's way, or the body's. A target taken in a note closed since does nothing. */
@@ -41,6 +44,14 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
   return {
     ...editor,
     captureFormatTarget: target,
+    commandInTurn: (command: () => void) => {
+      if (note()) { command(); return }
+      editor.commandInTurn(() => {
+        const was = isOfText
+        isOfText = true
+        try { command() } finally { isOfText = was }
+      })
+    },
     selectionOrCaret: () => note() ? target() : editor.selectionOrCaret(),
     selectionTo: (back: NonNullable<Target>) => on(back, (field, range) => field.focus(range), () => editor.selectionTo(back)),
     placeToLookAt: (place: Place) => place.block < 0 ? Promise.resolve(place) : editor.placeToLookAt(place),
@@ -53,8 +64,8 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
       on(to, (field, range) => field.applyRunFormat(range, format), () => editor.applyRunFormat(to, format)),
     clearFormatting: (to: Target, resetParagraphs: boolean) =>
       on(to, (field, range) => field.clearFormatting(range, resetParagraphs), () => editor.clearFormatting(to, resetParagraphs)),
-    applyParagraphFormat: (to: Target, format: Parameters<Editor['applyParagraphFormat']>[1]) =>
-      on(to, (field, range) => field.applyParagraphFormat(range, typeof format === 'function' ? (start) => format(toPlace(start)) : format), () => editor.applyParagraphFormat(to, format)),
+    applyParagraphFormat: (to: Target, ...[format, drawnAs]: Parameters<Editor['applyParagraphFormat']> extends [unknown, ...infer Rest] ? Rest : never) =>
+      on(to, (field, range) => field.applyParagraphFormat(range, format), () => editor.applyParagraphFormat(to, format, drawnAs)),
     // not in a note: a style, a sort, a table, another note
     applyParagraphStyle: (...edit: Parameters<Editor['applyParagraphStyle']>) => on(edit[0], refused, () => editor.applyParagraphStyle(...edit)),
     createParagraphStyle: (...edit: Parameters<Editor['createParagraphStyle']>) => on(edit[0], refused, () => editor.createParagraphStyle(...edit)),
@@ -80,8 +91,8 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
       if (field) void field.paste(field.selection(), pastedTextLines(text))
       else editor.pasteText(text)
     },
-    cutSelection: () => { const field = note(); if (field) field.cut(); else editor.cutSelection() },
-    copySelection: () => note() ? Promise.resolve(null) : editor.copySelection(),
+    cutSelection: () => { const field = note(); if (field) void field.cut(); else editor.cutSelection() },
+    copySelection: () => note()?.copy() ?? editor.copySelection(),
     selectAll: () => { const field = note(); if (field) field.selectAll(); else editor.selectAll() },
     undo: () => { const field = note(); if (field) field.undo(false); else editor.undo() },
     undoInTurn: (redo: boolean, steps = 1) => { const field = note(); if (field) field.undo(redo, steps); else editor.undoInTurn(redo, steps) },

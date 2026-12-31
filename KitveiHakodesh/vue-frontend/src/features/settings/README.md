@@ -22,6 +22,8 @@ The section components are independent — each imports the stores it needs dire
 
 **SettingsPageAdvancedSection.vue** — HebrewBooks local folder, database path, and file-search excluded folders. Every control here is backed by a Windows registry value or an on-disk file shared with the hosted app, never by localStorage — so the setting is the same one in dev and hosted. Hosted mode routes through the C# bridge; dev routes through the KitveiHakodesh service, which reads and writes the identical registry values. Branch on `isDev` (`typeof window.__webviewAction !== 'function'`), never on `isHosted` — `isHosted` is TRUE in dev and will silently disable working controls.
 
+**SettingsFolderIndexImportRow.vue** — in the search index section: copies a UserSpace / HebrewBooks folder index from another installation or computer (Core `UserSpaceFolderIndexes.ImportAsync`), with the dialog that lists the indexes found and asks which folder here holds the same files.
+
 **SettingsPageResetSection.vue** — the four reset actions (settings, search index, document locator index, full app reset) with their `ConfirmDialog`. Completely self-contained — no props.
 
 **SettingsPageKeyboardShortcutsSection.vue** — keyboard shortcuts reference grid. No script, no reactivity.
@@ -34,6 +36,8 @@ The section components are independent — each imports the stores it needs dire
 **SliderSetting.vue** — labeled slider for numeric settings.
 
 **ToggleGroup.vue** — mutually exclusive toggle buttons for enum-style settings.
+
+**ThemeTextBrightnessSlider.vue** — how bright the text of dark themes is; shown only while a dark theme is on.
 
 **ThemePicker.vue** — theme preset selector with color swatches grouped by family × light/dark.
 

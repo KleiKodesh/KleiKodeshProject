@@ -7,6 +7,7 @@ vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 import { t as i18n } from '@/i18n'
 import { showToast } from '@/composables/useToast'
 import { FAST_DOC_VIEW_DOCUMENT_EDGE } from '@/webview-host/notebooksApi'
+import { installTestClipboard } from './testClipboard'
 import type { FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
 import { textChangeBetween, madeAs, replacedBy, textChangeOf, type FastDocViewReplacedRange } from './fastDocViewTextChange'
@@ -19,7 +20,7 @@ Range.prototype.getClientRects = () => [] as unknown as DOMRectList
 type Edit = { action: string; block: number; offset: number; length: number; text: string; lines: string[]; endBlock: number; endOffset: number }
 
 let stop: (() => void) | null = null
-beforeEach(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } }) })
+beforeEach(() => { installTestClipboard() })
 afterEach(() => { stop?.(); stop = null })
 
 function random(seed: number): (below: number) => number {
@@ -370,14 +371,14 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
   })
   const session = {
     filePath: 'x.docx', edit,
-    drawLocally: vi.fn((_first: number, _was: number, now: [number, string][]) => { drawnStructures++; known.clear(); for (const [block, text] of now) known.set(block, text) }),
+    drawLocally: vi.fn((_first: number, _was: number, _now: number, now: [number, string][]) => { drawnStructures++; known.clear(); for (const [block, text] of now) known.set(block, text) }),
     paragraphText: vi.fn((block: number): Promise<string> => {
       if (known.has(block)) return Promise.resolve(known.get(block)!)
       const before = editsGiven
       return enqueue(() => { const text = textOf(file[block]!); if (editsGiven === before) known.set(block, text); return text })
     }),
     knownText: (block: number) => known.get(block),
-    save: vi.fn(), reloadAll: vi.fn(async () => { throw new Error('drawn whole') }), selectionText: vi.fn(async () => ''), noteText: vi.fn(),
+    save: vi.fn(), reloadAll: vi.fn(async () => { throw new Error('drawn whole') }), selectionCopy: vi.fn(async () => ({ text: '', html: '' })), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: (editor: FastDocViewEditorHooks) => { hooks = editor },
     inputsWait: (areWaiting: boolean) => { state.saysInputsWait = areWaiting },
   }
@@ -426,7 +427,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
     // the browser types it
     const { startContainer, startOffset, endOffset, collapsed } = getSelection()!.getRangeAt(0), node = startContainer as Text
     const letters = rowLetters.get(node.parentElement!.closest('[data-index]')!)!
-    if (!typed && type !== 'deleteContentBackward' && type !== 'deleteByCut') throw new Error(`the browser's ${type}`)
+    if (!typed && type !== 'deleteContentBackward') throw new Error(`the browser's ${type}`)
     const from = typed || !collapsed ? startOffset : startOffset - 1
     node.replaceData(from, endOffset - from, typed?.char ?? '')
     letters.splice(from, endOffset - from, ...(typed ? [typed] : []))
@@ -542,8 +543,8 @@ async function play(seed: number, acts: Act[], withSaves = false) {
         told.push('cut')
         if (!model.isOverLetters) emptyCuts++
         model.cut()
-        // (one the editor leaves to the browser comes as its delete)
-        if (t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))) t.send('deleteByCut')
+        t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
+        if (row.textContent!.length === letters.length - (to - from)) letters.splice(from, to - from)      // (drawn at the press: the row's letters with it)
       }
     }
     // (counted as unsaved from the press on: a close in this very moment asks, useNotebookDocument.ts inputsWait)
@@ -742,7 +743,7 @@ describe('the row does not show an edit yet', () => {
     return t
   }
 
-  it.each(['deleteContentBackward', 'deleteContentForward', 'deleteWordBackward', 'deleteWordForward', 'deleteByCut'])('%s over letters taken out already: nothing, the next one beside them', async (type) => {
+  it.each(['deleteContentBackward', 'deleteContentForward', 'deleteWordBackward', 'deleteWordForward'])('%s over letters taken out already: nothing, the next one beside them', async (type) => {
     for (const isUndone of [false, true]) {
       const t = await deleted(isUndone)
       t.select(2, 4, 2)
@@ -974,6 +975,33 @@ describe('the row does not show an edit yet', () => {
     t.send('insertText', { char: 'Y', isDeleted: false })
     await idle(t)
     expect(t.file()).toEqual(['Yz', 'z', 'abef'])
+  })
+
+  it.each([['ArrowLeft', 'ltr', ['Yz', 'z', 'abef']], ['ArrowRight', 'ltr', ['z', 'z', 'abefY']], ['ArrowLeft', 'rtl', ['z', 'z', 'abefY']], ['ArrowRight', 'rtl', ['Yz', 'z', 'abef']]] as const)('%s after Select All, %s text, and a letter at once: at that side of the document', async (key, direction, file) => {
+    const t = await deleted()
+    t.state.mountsRows = true
+    t.refresh()
+    await idle(t)
+    t.host.style.direction = direction
+    t.editor.selectAll()
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }))
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    await idle(t)
+    expect(t.file()).toEqual(file)
+  })
+
+  it.each([['ArrowLeft', 'rtl', 'ltr', ['Yz', 'z', 'abef']], ['ArrowRight', 'rtl', 'ltr', ['z', 'z', 'abefY']], ['ArrowLeft', 'ltr', 'rtl', ['z', 'z', 'abefY']]] as const)('%s after Select All, the first paragraph %s and the last %s: by the last one, where the caret is', async (key, first, last, file) => {
+    const t = await deleted()
+    t.state.mountsRows = true
+    t.refresh()
+    await idle(t)
+    t.host.style.direction = first
+    t.rootOf(2)!.style.direction = last
+    t.editor.selectAll()
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }))
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    await idle(t)
+    expect(t.file()).toEqual(file)
   })
 
   it('it never shows it: the next key is refused, and told why', async () => {

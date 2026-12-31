@@ -630,6 +630,22 @@ describe('useVsCodeFind', () => {
     expect(find.error.value).toMatch(/group/i)
   })
 
+  it('replace on a listed match: the edit is made with nothing searched before it; a text made from the match is looked for', async () => {
+    for (const [isRegex, replaceText, finds, wanted] of [[false, 'x', 0, 'x ab'], [true, 'x', 0, 'x ab'], [true, '$1', 1, 'a ab']] as const) {
+      const { find, doc, type, idle, errors } = setup(['ab ab'], { plain: true })
+      find.isRegex.value = isRegex
+      await type(isRegex ? '(a)b' : 'ab')
+      expect(doc.selection).toEqual(range(0, 0, 2))
+      find.replaceText.value = replaceText
+      const before = doc.plainFinds + doc.reads
+      let atEdit = -1
+      doc.onReplace = async () => { atEdit = doc.plainFinds + doc.reads }
+      await find.replaceOne()
+      await idle()
+      expect([errors, atEdit - before, doc.blocks]).toEqual([[], finds, [wanted]])
+    }
+  })
+
   it('replace: first selects, then replaces the selected match and goes on to the next', async () => {
     const { find, doc, type, caret } = setup(['one one', 'one'])
     await type('one')

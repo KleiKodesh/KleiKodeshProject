@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using KitveiHakodesh.Core.SeforimDb;
 using KitveiHakodesh.Core.SeforimDbCatalog;
 using Microsoft.Data.Sqlite;
 
@@ -12,7 +13,12 @@ namespace KitveiHakodeshService.Tests;
 ///   T1  every TOC entry:       query = title + leaf text          → hit #1 is that entry (book + line)
 ///   T2  every TOC entry:       query = title + whole path         → hit #1 is that entry
 ///
-///   --exhaustive out.tsv [--exh-levels N] [--exh-every K]
+///   R1  every root that is written differently than its title: query = the root's text → hit #1 is of that book
+///   R2  the first entry under such a root: query = the root's text + the entry's → hit #1 is that entry
+///   A1  every root of an alternative TOC: query = title + its text → that entry is among the first ten
+///   (R1, R2: the index leaves the book's name out of the root, but its words are still typed)
+///
+///   --exhaustive out.tsv [--exh-levels N] [--exh-every K] [--exh-kinds B,R1,A1,T1] (R1 runs R2 too, T1 runs T2)
 ///     N = deepest TOC level tested (default 2); level-0 TOC rows are the title itself and
 ///     are not indexed as entries. K = test every K-th entry at levels above 1 (default 1).
 ///
@@ -31,13 +37,20 @@ public static class ExhaustiveRecall
         return (i < 0 ? tocPath : tocPath.Substring(i + 3)).Trim();
     }
 
-    public static int Run(string dbPath, string indexPath, string outPath, int maxLevel, int every, int shard = 0, int shards = 1)
+    public static int Run(string dbPath, string indexPath, string outPath, int maxLevel, int every, int shard = 0, int shards = 1, string? kinds = null)
     {
         var index = new SeforimDbCatalogIndex(indexPath, dbPath);
-        if (!index.TryOpenActive()) { Console.Error.WriteLine("no index at " + indexPath); return 1; }
+        if (!index.TryOpenActive())
+        {
+            Directory.CreateDirectory(indexPath);
+            var build = Stopwatch.StartNew();
+            int docs = index.BuildAndSwitch(SeforimDbCatalogIndex.ComputeDbHash(dbPath));
+            Console.Error.WriteLine($"index built: {docs} documents in {build.Elapsed.TotalSeconds:F0}s; {index.LastBuildStages}");
+        }
 
         var books = new Dictionary<int, string>();
         var toc = new Dictionary<int, Toc>();
+        var altRoots = new List<(int Id, int BookId, string Text, int Line)>();
         using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Mode = SqliteOpenMode.ReadOnly }.ConnectionString))
         {
             conn.Open();
@@ -64,6 +77,13 @@ public static class ExhaustiveRecall
                         LineIndex = r.IsDBNull(5) ? -1 : r.GetInt32(5),
                     };
             }
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"SELECT e.id, s.bookId, tt.text, l.lineIndex FROM alt_toc_entry e JOIN alt_toc_structure s ON s.id = e.structureId
+                                    JOIN tocText tt ON tt.id = e.textId JOIN line l ON l.id = e.lineId WHERE e.parentId IS NULL ORDER BY e.id";
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) altRoots.Add((r.GetInt32(0), r.GetInt32(1), r.GetString(2), r.GetInt32(3)));
+            }
         }
 
         using var w = new StreamWriter(outPath);
@@ -72,6 +92,7 @@ public static class ExhaustiveRecall
         long queries = 0, failures = 0;
         var byKind = new Dictionary<string, (long Total, long Fail)>();
 
+        bool Wanted(string kind) => kinds is null || kinds.Split(',').Contains(kind);
         void Record(string kind, int bookId, int tocId, int level, List<CatalogTocHit> hits, Func<CatalogTocHit, bool> isExpected, int expectedLine)
         {
             queries++;
@@ -91,12 +112,28 @@ public static class ExhaustiveRecall
 
         // B: every book by its title.
         long seq = 0;
-        foreach (var (id, title) in books)
+        foreach (var (id, title) in Wanted("B") ? books : [])
         {
             if (string.IsNullOrWhiteSpace(title)) continue;
             if ((seq++ % shards) != shard) continue;
             var hits = index.Search(title);
             Record("B", id, 0, 0, hits, h => h.BookId == id && h.Level == 0, 0);
+        }
+
+        var firstUnder = toc.Values.Where(t => t.ParentId is not null && t.LineIndex >= 0).GroupBy(t => t.ParentId!.Value).ToDictionary(g => g.Key, g => g.First());
+        foreach (var root in toc.Values.Where(t => t.ParentId is null && Wanted("R1")))
+        {
+            if (!books.TryGetValue(root.BookId, out var title) || root.Text == title || SeforimDbTitleRoot.AddedToTitle(title, root.Text) == root.Text) continue;
+            if ((seq++ % shards) != shard) continue;
+            Record("R1", root.BookId, root.Id, root.Level, index.Search(root.Text), h => h.BookId == root.BookId, 0);
+            if (firstUnder.TryGetValue(root.Id, out var entry))
+                Record("R2", root.BookId, entry.Id, entry.Level, index.Search(root.Text + " " + entry.Text), h => h.BookId == root.BookId && h.LineIndex == entry.LineIndex, entry.LineIndex);
+        }
+        foreach (var (id, bookId, text, line) in Wanted("A1") ? altRoots : [])
+        {
+            if (!books.TryGetValue(bookId, out var title) || (seq++ % shards) != shard) continue;
+            var hits = index.Search(title + " " + text);
+            Record("A1", bookId, id, 0, hits, h => hits.IndexOf(h) < 10 && h.BookId == bookId && h.LineIndex == line, line);
         }
 
         // T1/T2: TOC entries at levels 1..maxLevel.
@@ -109,7 +146,12 @@ public static class ExhaustiveRecall
             {
                 if (cur.Level <= 0) continue;
                 bool isRoot = cur.ParentId is not { } rp || !toc.TryGetValue(rp, out var rpe) || rpe.Level <= 0;
-                if (isRoot && cur != t && SeforimDbCatalogTextNormalizer.IsTitleRepeat(title, cur.Text)) continue;
+                if (isRoot && cur != t)
+                {
+                    string added = SeforimDbTitleRoot.AddedToTitle(title, cur.Text);
+                    if (added != "") parts.Add(added);
+                    continue;
+                }
                 parts.Add(cur.Text);
             }
             parts.Reverse();
@@ -122,14 +164,16 @@ public static class ExhaustiveRecall
             return true;
         }
         int n = 0;
-        foreach (var t in toc.Values)
+        foreach (var t in toc.Values.Where(_ => Wanted("T1")))
         {
             if (t.Level < 1 || t.LineIndex < 0) continue;
             if (t.Level > 1 && (n++ % every) != 0) continue;
             if ((seq++ % shards) != shard) continue;
             if (!books.TryGetValue(t.BookId, out var title) || string.IsNullOrWhiteSpace(title)) continue;
             // An entry that only repeats the title is not indexed: the book itself is the answer.
-            bool titleRepeat = t.Level == 1 && SeforimDbCatalogTextNormalizer.IsTitleRepeat(title, t.Text);
+            bool titleRepeat = t.ParentId is { } above && toc.TryGetValue(above, out var root)
+                ? root.ParentId is null && SeforimDbTitleRoot.AddedToTitle(title, root.Text) == "" && SeforimDbTitleRoot.IsNameAgain(t.Text, root.Text, title)
+                : SeforimDbTitleRoot.AddedToTitle(title, t.Text) == "";
             string path = PathOf(t, title);
             var pathTokens = SeforimDbCatalogTextNormalizer.Tokenize(path);
             var leafTokens = SeforimDbCatalogTextNormalizer.Tokenize(t.Text);

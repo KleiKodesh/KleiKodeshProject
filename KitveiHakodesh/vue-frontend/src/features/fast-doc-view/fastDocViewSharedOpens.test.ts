@@ -79,6 +79,20 @@ describe('fastDocViewSharedOpens', () => {
     expect(retired).toBe(1)
   })
 
+  it('a reader finds the copy the editor is on stale: the others are told whose finding it is, and again once the editor leaves it', async () => {
+    const { api } = fakeApi()
+    const editor = await acquireSharedOpen(api, 'C:/x.docx', '1'), page = await acquireSharedOpen(api, 'C:/x.docx', '2'), reader = await acquireSharedOpen(api, 'C:/x.docx', '3')
+    editor.tellsChanges(async () => {})
+    const told: boolean[] = []
+    page.onRetired((isByEditor) => told.push(isByEditor))
+    reader.retire()
+    reader.retire()
+    expect(told).toEqual([false])
+    editor.retire()
+    editor.retire()
+    expect(told).toEqual([false, true])
+  })
+
   it('a view attaching later gets the facts the holders learned since the open', async () => {
     const { api } = fakeApi()
     const a = await acquireSharedOpen(api, 'C:/x.docx', '1')
@@ -268,6 +282,34 @@ describe('fastDocViewSharedOpens', () => {
     expect(view.blockAt(5)?.html).toBe('b')          // the view's own drawing kept
     scope.stop()
     await editor.release()
+  })
+
+  it('editing: an own drawn edit, one taken back and blocks read again say that no table cell came or went (a find in selected cells stays on them)', async () => {
+    const { api } = fakeApi()
+    const fullApi = {
+      ...api,
+      open: async () => summaryOf('doc', { isIndexComplete: true }),
+      headings: async () => [],
+      weights: async () => new Int32Array(10),
+      blocks: async (_id: string, first: number, count: number) =>
+        ({ version: 0, blockCount: 10, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `b ${first + i}`, notes: [] })) }),
+    } as unknown as FastDocViewApi
+    const scope = effectScope()
+    const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
+    await view.open('C:/x.docx')
+    await view.ensureBlocks(0, 10)
+    const told: unknown[] = []
+    view.onBlocksChanged((first, oldLast, newLast, _typed, refetchOnly, _changed, _reach, _isDrawnHere, cells) => { if (!refetchOnly) told.push([first, oldLast, newLast, cells]) })
+    const none = { added: 0, removed: 0 }
+    view.drawLocally(4, 4, [{ kind: 'paragraph', html: 'a' }, { kind: 'paragraph', html: 'b' }])
+    expect(told.splice(0)).toEqual([[4, 4, 5, none]])
+    view.takeBackDrawn(4, 4, 5, {})
+    expect(view.blockCount.value).toBe(10)
+    expect(told.length).toBeGreaterThan(0)
+    expect(told.splice(0).map((one) => (one as unknown[])[3])).toSatisfy((cells: unknown[]) => cells.every((one) => JSON.stringify(one) === JSON.stringify(none)))
+    view.refetchBlocks([2, 3])
+    expect(told).toEqual([[2, 3, 3, none]])
+    scope.stop()
   })
 
   describe('a view\'s own drawn edit that comes back as the whole content', () => {

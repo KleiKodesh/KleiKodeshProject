@@ -29,11 +29,24 @@ namespace KitveiHakodeshLib
 
     // Title-bar theme wiring for AppViewer.
     // Owns: OnParentChanged, OnHostFormHandleCreated, ApplyTitleBarTheme,
-    //       HandleSetTheme.
+    //       HandleSetTheme, NotifyHostThemeChanged.
     public partial class AppViewer
     {
         /// <summary>Raised when Vue reports a theme change, carrying the chrome-strip color.</summary>
         public event EventHandler<ChromeThemeChangedEventArgs> ChromeThemeChanged;
+
+        /// <summary>
+        /// Windows' theme (or Word's, told by the add-in) may have changed: the page hears what it is now. When the user
+        /// chose to match it, the page repaints and answers with 'setTheme', which paints the window.
+        /// </summary>
+        public void NotifyHostThemeChanged() =>
+            _bridge?.PushEvent(new { @event = "hostTheme", isDark = AppSettingsRegistry.HostIsDark() });
+
+        // Windows announces a light/dark switch as a general settings change.
+        private void OnWindowsSettingsChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+        {
+            if (e.Category == Microsoft.Win32.UserPreferenceCategory.General) NotifyHostThemeChanged();
+        }
 
         private void OnParentChanged(object sender, EventArgs e)
         {
@@ -149,6 +162,9 @@ namespace KitveiHakodeshLib
                 : null;
 
             AppSettingsRegistry.SetDarkMode(isDark);
+            AppSettingsRegistry.SetFollowHostTheme(root.TryGetProperty("followHost", out var fh) && fh.GetBoolean());
+            // A reloaded page starts from the fact injected when the window opened (HostFactsScript): tell it the theme of now.
+            NotifyHostThemeChanged();
             if (backgroundColor != null) AppSettingsRegistry.SetBackgroundColor(backgroundColor);
             if (chromeColor != null) AppSettingsRegistry.SetChromeColor(chromeColor);
             if (accentColor != null) AppSettingsRegistry.SetAccentColor(accentColor);

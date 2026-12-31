@@ -5,6 +5,7 @@
     "section": "Theme",
     "pickerHint": "Interface colors",
     "tintNav": "Background tint strength",
+    "textBrightness": "Text brightness",
     "darkMode": "Dark mode",
     "darkModeHint": "Ctrl+Shift+L",
     "light": "Light",
@@ -85,6 +86,33 @@
   },
   "shortcuts": {
     "section": "Keyboard shortcuts"
+  },
+  "indexImport": {
+    "label": "Copy an existing index",
+    "hint": "From another computer or installation, instead of building it again. For UserSpace and HebrewBooks indexes",
+    "pick": "Choose folder...",
+    "pickTitle": "Choose the app's folder from the other computer, or the index folder copied from it",
+    "searching": "Searching...",
+    "running": "Copying...",
+    "title": "Copy an existing index",
+    "intro": "For each index, choose the folder on this computer that holds the same files. Files that changed or were added are read after the copy. The original index is not changed.",
+    "none": "No indexes that can be copied were found in this folder.",
+    "hebrewBooks": "HebrewBooks",
+    "userSpace": "UserSpace",
+    "from": "Original folder",
+    "target": "Folder on this computer",
+    "noTarget": "Choose a folder",
+    "copy": "Copy",
+    "copied": "Copied",
+    "done": "The index of {folder} was copied.",
+    "replaceTitle": "Replace the existing index?",
+    "replaceDesc": "{folder} already has an index. The copied one will take its place.",
+    "replace": "Replace",
+    "inside": "This folder is inside {folder}, which already has an index. Remove that one first, or choose another folder.",
+    "olderLayout": "This index was built by an older version of the app and cannot be used. Update the app on the other computer, or build a new index here.",
+    "failed": "The index could not be copied.",
+    "findFailed": "The folder could not be read.",
+    "close": "Close"
   },
   "advanced": {
     "section": "Advanced",
@@ -238,6 +266,10 @@
     "disableLibrary": "Turn off automatic library updates",
     "disableLibraryNav": "Library updates",
     "disableLibraryHint": "The downloaded library won't update automatically"
+  },
+  "textBrightness": {
+    "dimmest": "Dimmest",
+    "hint": "For eyes that find light text on a dark background tiring. Dark mode only; the text always stays readable."
   },
   "tint": {
     "asTheme": "As in theme",
@@ -461,7 +493,7 @@
     "openWorkspaces": "Open workspaces",
     "renameWorkspaceInList": "Rename workspace (in list)",
     "deleteWorkspaceInList": "Delete workspace (in list)",
-    "toggleTheme": "Toggle theme",
+    "toggleTheme": "Light, dark or automatic mode",
     "quickNavigation": "Quick navigation",
     "bookCatalog": "Book catalog",
     "search": "Search",

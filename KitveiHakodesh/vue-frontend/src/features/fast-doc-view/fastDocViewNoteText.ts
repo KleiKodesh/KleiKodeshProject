@@ -1,5 +1,5 @@
 import { THING } from '@/features/notebooks/notebookDomText'
-import type { FastDocViewEditPlaces, FastDocViewNoteEdit, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditPlaces, FastDocViewNoteEdit, FastDocViewPastedParagraph, FastDocViewRunFormat, FastDocViewSetsApart } from '@/webview-host/notebooksApi'
 
 /**
  * A place in a note: its paragraph (from 0) and the offset in that paragraph's text. `places`: how many of the things standing there that have no letter (a picture,
@@ -70,7 +70,7 @@ export function notePasteEdits(start: NotePlace, end: NotePlace, lines: readonly
   paragraphs?.forEach((paragraph, index) => {
     let at = index === 0 ? start.offset : 0
     for (const { text, ...look } of paragraph.runs) {
-      const format = Object.fromEntries(Object.entries(look).filter(([, value]) => value !== undefined)) as FastDocViewRunFormat & { clearFormat?: boolean }
+      const format = Object.fromEntries(Object.entries(look).filter(([, value]) => value !== undefined)) as FastDocViewRunFormat & FastDocViewSetsApart & { clearFormat?: boolean }
       if (text.length > 0 && Object.keys(format).length > 0)
         edits.push({ action: 'format', block: start.paragraph + index, offset: at, endBlock: start.paragraph + index, endOffset: at + text.length, ...format })
       at += text.length

@@ -83,7 +83,7 @@ public sealed class Dispatcher(
         "ping" or "getHttpPort" or "registerOwner" or "releaseOwner" or "stopIfUnowned"
         or "getSeforimDbPath" or "getFtsIndexFolder" or "getUpdateStatus"
         or "ftsIndexingStatus" or "catalogTocStatus" or "localFileIndexStatus" or "hbDownloadProgress"
-        or "indexBuildReasons" or "seforimLibraryDownloadStatus" or "localFileConversionProgress";
+        or "indexBuildReasons" or "seforimLibraryDownloadStatus" or "localFileConversionProgress" or "fastDocViewWatch";
 
     /// <param name="clientGone">Completes when the asking client closes its connection (or the token cancels); null when not known.</param>
     public async Task<byte[]> DispatchAsync(byte[] request, CancellationToken ct, Func<CancellationToken, Task>? clientGone = null)
@@ -262,13 +262,8 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.HeaderFooterText(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewHeaderFooterTextArgs>(req.Args))));
                 case "fastDocViewHeaderFooterState":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.HeaderFooterState(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewHeaderFooterStateArgs>(req.Args))));
-                case "fastDocViewSelectionHtml":
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SelectionHtml(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSelectionTextArgs>(req.Args))));
-                case "fastDocViewSelectionText":
-                {
-                    var a = MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSelectionTextArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SelectionText(a)));
-                }
+                case "fastDocViewSelectionCopy":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SelectionCopy(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSelectionCopyArgs>(req.Args))));
                 case "fastDocViewSaveEditsAsCopy":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SaveEditsAsCopy(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSaveCopyArgs>(req.Args))));
                 case "fastDocViewSaveEdits":
@@ -424,6 +419,11 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<FastDocViewScanArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Scan(a.DocumentId, a.Blocks, a.SectionsVersion)));
+                }
+                case "fastDocViewWatch":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewWatchArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await fastDocViewDocuments.WatchFile(a.DocumentId, a.Seen, ct).ConfigureAwait(false)));
                 }
                 case "fastDocViewProperties":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Properties(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
@@ -1430,7 +1430,7 @@ public sealed class Dispatcher(
                 case "nakdanWordOptions":
                 {
                     var nakdanArgs = MsgPack.De<NakdanWordOptionsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Nakdan.NakdimonNakdan.WordOptions(nakdanArgs.Context ?? "", nakdanArgs.Offset), ct)));
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Nakdan.NakdimonNakdan.WordOptions(nakdanArgs.Context ?? "", nakdanArgs.Offset, nakdanArgs.Length), ct)));
                 }
 
                 // ── Seforim DB — catalog ───────────────────────────────────────
@@ -1756,6 +1756,12 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<FindCatalogBooksArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(new CatalogBooksResult { Rows = seforim.Queries.FindCatalogBooks(a.Query, a.Limit, a.Prefix) }));
+                }
+
+                case "findCatalogCategoryTitles":
+                {
+                    var a = MsgPack.De<FindCatalogCategoryTitlesArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new CatalogCategoryTitlesResult { Titles = seforim.Queries.FindCatalogCategoryTitles(a.Query, a.Limit) }));
                 }
 
                 case "resolveCatalogBook":
@@ -2245,6 +2251,20 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<UserSpaceFolderIndexFolderArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.RemoveFolderAsync(a.Folder ?? "")));
+                }
+
+                // The indexes of another installation or computer in a folder the user picked.
+                case "userSpaceFolderIndexFindImportable":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexFolderArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.FindImportableAsync(a.Folder ?? "")));
+                }
+
+                // Copies one of them here, as the index of the folder that holds the same files on this computer.
+                case "userSpaceFolderIndexImport":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexImportArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.ImportAsync(a.Source ?? "", a.Folder ?? "", a.Replace)));
                 }
 
                 // Deletes a place's indexes and builds them again from nothing ("" or what went wrong, one line per index).
