@@ -5166,7 +5166,7 @@ export function useFastDocViewEditor(options: {
    * (formats do not: a second one goes over the same letters). VS Code runs a command on the model's cursor, moved by the command before it (cursor.ts _executeEditOperation: getSelections, then _interpretCommandResult: setSelections, in the key).
    */
   function commandInTurn(command: () => void): void {
-    if (isSelectionToCome()) queue({ type: 'action', data: null, action: command })
+    if (isSelectionToCome()) queue({ type: 'action', data: null, action: command, refusals, isRepeat: isKeyRepeat })      // (the text of an edit before it changed meanwhile: not made and told, as a cut: what is selected then is not what was meant)
     else command()
   }
 
