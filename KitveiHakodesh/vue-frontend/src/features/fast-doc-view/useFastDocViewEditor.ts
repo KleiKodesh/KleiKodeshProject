@@ -5346,7 +5346,10 @@ export function useFastDocViewEditor(options: {
     return wordStep(from, forward, textKnownHere)
   }
   /** The paragraph's drawing may show a change that its text does not have, or not yet have one. */
-  const movedInText: MovedInText = (at, drawn, now) => caretAfterTextChange(at, textChangeBetween(drawn, now))
+  const movedInText: MovedInText = (drawn, now) => {
+    const change = textChangeBetween(drawn, now)
+    return (at) => caretAfterTextChange(at, change)
+  }
   /** `place` over the picture or the like beside it; null: none is there, as far as its paragraph is drawn. */
   function overThing(place: Place, forward: boolean): Place | null {
     const element = blockElement(place.block)

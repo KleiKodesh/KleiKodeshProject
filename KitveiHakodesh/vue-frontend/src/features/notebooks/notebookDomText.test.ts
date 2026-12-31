@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { deletedBeside, heldForWord, placeOverThing, placesBehindAll, thingsInText, thingsNear, placeCaret, placesAt, placesBefore, stepOverThing, splitDrawnParagraph, afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside, isDrawnAsFile, takeOwnLineOfTyped, isOnMarksLine, moveIntoBreaksRun } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
@@ -520,13 +520,22 @@ describe('things with a place and no text', () => {
       try {
         return [
           counted(() => placesBefore(block, own, 0), { places: 1 }), counted(() => placesAt(block, at, text), 1), counted(() => placesBehindAll(block, at, text), 1),
-          counted(() => stepOverThing(block, at, 0, true, text), 1), counted(() => thingsNear(block, text, at, (offset) => offset).map(({ offset }) => offset), [7, 12, 17]),
+          counted(() => stepOverThing(block, at, 0, true, text), 1), counted(() => thingsNear(block, text, at, () => (offset) => offset).map(({ offset }) => offset), [7, 12, 17]),
           // (a place past the thing: none is stepped over, nothing before the cell is read)
           counted(() => placeOverThing(block, own, 1, true), null),
         ]
       } finally { Object.defineProperty(CharacterData.prototype, 'data', data) }
     }
     expect(read(400)).toEqual(read(4))
+  })
+
+  it('what changed since the drawing is worked out once a paragraph, however many things it holds', () => {
+    const block = made(`<p>${`ab${PICTURE}`.repeat(50)}</p>`), text = `x${domText(block)}`
+    const moved = vi.fn(() => (offset: number) => offset + 1)
+    expect(thingsNear(block, text, 9, moved)).toHaveLength(50)
+    expect(moved).toHaveBeenCalledTimes(1)
+    expect([stepOverThing(block, 9, 0, true, text, moved), placesBehindAll(block, 9, text, moved)]).toEqual([1, 1])
+    expect(moved).toHaveBeenCalledTimes(3)
   })
 
   it('of a table, the paragraph an offset is in, in drawn order: what only a page adds and a box holds is none of it', () => {
@@ -539,7 +548,7 @@ describe('things with a place and no text', () => {
     expect([...Array(text.length + 1).keys()].map((offset) => placesAt(block, offset, text))).toEqual([0, 1, 0, 1, 0, 0, 2, 0])
     expect([...Array(text.length + 1).keys()].map((offset) => placesAt(block, offset))).toEqual([0, 1, 0, 1, 0, 0, 2, 0])
     // the things of a cell typed in and not drawn yet stand with their letters
-    expect(thingsNear(block, 'a\r\x07xxb\x07cd', 4, (offset, drawn, now) => offset + now.length - drawn.length).map(({ offset }) => offset)).toEqual([5, 8, 8])
+    expect(thingsNear(block, 'a\r\x07xxb\x07cd', 4, (drawn, now) => (offset) => offset + now.length - drawn.length).map(({ offset }) => offset)).toEqual([5, 8, 8])
   })
 
   it('a box, a line or a break is seen with nothing in it; what only holds the text is not', () => {
