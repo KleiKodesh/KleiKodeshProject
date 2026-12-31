@@ -33,7 +33,8 @@ export interface FastDocViewEditingSession {
    * A field is one character of it, or its own text (the library's DocxNoteFields). Refused for a field that begins or ends in another paragraph or a tracked deletion in it, unless `keepsCodes` (an edit of the look: they count no text). */
   paragraphText(block: number, keepsCodes?: boolean): Promise<string>
   knownText(block: number): string | undefined
-  save(): Promise<void>
+  /** `ready`: what it waits for before it takes its turn after the edits. */
+  save(ready?: Promise<unknown>): Promise<void>
   /** Every edit made is in the file and no save runs (the live tests read the file then). */
   isSaved?(): boolean
   /** Typing drawn outside the page's own element (a note's field) and not sent yet; `composing`: an IME holds it. */

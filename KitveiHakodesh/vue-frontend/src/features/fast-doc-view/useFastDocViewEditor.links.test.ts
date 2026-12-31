@@ -58,7 +58,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     drawLocally: vi.fn(),
     paragraphText: vi.fn(async (block: number) => texts[block] ?? ''),
     knownText: (block: number): string | undefined => texts[block],
-    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(async (..._range: unknown[]) => 'copied'), noteText: vi.fn(),
+    save: vi.fn(async (_ready?: Promise<unknown>) => {}), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(async (..._range: unknown[]) => 'copied'), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(),
     attachEditor: () => {},
   }
@@ -655,6 +655,23 @@ it('the file read again, as after the service ended: the caret stays in its para
   await t.settled()
   const { anchorNode, anchorOffset } = getSelection()!
   expect([(anchorNode as Text).data, anchorOffset]).toEqual(['new two more', 9])
+})
+
+describe('Ctrl+S behind a letter that waits', () => {
+  it('its paragraph\'s text not known yet: the save comes after the letter', async () => {
+    const t = setUp(['<p>one</p>'], ['one'])
+    t.session.knownText = () => undefined
+    let saved: unknown[] | null = null
+    t.session.save.mockImplementation(async (ready?: Promise<unknown>) => { await ready; saved = [...t.edits] })
+    t.select(t.at(0, 'one', 3), t.at(0, 'one', 3))
+    document.dispatchEvent(new Event('selectionchange'))
+    t.host.dispatchEvent(Object.assign(new InputEvent('beforeinput', { inputType: 'insertText', data: 'x', bubbles: true, cancelable: true }), { getTargetRanges: () => [] }))
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', ctrlKey: true, bubbles: true, cancelable: true }))
+    await t.settled()
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'text', text: 'x', offset: 3 })])
+    expect(saved).toEqual(t.edits)
+    expect(t.session.save).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('a command on what is selected (commandInTurn)', () => {

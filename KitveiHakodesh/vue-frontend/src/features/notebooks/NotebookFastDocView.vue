@@ -182,7 +182,7 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     drawLocally: (first, removed, added, texts) => notebook.drawLocally(first, removed, added, texts),
     paragraphText: (block, keepsCodes) => notebook.paragraphText(block, keepsCodes),
     knownText: (block) => notebook.knownText(block),
-    save: () => notebook.save().catch(reportSaveFailed),
+    save: (ready) => notebook.save(ready).catch(reportSaveFailed),
     isSaved: () => notebook.isSaved(),
     noteTyped: (composing) => notebook.noteTyped(composing),
     inputsWait: (areWaiting) => notebook.inputsWait(areWaiting),

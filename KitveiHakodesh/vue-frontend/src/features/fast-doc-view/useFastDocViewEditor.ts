@@ -5439,7 +5439,8 @@ export function useFastDocViewEditor(options: {
       event.stopPropagation()
       inTurn(() => {
         sendTyping()
-        void session.save().catch((error) => console.error('[FastDocView] save failed', error))
+        // (a letter still on its way to the edits, its paragraph's text asked for first: the save holds it too. VS Code: the model has a letter in its key)
+        void session.save(pendingInputs > 0 ? editsDone : undefined).catch((error) => console.error('[FastDocView] save failed', error))
       })
     } else if (control && !event.altKey && !event.shiftKey && event.code === 'KeyA') {
       event.preventDefault()
