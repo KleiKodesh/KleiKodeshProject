@@ -58,11 +58,11 @@ namespace KitveiHakodeshLib.Service
             return result.ReadStr() ?? string.Empty;
         }
 
-        /// <summary>Vowelings of the word at <paramref name="offset"/> in <paramref name="context"/>, most likely first.</summary>
-        public static async Task<List<string>> WordOptionsAsync(string context, int offset, CancellationToken cancellationToken)
+        /// <summary>Vowelings of the word of <paramref name="length"/> characters at <paramref name="offset"/> in <paramref name="context"/>, most likely first.</summary>
+        public static async Task<List<string>> WordOptionsAsync(string context, int offset, int length, CancellationToken cancellationToken)
         {
             var args = new MsgPackWriter();
-            args.MapHeader(2); args.Str("Context"); args.Str(context ?? string.Empty); args.Str("Offset"); args.Int(offset);
+            args.MapHeader(3); args.Str("Context"); args.Str(context ?? string.Empty); args.Str("Offset"); args.Int(offset); args.Str("Length"); args.Int(length);
             MsgPackReader result = await CallAsync("nakdanWordOptions", args.ToArray(), cancellationToken).ConfigureAwait(false);
             int count = result.ReadArrayHeader();
             var options = new List<string>(Math.Max(count, 0));

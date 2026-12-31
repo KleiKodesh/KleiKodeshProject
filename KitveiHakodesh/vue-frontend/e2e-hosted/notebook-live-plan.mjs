@@ -34,10 +34,17 @@ const SCENARIOS = {
   'field-counters': { rig: '--field-counters', minutes: 12 },
   // a PDF with a note and pages turned in the organizer, both unsaved, closed: asked once, both in the file
   'pdf-unsaved': { rig: '--pdf-unsaved', minutes: 12 },
+  'format-drawing': { rig: '--format-drawing', minutes: 10 },
+  'format-two-windows': { rig: '--format-two-windows', minutes: 8 },
+  'join-at-key': { rig: '--join-at-key', minutes: 5 },
+  // a run without text makes no line: big words deleted, typed on
+  'empty-runs': { rig: '--empty-runs', minutes: 5 },
   // Replace All by expressions: groups, the case kept, over a field and a note's mark, both views; a match without an end stopped
   'find-expression': { rig: '--find-expression', minutes: 12 },
   // keys, selections, a copy and a find around the manual breaks of justified paragraphs, against the saved file
   'justified-break': { rig: '--justified-break', minutes: 15 },
+  // an answer larger than the memory the host shares with the page comes as the ordinary message
+  'large-reply': { rig: '--large-reply', minutes: 5 },
   // words beside an object: whole in a column of 160 pt or more, broken in a narrower one, whatever makes it narrow
   'narrow-column': { rig: '--narrow-column', minutes: 12 },
   // headers and footers typed on the page, what each page shows; timing: a letter typed in one, beside a letter in Monaco

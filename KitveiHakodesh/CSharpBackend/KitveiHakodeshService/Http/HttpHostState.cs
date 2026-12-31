@@ -12,7 +12,7 @@ namespace KitveiHakodeshService.Http;
 ///
 /// The token is the actual security boundary (the ephemeral port is only obscurity): loopback
 /// TCP is reachable by ANY local process and — absent the token check — by malicious web pages
-/// via localhost CSRF. Every /rpc and /rpc-stream request must present the token; only callers
+/// via localhost CSRF. Every /rpc and /streams request must present the token; only callers
 /// who obtained it over the ACL'd pipe can talk to the host. A fresh 256-bit random token is
 /// generated per service instance, so a token from one instance is useless against another
 /// (and against a restarted instance).
@@ -26,7 +26,7 @@ public sealed class HttpHostState
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Per-instance bearer token, generated eagerly at construction (256-bit CSPRNG,
-    /// hex). Required on every HTTP data request via the <c>X-KHS-Token</c> header.</summary>
+    /// hex). Required on every HTTP data request via the <c>X-KHS-Token</c> header (/streams: as a subprotocol).</summary>
     public string Token { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 
     /// <summary>Called by the HTTP host once its listener is bound.</summary>

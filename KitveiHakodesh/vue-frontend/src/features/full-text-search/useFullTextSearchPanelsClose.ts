@@ -41,6 +41,10 @@ export function useFullTextSearchPanelsClose(refs: {
     () => {
       if (isOptionsOpen.value) isOptionsOpen.value = false
     },
-    { toggleButton: computed(() => searchBarRef.value?.optionsBtnRef ?? null) },
+    {
+      toggleButton: computed(() => searchBarRef.value?.optionsBtnRef ?? null),
+      // UserSpace's index management opens the catalog picker, drawn outside the panel.
+      ignore: ['.catalog-picker', '.chevron-dropdown'],
+    },
   )
 }

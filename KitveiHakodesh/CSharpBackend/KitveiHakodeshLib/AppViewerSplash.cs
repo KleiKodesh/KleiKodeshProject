@@ -185,8 +185,14 @@ namespace KitveiHakodeshLib
         /// <summary>True once <see cref="ContentReady"/> was raised.</summary>
         public bool IsContentReady { get; private set; }
 
+        // From the start of a navigation until the new page's 'appReady'.
+        private bool _pageStarting;
+
         private void OnContentReady()
         {
+            // Sent by the page that is going away (a workspace switched to right after the start): the new one
+            // has drawn nothing yet, and the places kept for its windows (PageDrawn) are still needed.
+            if (_pageStarting) return;
             PageDrawn?.Invoke(this, EventArgs.Empty);
             if (IsContentReady) return;
             IsContentReady = true;

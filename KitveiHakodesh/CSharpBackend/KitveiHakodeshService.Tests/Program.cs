@@ -15,6 +15,7 @@
 //
 // Usage: dotnet run -c Release [-- --db <seforim.db>] [--books 300] [--entries 3] [--rebuild]
 using System.Diagnostics;
+using KitveiHakodesh.Core.SeforimDb;
 using KitveiHakodeshService.Tests;
 using Microsoft.Data.Sqlite;
 
@@ -36,6 +37,7 @@ bool treeOrderSelfTest = false;
 bool expanderSelfTest = false;
 string? treeOrderDump = null;
 string? exhaustiveOut = null;
+string? exhKinds = null;
 string? goldenDir = null, goldenTag = null, goldenCold = null, goldenExplain = null;
 int exhLevels = 2, exhEvery = 1, exhShard = 0, exhShards = 1;
 // Chronology rules (Core SeforimDbChronology): pure, no database needed.
@@ -73,10 +75,14 @@ for (int i = 0; i < args.Length; i++)
         case "--treeorder-selftest": treeOrderSelfTest = true; break;
         case "--related-books-nobase": return KitveiHakodeshService.Tests.RelatedBooksEquivalence.RunNoBaseData(args[++i], args[++i].Split(',').Select(int.Parse).ToArray());
         case "--filter-groups": { int at = Array.IndexOf(args, "--ref-db"); return KitveiHakodeshService.Tests.CommentaryFilterGroupsEquivalence.Run(dbPath ?? (Array.IndexOf(args, "--db") is int d && d >= 0 ? args[d + 1] : "C:/Users/Admin/AppData/Roaming/otzaria/books/seforim.db"), at >= 0 ? args[at + 1] : null, args.Contains("--new-first")); }
+        case "--related-books-extension": return KitveiHakodeshService.Tests.RelatedBooksExtensionCheck.Run(args[++i], args.Skip(i + 1).TakeWhile(x => !x.StartsWith("--")).Select(int.Parse).DefaultIfEmpty(619).ToArray());
         case "--related-books": return KitveiHakodeshService.Tests.RelatedBooksEquivalence.Run(dbPath ?? "C:/Users/Admin/AppData/Roaming/otzaria/books/seforim.db", args.Contains("--quick"));
         case "--daily-learning-toc": return KitveiHakodeshService.Tests.DailyLearningTocCheck.Run();
         case "--dict-lookup": return KitveiHakodeshService.Tests.DictionaryLookupCheck.Run(args.Skip(i + 1).ToArray());
         case "--toratemet-realcheck": return KitveiHakodeshService.Tests.ToratEmetNamesCheck.RealCheck();
+        case "--shell-menu-selftest": return KitveiHakodeshService.Tests.ShellContextMenuCheck.Run() == 0 ? 0 : 1;
+        case "--explorer-listing-selftest": return KitveiHakodeshService.Tests.ExplorerListingCheck.Run() == 0 ? 0 : 1;
+        case "--shell-menu-print": return KitveiHakodeshService.Tests.ShellContextMenuCheck.Print(args[++i]);
         case "--toratemet-selftest": return KitveiHakodeshService.Tests.ToratEmetNamesCheck.Run() == 0 ? 0 : 1;
         case "--line-phrase-selftest": return KitveiHakodeshService.Tests.LinePhraseMatchCheck.Run(args[++i]) == 0 ? 0 : 1;
         case "--semantic-catalog-parity": return KitveiHakodeshService.Tests.SemanticCatalogParityCheck.Run(i + 1 < args.Length ? args[++i] : KitveiHakodeshService.Tests.SemanticCatalogParityCheck.DefaultCases) == 0 ? 0 : 1;
@@ -101,14 +107,19 @@ for (int i = 0; i < args.Length; i++)
         case "--crawler-background-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunCrawler(args[Array.IndexOf(args, "--drive") + 1][0]) == 0 ? 0 : 1;
         case "--dt-search-as-user-selftest": return KitveiHakodeshService.Tests.DtSearchAsUserCheck.Run(args) == 0 ? 0 : 1;
         case KitveiHakodeshService.Tests.DtSearchAsUserCheck.EchoArgument: return KitveiHakodeshService.Tests.DtSearchAsUserCheck.Echo(args[(i + 1)..]);
+        case "--update-live-check": return KitveiHakodeshService.Tests.UpdateLiveCheck.Run(args) == 0 ? 0 : 1;
         case "--installed-copy-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunInstalledCopy(bool.Parse(args[Array.IndexOf(args, "--expect-installed") + 1])) == 0 ? 0 : 1;
         case "--file-index-batch-selftest": return KitveiHakodeshService.Tests.FileIndexJournalBatchCheck.Run() == 0 ? 0 : 1;
         case "--file-index-journal-selftest": return KitveiHakodeshService.Tests.FileIndexJournalCheck.Run() == 0 ? 0 : 1;
         case "--shared-data-selftest": return KitveiHakodeshService.Tests.SharedDataChangesCheck.Run() == 0 ? 0 : 1;
         case "--userdb-carryover-selftest": return KitveiHakodeshService.Tests.UserDbCarryOverCheck.Run() == 0 ? 0 : 1;
+        case "--found-libraries-selftest": return KitveiHakodeshService.Tests.FoundLibrariesCheck.Run() == 0 ? 0 : 1;
+        case "--hebrewbooks-download-selftest": return await KitveiHakodeshService.Tests.HebrewBooksDownloadCheck.Run() == 0 ? 0 : 1;
         case "--otzaria-notes-selftest": return KitveiHakodeshService.Tests.OtzariaNotesCheck.Run() == 0 ? 0 : 1;
         case "--personal-books-selftest": return KitveiHakodeshService.Tests.PersonalBooksMergeCheck.Run() == 0 ? 0 : 1;
         case "--notesbook-selftest": return KitveiHakodeshService.Tests.NotesBookCheck.Run() == 0 ? 0 : 1;
+        case "--word-link-map-selftest": return KitveiHakodeshService.Tests.WordLinkLineMapCheck.Run() == 0 ? 0 : 1;
+        case "--title-root-selftest": return (args.Length > i + 2 ? KitveiHakodeshService.Tests.TitleRootCheck.ScanLibrary(args[i + 2]) : KitveiHakodeshService.Tests.TitleRootCheck.Run(args[i + 1])) == 0 ? 0 : 1;
         case "--fts-scope-selftest": return KitveiHakodeshService.Tests.FtsSelectionScopeCheck.Run() == 0 ? 0 : 1;
         case "--otzaria-index-selftest": return KitveiHakodeshService.Tests.OtzariaSharedIndexCheck.Run() == 0 ? 0 : 1;
         case "--otzaria-index-real-db": return KitveiHakodeshService.Tests.OtzariaSharedIndexCheck.RunRealDb(args[i + 1], args[i + 2], args.Length > i + 3 ? long.Parse(args[i + 3]) : 400000) == 0 ? 0 : 1;
@@ -121,6 +132,8 @@ for (int i = 0; i < args.Length; i++)
         case "--library-pages-vs-api": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.PagesVsApi();
         case "--library-hash-real": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.HashReal(args[++i], args[++i]) == 0 ? 0 : 1;
         case "--bookprotection-selftest": return KitveiHakodeshService.Tests.BookProtectionCheck.Run() == 0 ? 0 : 1;
+        case KitveiHakodesh.Core.PdfCompress.PdfCompressHelper.Argument: return KitveiHakodesh.Core.PdfCompress.PdfCompressHelper.RunHelper();
+        case "--pdf-compress-selftest": return await KitveiHakodeshService.Tests.PdfCompressCheck.RunAsync() == 0 ? 0 : 1;
         case "--pdfjournal-selftest": return KitveiHakodeshService.Tests.PdfSaveJournalCheck.Run() == 0 ? 0 : 1;
         case "--notebook-set-aside-selftest": return KitveiHakodeshService.Tests.NotebookSetAsideCheck.Run() == 0 ? 0 : 1;
         case "--localhtml-selftest": return KitveiHakodeshService.Tests.LocalHtmlPagesCheck.Run() == 0 ? 0 : 1;
@@ -136,11 +149,13 @@ for (int i = 0; i < args.Length; i++)
         case "--fastdocview-save-as-undo-selftest": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunSaveAsUndoSelftest();
         case "--fastdocview-refusal-selftest": return KitveiHakodeshService.Tests.FastDocViewRefusalCheck.Run();
         case "--fastdocview-stop-selftest": return KitveiHakodeshService.Tests.FastDocViewStopCheck.Run();
+        case "--nakdan-word-selftest": return KitveiHakodeshService.Tests.NakdanWordOptionsCheck.Run();
         case "--fastdocview-renumber-selftest": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunRenumberSelftest();
         case "--fastdocview-notebook-start": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.Run(args[++i]);
         case "--fastdocview-cancel-open": cancelOpenFile = args[++i]; break;
         case "--fastdocview-picture-rpc": while (i + 1 < args.Length && !args[i + 1].StartsWith("--")) pictureRpcFiles.Add(args[++i]); break;
         case "--exh-levels": exhLevels = int.Parse(args[++i]); break;
+        case "--exh-kinds": exhKinds = args[++i]; break;
         case "--exh-every": exhEvery = int.Parse(args[++i]); break;
         case "--exh-shard": { var p = args[++i].Split('/'); exhShard = int.Parse(p[0]); exhShards = int.Parse(p[1]); break; }
     }
@@ -193,7 +208,7 @@ if (ktivSimQueries.Count > 0)
 if (treeOrderDump is not null)
     return TreeOrderCheck.Dump(dbPath, treeOrderDump);
 if (exhaustiveOut is not null)
-    return ExhaustiveRecall.Run(dbPath, indexPath, exhaustiveOut, exhLevels, exhEvery, exhShard, exhShards);
+    return ExhaustiveRecall.Run(dbPath, indexPath, exhaustiveOut, exhLevels, exhEvery, exhShard, exhShards, exhKinds);
 
 if (goldenDir is not null && goldenExplain is not null)
     return KitveiHakodeshService.Tests.GoldenExplain.Run(dbPath, goldenDir, goldenTag!, goldenExplain);
@@ -233,6 +248,9 @@ static string Describe(CatalogTocTextRules.QueryToken t) =>
         ("ש״ע", "שולחן ערוך"),
         ("ש''ע", "שולחן ערוך"),
         ("קיצור ש''ע ילקוט יוסף", "קיצור שולחן ערוך ילקוט יוסף"),   // an unquoted key stays literal at index time (yalkut yosef is not yalkut shimoni)
+        ("תהלים ע\"ז", "תהלים עז"),                 // indexed as written; a query finds the tractate too (below)
+        ("מגדל עז", "מגדל עז"),                      // unquoted: the word itself
+        ("פרק ע\"ז", "פרק עז"),                     // after a counter word: 77
         ("שלחן", "שולחן"),
         ("פירוש שו\"ע אבן העזר", "פירוש שולחן ערוך אבן העזר"),
         ("הלכות שו\"ע החדשות", "הלכות שולחן ערוך החדשות"),
@@ -251,6 +269,10 @@ static string Describe(CatalogTocTextRules.QueryToken t) =>
         else Fail($"analyzer: \"{input}\" → \"{actual}\", expected \"{expected}\"");
     }
     Console.WriteLine($"analyzer spec table: {ok}/{cases.Length} OK");
+
+    foreach (string typed in new[] { "ע\"ז", "ע״ז", "עז" })
+        if (!CatalogTocTextRules.TokenizeQuery(typed).Single().Alternatives.Any(a => a.SequenceEqual(new[] { "עבודה", "זרה" })))
+            Fail($"query: \"{typed}\" does not find Avodah Zarah");
 }
 
 // ── 2. Rebuild trigger: the DB stamp detects real changes, ignores false ones ────
@@ -564,25 +586,31 @@ var literalRows = new CatalogLiteralRows(id => bookById.GetValueOrDefault(id)?.P
 
 // Legacy-stripped rows — the frozen oracle's rule, used ONLY by --compare.
 var strippedRowsByBook = new Dictionary<int, List<ManualCatalogPipeline.TocRow>>(rowsByBook.Count);
-// Service-stripped rows — the CURRENT service rule (fuzzy title variant incl. ASCII
-// apostrophe, no force list), used for corpus generation / expected paths.
+// Service-stripped rows — the CURRENT service rule (what a root adds to the title), used for corpus generation / expected paths.
 var serviceStrippedByBook = new Dictionary<int, List<ManualCatalogPipeline.TocRow>>(rowsByBook.Count);
 
 static List<ManualCatalogPipeline.TocRow> ServiceStripTitleRoots(
-    List<ManualCatalogPipeline.TocRow> rows, string bookTitle)
+    List<ManualCatalogPipeline.TocRow> rows, string bookTitle, bool alternative = false)
 {
     if (string.IsNullOrEmpty(bookTitle) || rows.Count == 0) return rows;
-    var rootIds = new HashSet<int>();
-    foreach (var r in rows)
-        if (r.ParentId is null && CatalogTocTextRules.IsTitleVariant(bookTitle, r.Text))
-            rootIds.Add(r.Id);
-    if (rootIds.Count == 0) return rows;
+    // Id of a root -> what it adds to the title ("" = left out). An alternative TOC keeps its headings.
+    var roots = rows.Where(r => r.ParentId is null).ToList();
+    var addedByRoot = roots.ToDictionary(r => r.Id, r => !alternative ? SeforimDbTitleRoot.AddedToTitle(bookTitle, r.Text)
+        : roots.Count == 1 && r.Text == bookTitle ? "" : r.Text);
+    if (!alternative)
+    {
+        var rootText = roots.Where(r => addedByRoot[r.Id] == "").ToDictionary(r => r.Id, r => r.Text);
+        foreach (var r in rows)
+            if (r.ParentId is { } pid && rootText.TryGetValue(pid, out var root) && SeforimDbTitleRoot.IsNameAgain(r.Text, root, bookTitle)) addedByRoot[r.Id] = "";
+    }
     var result = new List<ManualCatalogPipeline.TocRow>(rows.Count);
     foreach (var r in rows)
     {
-        if (rootIds.Contains(r.Id)) continue;
-        result.Add(r.ParentId is { } pid && rootIds.Contains(pid)
-            ? new ManualCatalogPipeline.TocRow { Id = r.Id, ParentId = null, BookId = r.BookId, LineId = r.LineId, LineIndex = r.LineIndex, Text = r.Text }
+        string text = addedByRoot.GetValueOrDefault(r.Id, r.Text);
+        if (text == "" && addedByRoot.ContainsKey(r.Id)) continue;
+        bool parentLeftOut = r.ParentId is { } pid && addedByRoot.GetValueOrDefault(pid) == "";
+        result.Add(parentLeftOut || text != r.Text
+            ? new ManualCatalogPipeline.TocRow { Id = r.Id, ParentId = parentLeftOut ? null : r.ParentId, BookId = r.BookId, LineId = r.LineId, LineIndex = r.LineIndex, Text = text }
             : r);
     }
     return result;
@@ -907,7 +935,7 @@ foreach (var book in chosenBooks)
     {
         if (!altStructureBook.TryGetValue(structureId, out int bookId)) continue;
         if (!bookById.TryGetValue(bookId, out var book)) continue;
-        var rows = ServiceStripTitleRoots(altRowsByStructure[structureId], book.Title);
+        var rows = ServiceStripTitleRoots(altRowsByStructure[structureId], book.Title, alternative: true);
         if (rows.Count == 0) continue;
         var byId = rows.ToDictionary(r => r.Id);
         var row = rows[rows.Count - 1];

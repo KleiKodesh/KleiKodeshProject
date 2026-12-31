@@ -4,7 +4,8 @@
  * The app asks the service for *what it needs* by op name — it never constructs SQL, opens
  * sockets, or knows which backend answers. Only the base URL differs per runtime:
  *
- *   dev     — the browser talks DIRECTLY to the service's loopback HTTP host at `<base>/rpc`.
+ *   dev     — the browser talks DIRECTLY to the service's loopback HTTP host at `<base>/rpc`, and
+ *             all streams share one WebSocket to it (serviceStreamSocket.ts).
  *             That base is discovered at runtime from the dev server's `/khs-endpoint` route:
  *             the service's port is PRIVATE (handed to the dev server over an ACL'd named pipe,
  *             never a file), and the dev server relays only the port — not the data.
@@ -23,6 +24,8 @@
 import { encode as mpEncode, decode as mpDecode, Decoder } from '@msgpack/msgpack'
 import { hasHostBridge, onWebviewEvent } from './seforimDb'
 import { serviceCallEnded, serviceCallStarted } from './serviceIdle'
+import { replyInFrame } from './serviceReplyBuffer'
+import { ServiceStreamSocket } from './serviceStreamSocket'
 import {
   isPersistentReason,
   markServiceAvailable,
@@ -84,12 +87,14 @@ function getEndpoint(): Promise<KhsEndpoint> {
  * changes the ephemeral port AND the bearer token) — during which a direct fetch to the loopback
  * host rejects with a TypeError. A 401 means our token is stale (new service instance). Either
  * way we invalidate the cached endpoint, re-discover, and retry. A retried fetch replays the
- * same ArrayBuffer body safely (it is not a consumed stream).
+ * same ArrayBuffer body safely (it is not a consumed stream). `isAnswered`: the answer came another way, so the request is
+ * never sent again (an edit would be made twice).
  */
-async function postRpc(path: string, body: BodyInit, signal?: AbortSignal): Promise<Response> {
+async function postRpc(path: string, body: BodyInit, signal?: AbortSignal, isAnswered?: () => boolean): Promise<Response> {
   let lastReason: ServiceUnavailableReason = 'NotRunning'
   let lastDetail = ''
   for (let attempt = 0; attempt < 6; attempt++) {
+    if (isAnswered?.()) throw new Error('answered in the frame')
     // Checked at the top of every attempt, not only around the fetch: the caller can abort
     // while we are in a backoff delay or inside endpoint discovery's own retry loop.
     if (signal?.aborted) throw signal.reason ?? new Error('aborted')
@@ -136,6 +141,38 @@ async function postRpc(path: string, body: BodyInit, signal?: AbortSignal): Prom
   throw new ServiceUnavailableError(lastReason, lastDetail)
 }
 
+let streamSocket: ServiceStreamSocket | null = null
+let streamSocketPending: Promise<ServiceStreamSocket> | null = null
+
+/** Dev: the page's one stream socket, connected on first use and again after it was lost. */
+function getStreamSocket(): Promise<ServiceStreamSocket> {
+  if (streamSocket?.isOpen) return Promise.resolve(streamSocket)
+  return (streamSocketPending ??= connectStreamSocket()
+    .then((socket) => (streamSocket = socket))
+    .finally(() => { streamSocketPending = null }))
+}
+
+/** Rides out a brief outage as postRpc does: a new endpoint and token are looked up before each new try. */
+async function connectStreamSocket(): Promise<ServiceStreamSocket> {
+  let lastDetail = ''
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      const { base, token } = await getEndpoint()
+      const socket = await ServiceStreamSocket.connect(base, token)
+      markServiceAvailable()
+      return socket
+    } catch (err) {
+      lastDetail = err instanceof Error ? err.message : String(err)
+      console.warn(`[service] stream socket attempt ${attempt + 1}: ${lastDetail}`)
+      khsEndpoint = null
+      await new Promise((r) => setTimeout(r, 60 + attempt * 80))
+    }
+  }
+  console.error(`[service] stream socket gave up after 6 attempts: ${lastDetail}`)
+  markServiceUnavailable('NotRunning')
+  throw new ServiceUnavailableError('NotRunning', lastDetail)
+}
+
 const lowerFirst = (k: string) => (k ? k.charAt(0).toLowerCase() + k.slice(1) : k)
 const upperFirst = (k: string) => (k ? k.charAt(0).toUpperCase() + k.slice(1) : k)
 
@@ -176,7 +213,7 @@ function transformKeys(v: any, fn: (k: string) => string): any {
   return v
 }
 
-function encodeRequest(op: string, args: object): BodyInit {
+function encodeRequest(op: string, args: object): ArrayBuffer {
   // (msgpack refuses past 100 levels of its own; 32 pasted tables in one another are over 200: fastDocViewPasteHtml.ts)
   const argsBytes = mpEncode(transformKeys(args ?? {}, upperFirst), { maxDepth: 500 })
   // Copy to an exact-size ArrayBuffer: msgpack's Uint8Array may be a view into a larger
@@ -246,7 +283,7 @@ export async function serviceCall<T = unknown>(
   if (counted) serviceCallStarted()
   const t0 = performance.now()
   try {
-    return await serviceCallCore<T>(op, args, signal)
+    return await serviceCallCore<T>(op, args, signal, options?.frameOf)
   } finally {
     if (counted) serviceCallEnded()
     noteStartupCall(op, t0)
@@ -257,6 +294,8 @@ export interface ServiceCallOptions {
   /** Nothing on screen waits for this answer (diagnostics, an offer, an icon, a setting only one page
    *  uses): it does not hold the startup snapshot up (serviceIdle's whenStartupContentDrawn). */
   background?: boolean
+  /** The window whose click this answers: the answer is also read in that click's own frame (serviceReplyBuffer.ts). Not with a signal. */
+  frameOf?: Window | null
 }
 
 /** Every service call made before the first content is drawn (op, start, ms), for the speed rig. Recorded only where the rig
@@ -273,19 +312,39 @@ function noteStartupCall(op: string, t0: number): void {
   startupCalls.push({ op, at: Math.round(t0), ms: Math.round(performance.now() - t0) })
 }
 
-async function serviceCallCore<T>(op: string, args: object, signal?: AbortSignal): Promise<T> {
+/** A good answer read in the frame; anything else, bytes that are no answer too, never ends: the ordinary answer brings it. */
+async function envelopeInFrame(read: Promise<Uint8Array | null>): Promise<Envelope> {
+  try {
+    const bytes = await read
+    const env = bytes && mpDecode(bytes) as Envelope
+    if (env?.Ok) return env
+  } catch (error) {
+    console.warn('[service] the answer in shared memory could not be read: the ordinary one is taken', error)
+  }
+  return new Promise<never>(() => {})
+}
+
+async function serviceCallCore<T>(op: string, args: object, signal?: AbortSignal, frameOf?: Window | null): Promise<T> {
   const t0 = performance.now()
   console.debug(`[service] -> ${op}`, args)
   // Hosted: the op rides in the URL so the host's relay can name it in its timing log (RelayTiming).
   // Not in dev: the service's own HTTP host matches the path with its query.
   const path = typeof window.__webviewAction === 'function' ? `/rpc?op=${encodeURIComponent(op)}` : '/rpc'
-  const res = await postRpc(path, encodeRequest(op, args), signal)
-  if (!res.ok) {
-    const msg = `service '${op}' failed: ${res.status} ${res.statusText}`
-    console.error(`[service] ${msg}\n${await res.text().catch(logged('serviceClient: res.text', ''))}`)
-    throw new Error(msg)
+  // (one given up may still be answered, over a later one's: not there)
+  const inFrame = frameOf && !signal ? replyInFrame(frameOf) : null
+  let isAnswered = false
+  const ordinary = async (): Promise<Envelope> => {
+    const res = await postRpc(inFrame ? `${path}&reply=${inFrame.number}` : path, encodeRequest(op, args), signal, () => isAnswered)
+    if (!res.ok) {
+      const msg = `service '${op}' failed: ${res.status} ${res.statusText}`
+      console.error(`[service] ${msg}\n${await res.text().catch(logged('serviceClient: res.text', ''))}`)
+      throw new Error(msg)
+    }
+    return mpDecode(new Uint8Array(await res.arrayBuffer())) as Envelope
   }
-  const env = mpDecode(new Uint8Array(await res.arrayBuffer())) as Envelope
+  // The first of the two is the answer, the other is dropped; the ordinary one always comes, and alone tells of a failure.
+  const env = inFrame ? await Promise.race([ordinary().finally(inFrame.over), envelopeInFrame(inFrame.bytes)]) : await ordinary()
+  isAnswered = true
   printHandledErrors(env)
   if (!env.Ok) throwEnvelopeError(op, env, `service '${op}' error`)
   // An op that caught its own failure still answers Ok; Detail carries the exception.
@@ -336,7 +395,8 @@ interface HostedWebview {
   releaseBuffer(buffer: ArrayBuffer): void
 }
 
-/** Frames consumed between `/rpc-stream-ack` credits; below the relay's StreamFrameWindow. */
+/** Frames consumed between credits returned (hosted `/rpc-stream-ack`, dev socket ack); below the sender's window
+ *  (ServiceRpcRelay.StreamFrameWindow, StreamSocket.FrameWindow). */
 const STREAM_ACK_EVERY = 8
 /** Tries of one ack before it is reported as an error (each failure carries its credits to the next). */
 const STREAM_ACK_ATTEMPTS = 6
@@ -465,12 +525,9 @@ async function* hostedRelayStream<T>(
 }
 
 /**
- * Call a STREAMING service op: the service pushes many result frames over one
- * connection (via the /khs-stream courier) and this generator yields each decoded
- * frame as it arrives — no polling anywhere. Frames on the wire keep the pipe's
- * 4-byte LE length prefix; each frame body is a normal {Ok, Result, Error} envelope.
- * Aborting `signal` (or breaking out of the loop) closes the connection, which is
- * the service's cancel signal.
+ * Call a STREAMING service op: the service pushes many result frames and this generator yields each
+ * decoded frame as it arrives - no polling anywhere. Each frame is a normal {Ok, Result, Error} envelope.
+ * Aborting `signal` (or breaking out of the loop) cancels the op in the service.
  */
 export async function* serviceStream<T = unknown>(
   op: string,
@@ -483,49 +540,54 @@ export async function* serviceStream<T = unknown>(
     return
   }
   console.debug(`[service] -> stream ${op}`, args)
-  const res = await postRpc('/rpc-stream', encodeRequest(op, args), signal)
-  if (!res.ok || !res.body) throw new Error(`service '${op}' stream failed: ${res.status} ${res.statusText}`)
+  yield* devSocketStream<T>(op, args, signal)
+}
 
-  const reader = res.body.getReader()
-  let buf = new Uint8Array(0)
-  // How the read loop left: the body ended, or a read failed (that failure is thrown to the caller).
-  let bodyEnded = false
-  let readFailed = false
+/** `work`'s result, or the signal's reason as soon as it aborts; `work` itself goes on. */
+function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+    void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
+  })
+}
+
+/** The dev leg of serviceStream: one stream of the page's shared WebSocket. An abort throws the signal's reason. */
+async function* devSocketStream<T>(op: string, args: object, signal?: AbortSignal): AsyncGenerator<T, void, void> {
+  signal?.throwIfAborted()
+  // An abort stops only this stream's wait: the other streams wait for the same connection.
+  const socket = await (signal ? unlessAborted(getStreamSocket(), signal) : getStreamSocket())
+
+  const queue: Uint8Array[] = []
+  let ended = false
+  let endError: Error | null = null
+  let wake: (() => void) | null = null
+  const notify = () => { wake?.(); wake = null }
+  const id = socket.open(encodeRequest(op, args), {
+    frame: (envelope) => { queue.push(envelope); notify() },
+    end: (error) => { ended = true; endError = error; notify() },
+  })
+  signal?.addEventListener('abort', notify, { once: true })
+  let unacked = 0
   try {
     for (;;) {
-      let chunk: ReadableStreamReadResult<Uint8Array>
-      try { chunk = await reader.read() } catch (error) { readFailed = true; throw error }
-      const { value, done } = chunk
-      if (done) { bodyEnded = true; break }
-      if (!value || value.length === 0) continue
-
-      const merged = new Uint8Array(buf.length + value.length)
-      merged.set(buf); merged.set(value, buf.length)
-      buf = merged
-
-      // Drain every complete frame in the buffer.
-      for (;;) {
-        if (buf.length < 4) break
-        const len = new DataView(buf.buffer, buf.byteOffset, 4).getInt32(0, true)
-        if (buf.length < 4 + len) break
-        const frame = buf.subarray(4, 4 + len)
-        buf = buf.subarray(4 + len)
-
-        const env = mpDecode(frame) as Envelope
-
+      while (queue.length) {
+        signal?.throwIfAborted()
+        const env = mpDecode(queue.shift()!) as Envelope
         printHandledErrors(env)
         if (!env.Ok) throwEnvelopeError(op, env, `service '${op}' stream error`)
         if (env.Result && env.Result.length > 0)
           yield decodeReply(env.Result) as T
+        // Returned only once consumed, so a slow consumer holds the service back.
+        if (++unacked >= STREAM_ACK_EVERY) { socket.ack(id, unacked); unacked = 0 }
       }
+      signal?.throwIfAborted()
+      if (endError) throw endError
+      if (ended) return
+      await new Promise<void>((resolve) => { wake = resolve })
     }
   } finally {
-    // Cancel only a body still streaming (the consumer stopped early or a frame failed): that
-    // closes the connection, the service's cancel signal. A body that ended has nothing to cancel,
-    // and one whose read failed is already errored - its cancel only rejects again with the same
-    // failure ("TypeError: network error"), which the read already threw to the caller.
-    // A cancel that rejects found the connection already gone - the very end the cancel asks for;
-    // nothing is lost (every failure of the data itself came through read).
-    if (!bodyEnded && !readFailed) reader.cancel().catch((error) => console.warn('[serviceClient] stream already closed when cancelled', op, error))
+    signal?.removeEventListener('abort', notify)
+    socket.cancel(id) // the consumer stopped early; nothing for a stream that ended
   }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -43,22 +44,27 @@ namespace KitveiHakodeshLib
             public string IconKey;
         }
 
+        /// <summary>
+        /// The history group's heading, in Windows' display language and not the app's: the rest of the menu is
+        /// Windows' own. The app never sets CurrentUICulture, so it is the user's Windows display language.
+        /// </summary>
+        private static string Category =>
+            CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "he" ? "נפתחו לאחרונה" : "Recently opened";
+
         private static readonly HashSet<string> RemovedArguments = new HashSet<string>(StringComparer.Ordinal);
         private static string _lastApplied;
         private static int removedCountWas;
-        private static string _lastCategory;
         private static IReadOnlyList<Item> _lastItems;
         private static IReadOnlyList<Item> _lastTasks;
         private static string _iconFolder;
 
         /// <summary>UI thread (COM, STA). Replaces the app's group and tasks; an empty list removes its part.</summary>
-        public static void Set(string category, IReadOnlyList<Item> items, IReadOnlyList<Item> tasks)
+        public static void Set(IReadOnlyList<Item> items, IReadOnlyList<Item> tasks)
         {
             if (!Enabled) return;
-            _lastCategory = category;
             _lastItems = items;
             _lastTasks = tasks;
-            try { Apply(category, items, tasks); }
+            try { Apply(items, tasks); }
             catch (Exception ex) { HostErrorLog.Report("TaskbarJumpList.Set", ex); }
         }
 
@@ -96,7 +102,7 @@ namespace KitveiHakodeshLib
                 }
                 catch (Exception ex) { HostErrorLog.Report("TaskbarJumpList.SaveIcons " + icon.Key, ex); }
             }
-            if (_lastItems != null) Set(_lastCategory, _lastItems, _lastTasks);
+            if (_lastItems != null) Set(_lastItems, _lastTasks);
         }
 
         /// <summary>
@@ -166,8 +172,9 @@ namespace KitveiHakodeshLib
             }
         }
 
-        private static void Apply(string category, IReadOnlyList<Item> items, IReadOnlyList<Item> tasks)
+        private static void Apply(IReadOnlyList<Item> items, IReadOnlyList<Item> tasks)
         {
+            string category = Category;
             string exe = System.Windows.Forms.Application.ExecutablePath;
             var list = (ICustomDestinationList)new DestinationList();
             Guid objectArrayId = typeof(IObjectArray).GUID;
@@ -176,7 +183,7 @@ namespace KitveiHakodeshLib
             {
                 CollectRemoved((IObjectArray)removedObject);
 
-                var signature = new StringBuilder(category ?? "");
+                var signature = new StringBuilder(category);
                 IObjectCollection links = MakeLinks(exe, items, maxSlots, signature, out uint added);
                 signature.Append("\n\ntasks");
                 IObjectCollection taskLinks = MakeLinks(exe, tasks, uint.MaxValue, signature, out uint addedTasks);
@@ -188,7 +195,7 @@ namespace KitveiHakodeshLib
                     return;
                 }
                 bool refused = false;
-                if (added > 0 && !string.IsNullOrWhiteSpace(category))
+                if (added > 0)
                 {
                     // Refused when Windows' own "show recently opened items" setting is off: the
                     // tasks are still allowed then (ICustomDestinationList::AppendCategory, Remarks).

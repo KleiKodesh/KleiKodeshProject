@@ -171,7 +171,7 @@ export function useFastDocViewSpelling(options: {
             hasFailed = false
           } catch (error) {
             // asked again with the next change; before that once, at the next caret move
-            for (const root of roots) changed.add(root)
+            for (const root of roots) if (root.isConnected) changed.add(root)
             isAskedAgain = !hasFailed
             hasFailed = true
             throw error
@@ -269,16 +269,19 @@ export function useFastDocViewSpelling(options: {
   }
   // typing, rows mounting / unmounting, a paragraph drawn again from the file
   useMutationObserver(options.host, (records) => {
+    if (noDictionary) return      // (no check comes to let the rows go: each held its whole pages view)
+    // a row gone is not asked about, and is not kept till the check under way is answered: it holds the whole view it was in
+    if (records.some(({ removedNodes }) => removedNodes.length > 0)) for (const element of changed) if (!element.isConnected) changed.delete(element)
     for (const { type, target, addedNodes } of records) {
       const element = target.nodeType === Node.ELEMENT_NODE ? target as Element : target.parentElement
       const row = element?.closest(BLOCK_ROW)
-      if (row) changed.add(row)
-      else if (type === 'childList') for (const node of addedNodes) if (node.nodeType === Node.ELEMENT_NODE) changed.add(node as Element)
+      if (row) { if (row.isConnected) changed.add(row) }
+      else if (type === 'childList') for (const node of addedNodes) if (node.nodeType === Node.ELEMENT_NODE && node.isConnected) changed.add(node as Element)
     }
     checkSoon()
   }, { childList: true, subtree: true, characterData: true })
   // the rows there already
-  watch(options.host, (host) => { if (host) { changed.add(host); checkSoon() } }, { immediate: true, flush: 'post' })
+  watch(options.host, (host) => { if (host && !noDictionary) { changed.add(host); checkSoon() } }, { immediate: true, flush: 'post' })
   onScopeDispose(() => {
     disposed = true
     ignoredListeners.delete(redrawAll)

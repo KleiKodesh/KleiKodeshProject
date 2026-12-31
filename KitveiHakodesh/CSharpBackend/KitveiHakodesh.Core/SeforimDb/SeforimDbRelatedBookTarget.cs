@@ -14,6 +14,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// </summary>
         public int? ResolveRelatedTarget(int fromBookId, int topLineIndex, RelatedBook target)
         {
+            if (fromBookId >= SeforimDbLibraryId.SmallIdBand) return ResolveRelatedTargetOfAdditionalLibrary(fromBookId, topLineIndex, target);
             using var session = OpenReadSession();
             return new RelatedBookTargetResolver(session).Resolve(fromBookId, topLineIndex, target);
         }

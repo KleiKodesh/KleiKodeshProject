@@ -58,7 +58,7 @@ internal static class SeforimDbCatalogAddedForms
 
         var words = raws.ToArray();
         var rawOf = new List<int>();
-        var tokens = SeforimDbCatalogTextNormalizer.TokenizeQueryWords(words, rawOf);
+        var tokens = SeforimDbCatalogTextNormalizer.TokenizeQueryWords(words, rawOf, catalog: true);
         var forms = new Dictionary<string, string[]>(StringComparer.Ordinal);
         for (int t = 0; t < tokens.Count; t++)
         {

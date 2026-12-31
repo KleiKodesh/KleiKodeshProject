@@ -42,6 +42,9 @@ namespace KitveiHakodeshLib.Bridge
     ///                               every frame into the page faster than it can consume them
     ///                               and the renderer runs out of memory.
     ///
+    ///   <c>POST /rpc?reply=N</c>    the reply also goes, numbered N, to memory the page reads in the frame
+    ///                               of a click (<see cref="ServiceReplyBuffer"/>), which <c>POST /reply-buffer</c> hands it.
+    ///
     /// Every open stream is closed when the page navigates away (reload, app reset): the new
     /// page knows none of the old ids, so pumping on would only leak pipes.
     ///
@@ -79,6 +82,13 @@ namespace KitveiHakodeshLib.Bridge
         private const int StreamFrameWindow = 32;
         private readonly ConcurrentDictionary<string, SemaphoreSlim> _streamCredits = new ConcurrentDictionary<string, SemaphoreSlim>();
 
+        /// <summary>The page's now; UI thread only. A request holds the one it came with.</summary>
+        private ServiceReplyBuffer _replyBuffer;
+
+        // Cancelled when this window or pane closes. Only "installUpdate" listens to it: its connection
+        // closing tells the service not to open the installer any more (the download still finishes).
+        private readonly CancellationTokenSource _closed = new CancellationTokenSource();
+
         public ServiceRpcRelay(CoreWebView2 core, WebBridge bridge, IKitveiHakodeshServiceChannel channel)
         {
             _core = core;
@@ -94,15 +104,17 @@ namespace KitveiHakodeshLib.Bridge
                 BaseUrl + "/*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.All);
             _core.WebResourceRequested += OnWebResourceRequested;
-            _core.NavigationStarting += OnNavigationStarting;
+            _core.ContentLoading += OnContentLoading;
             RelayTiming.StartUiLagProbe(_uiContext);
         }
 
         public void Detach()
         {
             try { _core.WebResourceRequested -= OnWebResourceRequested; } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.Detach", swallowed); }
-            try { _core.NavigationStarting -= OnNavigationStarting; } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.Detach", swallowed); }
+            try { _core.ContentLoading -= OnContentLoading; } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.Detach", swallowed); }
             CloseAllStreams();
+            FreeReplyBuffer();
+            _closed.Cancel();
         }
 
         /// <summary>Closes every streaming connection. Called on page navigation and teardown.</summary>
@@ -111,10 +123,27 @@ namespace KitveiHakodeshLib.Bridge
             foreach (var id in _openStreams.Keys) CloseStream(id);
         }
 
-        private void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
+        /// <summary>The page is replaced: a top-level navigation is made, and nothing of the new page has run yet. Not NavigationStarting: the app cancels some
+        /// there (AppViewer.OnNavigationStarting), a download replaces nothing, and the page that stays asks for its memory only once.</summary>
+        private void OnContentLoading(object sender, CoreWebView2ContentLoadingEventArgs e)
         {
-            // Only a top-level navigation replaces the page; iframes (local files) keep it.
-            if (!e.IsRedirected) CloseAllStreams();
+            CloseAllStreams();
+            FreeReplyBuffer();
+        }
+
+        private void FreeReplyBuffer()
+        {
+            ServiceReplyBuffer buffer = _replyBuffer;
+            _replyBuffer = null;
+            try { buffer?.Dispose(); } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.FreeReplyBuffer", swallowed); }
+        }
+
+        /// <summary>The service's reply; with a number, written for the page's frame on the thread it came on, before the UI thread has its turn.</summary>
+        private async Task<byte[]> CallAsync(byte[] request, ServiceReplyBuffer buffer, int number, CancellationToken cancellation)
+        {
+            byte[] reply = await _channel.CallAsync(request, cancellation).ConfigureAwait(false);
+            buffer?.Write(number, reply);
+            return reply;
         }
 
         private async void OnWebResourceRequested(object sender, CoreWebView2WebResourceRequestedEventArgs e)
@@ -177,7 +206,9 @@ namespace KitveiHakodeshLib.Bridge
                 case "/rpc":
                 {
                     long pipeStart = RelayTiming.Now();
-                    byte[] reply = await _channel.CallAsync(ReadAll(request.Content), CancellationToken.None);
+                    ServiceReplyBuffer buffer = int.TryParse(QueryValue(uri, "reply"), out int number) ? _replyBuffer : null;
+                    byte[] reply = await CallAsync(ReadAll(request.Content), buffer, number,
+                        OpOf(uri) == "installUpdate" ? _closed.Token : CancellationToken.None);
                     long pipeEnd = RelayTiming.Now();
                     // Back on the UI thread here: "handed" = when the answer reaches WebView2.
                     if (RelayTiming.On)
@@ -187,6 +218,12 @@ namespace KitveiHakodeshLib.Bridge
                         CorsHeaders +
                         "Content-Type: application/octet-stream\r\n" +
                         "Content-Length: " + reply.Length);
+                }
+                case "/reply-buffer":
+                {
+                    FreeReplyBuffer();
+                    _replyBuffer = new ServiceReplyBuffer(_core);
+                    return TextResponse(200, "OK", "");
                 }
                 case "/rpc-stream":
                 {

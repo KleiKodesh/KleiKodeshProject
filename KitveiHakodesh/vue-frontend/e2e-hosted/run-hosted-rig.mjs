@@ -29,7 +29,7 @@ import { buildHost, buildFrontend, publishService } from './rig-builds.mjs'
 import { makeFixtures } from './torat-emet-fixtures.mjs'
 import { runToratEmetChecks, toratEmetEnv } from './torat-emet-scenario.mjs'
 import { runApiChecks, runPdfLinkChecks } from './api-scenario.mjs'
-import { runIssueChecks, runIssueWindowChecks } from './issue-checks.mjs'
+import { runIssueChecks, runIssueWindowChecks, runWorkspaceLaunchChecks } from './issue-checks.mjs'
 import { runTabHoverCardChecks } from './tab-hover-card-scenario.mjs'
 import { runTwoHostsChecks } from './two-hosts-scenario.mjs'
 import { fileEditingScenario } from './file-editing-scenario.mjs'
@@ -69,7 +69,7 @@ const pdfOnly = flag('--pdf-only')
 const issueChecks = flag('--issue-checks')
 // --two-hosts: after the other checks, a second host process as the Word pane on the same profile (two-hosts-scenario.mjs)
 const twoHosts = flag('--two-hosts')
-// --notebook, --view-switch, --undo-redraw, --field-typing, --caret-places, --field-counters, --pdf-unsaved, --find-expression, --justified-break, --narrow-column, --header-footer, --cell-selection: one of the editor's scenarios (EDITOR_SCENARIOS in rig-tools.mjs); the host starts with no file
+// --notebook, --view-switch, --undo-redraw, --field-typing, --caret-places, --field-counters, --pdf-unsaved, --find-expression, --justified-break, --large-reply, --narrow-column, --header-footer, --cell-selection: one of the editor's scenarios (EDITOR_SCENARIOS in rig-tools.mjs); the host starts with no file
 const editorScenario = Object.keys(EDITOR_SCENARIOS).find((name) => flag(`--${name}`)) ?? null
 const notebookPart = option('--notebook-part', null)     // only the checks of this part (notebook-parts.mjs)
 // --file-editing: the user's own .docx edited, saved, recovered after a crash (file-editing-scenario.mjs); alone, or after --notebook
@@ -436,10 +436,21 @@ async function main() {
     stopProcess('host')
     const nextPort = await freePort()
     const env = { ...hostEnv, KH_TEST_CDP_PORT: String(nextPort), KH_TEST_FULL_START: '1' }
-    const host = startProcess('host', hostExe, [], env)
+    let host = startProcess('host', hostExe, [], env)
     // a second launch hands its argument to the running app
     const snapLeft = (n) => { spawnSync(hostExe, [`--debug-snap=screen|${n}|Left`], { cwd: hostDir, env: { ...process.env, ...env }, timeout: 30_000 }) }
-    await attachAndRun(nextPort, (page) => runIssueWindowChecks({ page, check, waitFor, hostPid: host.pid, appRoot, snapLeft }))
+    /** The app closed as the reader closes it, and started again on the same profile. */
+    const restart = async (argument, run) => {
+      closeWindowsOf(host.pid)
+      await waitFor('the app closed', () => host.exitCode != null, 30_000)
+      const againPort = await freePort()
+      host = startProcess('host', hostExe, argument ? [argument] : [], { ...env, KH_TEST_CDP_PORT: String(againPort) })
+      await attachAndRun(againPort, (page) => run(page, host.pid))
+    }
+    await attachAndRun(nextPort, async (page) => {
+      await runIssueWindowChecks({ page, check, waitFor, hostPid: host.pid, appRoot, snapLeft })
+      await runWorkspaceLaunchChecks({ page, hostPid: host.pid, check, waitFor, restart })
+    })
   }
 
   if (ownFiles) {

@@ -1,7 +1,7 @@
 // PDF glyph live test (.github/workflows/pdf-glyph-live.yml): the app's built page (vite preview, test hooks on)
 // in Chromium with GPU flags like WebView2. Opens each test PDF in the app's PDF reader (a /pdf-view tab, as
 // devTestHook.openLocalFile does) and captures page 1's canvas, checks the text layer and the thumbnails, draws
-// page 1 through the organizer and compress openers, and renders with other pdf.js options (relative wasmUrl,
+// page 1 through the organizer's opener, and renders with other pdf.js options (relative wasmUrl,
 // useWorkerFetch:false, worker rendering on/off) in harness.html. Writes TEST_DIR/captures.json for
 // app_compare.py; prints RESULT / FAIL lines and the page console. Never prints PDF text.
 // Usage: node pdf-glyph-live.mjs BASE_URL TEST_DIR
@@ -157,10 +157,10 @@ for (const { pdf, boxes } of PDFS) {
     }
   }
 
-  // Organizer and compress openers, page 1 at scale 2.
-  for (const via of ['organizer', 'compress']) {
+  // The organizer's opener, page 1 at scale 2.
+  for (const via of ['organizer']) {
     try {
-      const r = await page.evaluate(({ via, url }) => window.__khTest.renderPdfVia(via, url, 0, 2), { via, url })
+      const r = await page.evaluate(({ via, url }) => window.__khTest.renderPdfViaOrganizer(url, 0, 2), { via, url })
       const out = `${via}-${pdf}.png`
       if (r.png) fs.writeFileSync(path.join(testDir, out), Buffer.from(r.png.split(',')[1], 'base64'))
       else {

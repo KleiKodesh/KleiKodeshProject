@@ -104,6 +104,9 @@ export interface SemanticSearchResult {
   scores: number[]
   embedMs: number
   searchMs: number
+  /** error 'indexBuilding': how far the build is (0-100) and its time left; null = not known. */
+  buildPercentage?: number | null
+  buildEtaSeconds?: number | null
 }
 
 export const semanticStatus = () => serviceCall<SemanticSearchStatus>('semanticStatus')

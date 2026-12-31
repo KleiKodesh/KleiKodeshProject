@@ -107,10 +107,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const activeId = ref<string>(DEFAULT_WS_ID)
 
   const activeWorkspace = computed(() => workspaces.value.find((w) => w.id === activeId.value))
+  /**
+   * The workspace this page loaded with: its tabs and recents are this one's until the page is gone.
+   * A switch only changes `activeId` and reloads the page, and the page saves once more on its way out
+   * (persistenceFlush.ts): under `activeId` that save would put its tabs in the workspace switched to.
+   */
+  const loadedId = ref<string>(DEFAULT_WS_ID)
   /** The id this window's tabs and per-tab state are stored under (see windowScope). Recents use the plain workspace id. */
-  const storageId = computed(() => windowScopedId(activeId.value))
-  /** The storage id the page started with: a switch reloads the page, so a different one means "about to reload". */
-  let loadedStorageId = storageId.value
+  const storageId = computed(() => windowScopedId(loadedId.value))
 
   // Synchronous — workspaces list is in localStorage
   function init() {
@@ -128,7 +132,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       activeId.value = DEFAULT_WS_ID
       persist()
     }
-    loadedStorageId = storageId.value
+    loadedId.value = activeId.value
   }
 
   /**
@@ -138,7 +142,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
    * workspace, or bring back keys nothing removes.
    */
   function saveDisplaySetting<T>(name: string, value: T): void {
-    if (storageId.value !== loadedStorageId || !existsInSharedList(activeId.value)) return
+    if (activeId.value !== loadedId.value || !existsInSharedList(activeId.value)) return
     lsSet(workspaceDisplayKey(name), value)
   }
 
@@ -160,6 +164,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   function existsInSharedList(id: string): boolean {
     const saved = lsGet<WorkspaceList>(KEYS.SETTINGS_WORKSPACES)
     return (saved?.workspaces ?? workspaces.value).some((w) => w.id === id)
+  }
+
+  /** The page's own workspace was deleted here and the page is about to reload: a save now would bring its keys back. */
+  function isLoadedDeleted(): boolean {
+    return activeId.value !== loadedId.value && !existsInSharedList(loadedId.value)
   }
 
   function persist() {
@@ -229,8 +238,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     workspaces,
     activeId,
     activeWorkspace,
+    loadedId,
     storageId,
     existsInSharedList,
+    isLoadedDeleted,
     saveDisplaySetting,
     init,
     discardWindowData,

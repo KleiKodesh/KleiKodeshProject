@@ -5,6 +5,7 @@
     "section": "Theme",
     "pickerHint": "Interface colors",
     "tintNav": "Background tint strength",
+    "textBrightness": "Text brightness",
     "darkMode": "Dark mode",
     "darkModeHint": "Ctrl+Shift+L",
     "light": "Light",
@@ -18,6 +19,10 @@
     "section": "Application",
     "uiLanguage": "Interface language",
     "uiLanguageHint": "Reloads the app",
+    "tabMode": "Tabs",
+    "tabModeHint": "Single tab: every page opens in the same place. The other tabs come back when tabs are turned on again.",
+    "tabModeSingle": "Single tab",
+    "tabModeMultiple": "Multiple tabs",
     "newTab": "Open new tab to",
     "newTabHint": "The page opened by a new tab",
     "newTabHome": "Home page",
@@ -113,6 +118,9 @@
     "indexFolder": "Folder for the full-text search index",
     "indexFolderHint": "The index is large; moving it restarts the app",
     "indexFolderDefault": "Beside the app (default)",
+    "userSpaceIndexFolder": "Folder for the UserSpace content search index",
+    "hebrewBooksIndexFolder": "Folder for the HebrewBooks content search index",
+    "folderIndexFolderHint": "An existing index moves to the new folder",
     "indexFolderUnreachable": "The index folder \"{folder}\" cannot be reached (a disconnected drive or network folder?). Search is unavailable until you reconnect it or choose another folder.",
     "indexMoveFailed": "The old index could not be moved and is still in \"{folder}\" ({reason}). Delete that folder yourself to free the space; a new index is being built in the chosen folder.",
     "indexFolderNotUsable": "That folder cannot be used (not reachable or not writable). Choose another folder.",
@@ -195,7 +203,17 @@
     "otherHint": "Split with a hyphen; click a name to toggle"
   },
   "reportProblem": {
-    "label": "Found a problem or have a suggestion?"
+    "group": "Problems with the app",
+    "label": "Found a problem or have a suggestion?",
+    "githubBug": "Report a bug on GitHub",
+    "githubSuggestion": "Make a suggestion on GitHub",
+    "email": "Report by email",
+    "createLog": "Create a log file to attach",
+    "logHint": "A file to attach to the report. Personal details, such as names of books and files, are hidden in it. It is published with the report, so look it over before sending",
+    "logSaved": "Log file saved. Attach it to the report: {path}",
+    "logFailed": "The log file could not be created",
+    "mailSubject": "Problem or suggestion - Klei Kodesh",
+    "mailBody": "What happened, or what do you suggest?\n\n\nWhat did you do before that, in order?\n\n\nVersion: {version}\n\nYou can attach a screenshot and the log file.\nPlease note: the text of this email is published on GitHub for everyone to see, without your address. The log file is published too; other files are not."
   },
   "updates": {
     "loading": "Loading...",
@@ -209,7 +227,10 @@
     "section": "Updates and problem reports",
     "status": "Update status",
     "installed": "Installed version: {version}",
-    "waitInstaller": "Please wait a moment for the installer to open",
+    "installerStarted": "The installer was launched. The update is installed only once you finish in the installer window.",
+    "openingInstaller": "Opening the installer...",
+    "withoutWaiting": "Install version {version} without waiting",
+    "waitInstaller": "The installer opens right after the check",
     "checkingShort": "Checking...",
     "checkNow": "Check now",
     "disableNav": "Turn off update checks",
@@ -218,6 +239,10 @@
     "disableLibrary": "Turn off automatic library updates",
     "disableLibraryNav": "Library updates",
     "disableLibraryHint": "The downloaded library won't update automatically"
+  },
+  "textBrightness": {
+    "dimmest": "Dimmest",
+    "hint": "For eyes that find light text on a dark background tiring. Dark mode only; the text always stays readable."
   },
   "tint": {
     "asTheme": "As in theme",
@@ -261,16 +286,24 @@
     "catalogConfirm": "This deletes the book title and table of contents search index and rebuilds it from the library. Other app data is not affected.",
     "catalogDone": "The catalog search index was reset. Rebuilding now runs in the background.",
     "filesConfirm": "This deletes the file search index and rebuilds it from scratch. Rebuilding may take a few minutes.",
+    "userSpaceIndex": "Reset UserSpace content search index",
+    "userSpaceIndexConfirm": "This deletes the index for searching inside your UserSpace files and rebuilds it from scratch. The files themselves are not affected. Rebuilding may take a long time.",
+    "hebrewBooksIndex": "Reset HebrewBooks content search index",
+    "hebrewBooksIndexConfirm": "This deletes the index for searching inside HebrewBooks books and rebuilds it from scratch. The books themselves are not affected. Rebuilding may take a long time.",
+    "folderIndexDesc": "Deletes and rebuilds from scratch; may take a long time",
+    "folderIndexDone": "The index was reset. Rebuilding now runs in the background.",
+    "indexFailed": "Resetting the index failed",
     "filesDone": "The file search index was reset. Rebuilding now runs in the background.",
-    "allConfirm": "This deletes all app data and all search indexes and reloads the app. Rebuilding the indexes may take a few minutes. This cannot be undone.\nYour notes, the libraries you added and the search index folder are kept unless ticked below.",
+    "allConfirm": "This deletes all app data and reloads the app. This cannot be undone.\nYour notes, the libraries you added, the search indexes and their folders are kept unless ticked below.",
     "alsoNotes": "Also delete my highlights, notes and bookmarks",
     "alsoLibraries": "Also remove the libraries I added (the files stay)",
-    "alsoIndexFolder": "Also move the search index back to the default folder",
+    "alsoIndexes": "Also delete all search indexes (they are rebuilt, which may take a long time)",
+    "alsoIndexFolder": "Also move the search indexes back to the default folder",
     "settingsDesc": "Display and reading only; history and tabs kept",
     "searchIndexDesc": "Deletes and rebuilds the search index",
     "catalogDesc": "Rebuilds the title and contents index",
     "filesDesc": "Rebuilds from scratch; may take minutes",
-    "allDesc": "Deletes all app data; notes kept. Cannot be undone"
+    "allDesc": "Deletes all app data; notes and indexes kept. Cannot be undone"
   },
   "themeName": {
     "default": "Default",
@@ -340,7 +373,7 @@
     },
     "db": {
       "title": "Choose a database",
-      "desc": "Kitvei Hakodesh needs the Otzaria or Zayit database. If one of them is already installed, run it once to finish its setup, then choose the database path. You can change the path any time in the app settings."
+      "desc": "These are the book libraries found on this computer. Choose the one to use. If you have a portable Otzaria, or a library somewhere else, point to it here. You can change this any time in the settings."
     },
     "theme": {
       "title": "How should the app look?",
@@ -378,7 +411,9 @@
     "downloadLibrary": "Download the book library (about 2.2 GB)",
     "importLibrary": "Already downloaded the library from the website? Choose the file to install it",
     "pick": "Choose a database file",
-    "devPlaceholder": "Full path to seforim.db"
+    "devPlaceholder": "Full path to seforim.db",
+    "portable": "Portable Otzaria? Choose its folder",
+    "app": {"otzaria": "Otzaria", "zayit": "Zayit", "pardes": "Pardes", "own": "Downloaded by this app"}
   },
   "terms": {
     "p0": "General",
@@ -411,6 +446,7 @@
     "moveTabNext": "Move the tab one place forward",
     "moveTabPrevious": "Move the tab one place back",
     "openTabList": "Open tab list",
+    "toggleTabMode": "Turn tabs on / off",
     "goToTabN": "Go to tab 1-8 / last tab",
     "reopenClosedTab": "Reopen closed tab",
     "nextTab": "Next tab",
@@ -458,6 +494,8 @@
     "selectLineAtCaret": "Select the line at the text cursor (commentary open)",
     "nextSection": "Next section",
     "previousSection": "Previous section",
+    "nextCommentary": "Next commentary (from inside the commentary panel)",
+    "previousCommentary": "Previous commentary (from inside the commentary panel)",
     "showHideCommentaryMarkers": "Show / hide commentary markers",
     "createBookmark": "Create bookmark",
     "removeRestoreVowelsAndCantillation": "Remove / restore vowels and cantillation",
@@ -564,6 +602,15 @@
     "minutes": "{n} min",
     "question": "Force the screen to stay on",
     "offHint": "Windows decides, as usual",
+    "nowTitle": "Keep on right now",
+    "nowUntilStopped": "Until I turn it off",
+    "nowFor": "For",
+    "unitMinutes": "minutes",
+    "unitHours": "hours",
+    "nowOnUntil": "On until {time}",
+    "nowOn": "On until you turn it off",
+    "nowStop": "Stop",
+    "nowAmount": "Length of time",
     "note": "The screen won't dim or lock while the app is in use. It returns to normal when you minimize or close the app."
   },
   "about": {
@@ -648,6 +695,8 @@
     "fonts": "Fonts",
     "layout": "Text layout",
     "mainLibrary": "Main library",
+    "hebrewBooksIndex": "HebrewBooks content search index",
+    "userSpaceIndex": "UserSpace content search index",
     "indexes": "Reset indexes"
   },
   "shortcutsEdit": {
@@ -677,9 +726,7 @@
     "noResults": "No shortcut matches the search."
   },
   "errorReports": {
-    "label": "Your error reports",
-    "hint": "Saved to send: {pending} · Sent: {sent}",
-    "open": "Manage reports"
+    "group": "Reports of mistakes in the text"
   },
   "notebooks": {
     "section": "Notebooks",

@@ -8,6 +8,7 @@ import {
   lineStartsWithNumber,
   printsOwnNumbering,
   sampleNumberedLeaves,
+  shownAltTocLabels,
 } from './altTocTextLabels'
 
 const isHebrewNumeralLabel = (word: string) => altTocLabelNumber(word) != null
@@ -159,5 +160,41 @@ describe('printed numbering', () => {
     expect(isHebrewNumeralLabel('ויצא')).toBe(false)
     expect(isHebrewNumeralLabel('קצז')).toBe(true)
     expect(isHebrewNumeralLabel('טו')).toBe(true)
+  })
+})
+
+describe('seifim', () => {
+  const seifim = (texts: [string, number][]) => ({ structure: { id: 1, key: 'Seifim' }, entries: [entry('סימן א', 10, 0, true), ...texts.map(([t, i]) => entry(t, i, 1))] })
+  const text = () => 'ויש להסתפק כשהמחיצות'
+
+  it('are a type of their own; every other structure stays as it was', () => {
+    const daf = { structure: { id: 2, key: 'Daf' }, entries: [entry('דף ב.', 11, 0)] }
+    const map = buildAltTocLineLabels([seifim([['סעיף א', 11], ['סעיף ב', 12]]), daf], new Set())
+    expect(map.get(10)).toEqual({ breaks: ['סימן א'], inlines: [] })
+    expect(map.get(11)).toEqual({ breaks: [], inlines: ['דף ב.'], seifim: ['סעיף א'] })
+    expect(shownAltTocLabels(map, 11, 'seifim', text)).toBe('סעיף א')
+    expect(shownAltTocLabels(map, 11, 'inlines', text)).toBe('דף ב.')
+    expect(buildAltTocLineLabels([daf], new Set()).get(11)).toEqual({ breaks: [], inlines: ['דף ב.'] })
+  })
+
+  it('bare letters under the same key (Boaz) stay drawn labels', () => {
+    const map = buildAltTocLineLabels([seifim([['א', 11], ['ב', 12]])], new Set())
+    expect(map.get(11)).toEqual({ breaks: [], inlines: ['א'] })
+  })
+
+  it('a name in the structure stays a drawn label', () => {
+    const texts: [string, number][] = [['הקדמה', 5], ...['א', 'ב', 'ג', 'ד', 'ה'].map((l, i): [string, number] => [`סעיף ${l}`, 11 + i])]
+    const map = buildAltTocLineLabels([seifim(texts)], new Set())
+    expect(map.get(5)).toEqual({ breaks: ['הקדמה'], inlines: [] })
+    expect(map.get(15)?.seifim).toEqual(['סעיף ה'])
+  })
+
+  it('never show twice: another structure with the same label, or a text that prints it', () => {
+    const letters = { structure: { id: 3, key: 'Letter' }, entries: [entry('סעיף א', 11, 0)] }
+    const map = buildAltTocLineLabels([seifim([['סעיף א', 11]]), letters], new Set())
+    expect(shownAltTocLabels(map, 11, 'seifim', text)).toBe('סעיף א')
+    expect(shownAltTocLabels(map, 11, 'inlines', text)).toBeUndefined()
+    expect(shownAltTocLabels(map, 11, 'seifim', () => 'סעיף א: ויש להסתפק')).toBeUndefined()
+    expect(buildAltTocLineLabels([seifim([['סעיף א', 11]])], new Set([1])).size).toBe(0)
   })
 })

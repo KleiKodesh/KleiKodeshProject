@@ -25,7 +25,8 @@ namespace KitveiHakodesh.Core.LocalFiles;
 /// </summary>
 public static class PdfIncrementalSaveWriter
 {
-    /// <summary>Returns null on success, else an error message (nothing written).</summary>
+    /// <summary>Returns null on success, else an error message (nothing written).
+    /// <paramref name="journal"/> false = the target is PdfFileWriter's own temp copy (.tmp), not the user's file.</summary>
     public static string? WriteTail(string? path, long offset, byte[]? tail, byte[]? anchor, long? expectedLength = null, bool journal = true)
     {
         // A drive-letter (C:\x.pdf) or UNC (\\server\share\x.pdf) path, as PdfFileWriter; relative
@@ -35,7 +36,7 @@ public static class PdfIncrementalSaveWriter
         bool driveLetter = path.Length >= 3 && path[1] == ':' && path[2] == '\\';
         bool unc = path.Length > 2 && path[0] == '\\' && path[1] == '\\' && path[2] != '?' && path[2] != '.';
         if (!driveLetter && !unc) return "invalid path";
-        if (!string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase)) return "not a pdf";
+        if (journal && !string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase)) return "not a pdf";
         if (tail is null || tail.Length == 0) return "nothing to write";
         if (anchor is null || anchor.Length == 0 || offset < anchor.Length) return "missing anchor";
         if (!File.Exists(path)) return "file not found";

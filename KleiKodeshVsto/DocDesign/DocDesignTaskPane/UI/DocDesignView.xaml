@@ -191,7 +191,7 @@
                         </StackPanel>
                     </Grid>
 
-                    <!-- Window method: line-break hack (any Word) or clean (hangwin.dll, add-in only) -->
+                    <!-- Window method: line-break hack (any Word) or clean (the hangwin patch, add-in only) -->
                     <StackPanel Margin="0,0,0,4">
                         <ComboBox ItemsSource="{Binding ParagraphsViewModel.HangingWindowModes}"
                                   SelectedIndex="{Binding ParagraphsViewModel.HangingWindowMode}"
@@ -230,7 +230,7 @@
                         </StackPanel>
                     </Grid>
 
-                    <!-- Center-last-line method: tab hack (any Word) or clean (centerlast.dll, add-in only) -->
+                    <!-- Center-last-line method: tab hack (any Word) or clean (the centerlast patch, add-in only) -->
                     <StackPanel Margin="0,0,0,4">
                         <ComboBox ItemsSource="{Binding ParagraphsViewModel.CenterLastLineModes}"
                                   SelectedIndex="{Binding ParagraphsViewModel.CenterLastLineMode}"
@@ -342,7 +342,7 @@
                         </Button>
                     </StackPanel>
 
-                    <!-- Align-columns method: space-after hack (any Word) or clean (vertical Justified + vjfix.dll, add-in only) -->
+                    <!-- Align-columns method: space-after hack (any Word) or clean (vertical Justified + the vjfix patch, add-in only) -->
                     <StackPanel Margin="0,0,0,4">
                         <ComboBox ItemsSource="{Binding ColumnsViewModel.AlignColumnsModes}"
                                   SelectedIndex="{Binding ColumnsViewModel.AlignColumnsMode}"

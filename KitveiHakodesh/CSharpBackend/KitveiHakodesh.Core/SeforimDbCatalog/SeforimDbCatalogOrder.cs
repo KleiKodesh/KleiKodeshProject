@@ -56,6 +56,12 @@ public sealed partial class SeforimDbCatalogIndex
         public required List<string> OrderWords;
         public Dictionary<int, CoveredTitle> CoveredTitles = [];
 
+        /// <summary>The words that count as the typed <paramref name="word"/>, itself first.</summary>
+        public IEnumerable<string> FormsOf(string word)
+            => Variants.Lookup(word).Prepend(word)
+                .Union(Tokens.Where(t => t.OneWord && t.Alternatives[0][0] == word).SelectMany(t => t.Alternatives)
+                    .SelectMany(alt => Variants.Lookup(alt[0]).Prepend(alt[0])));
+
         /// <summary>The query IS this entry's address (issue #440): it names the whole title and the
         /// whole leaf, and every typed word lands on the path. Normalization (abbreviations, "." / ":"
         /// amud marks, spelling) already made both sides the same words, so those count as exact.</summary>
@@ -70,8 +76,8 @@ public sealed partial class SeforimDbCatalogIndex
             var path = SeforimDbCatalogTextNormalizer.Tokenize(hit.FullTocPath);
             return QueryCounts.All(typed =>
             {
-                var forms = Variants.Lookup(typed.Key);
-                return path.Count(word => word == typed.Key || forms.Contains(word)) >= typed.Value;
+                var forms = FormsOf(typed.Key).ToHashSet();
+                return path.Count(forms.Contains) >= typed.Value;
             });
         }
     }
@@ -132,7 +138,7 @@ public sealed partial class SeforimDbCatalogIndex
         private string WordsMissing()
         {
             static List<string> Sets(QueryReading r, string? when = null)
-                => [.. r.QueryCounts.Select(c => Q.WordSet(r.Variants.Lookup(c.Key).Prepend(c.Key), c.Value, when))];
+                => [.. r.QueryCounts.Select(c => Q.WordSet(r.FormsOf(c.Key), c.Value, when))];
             var both = Sets(typed);
             if (added is null) return Q.FewestMissing(FieldFullTocPath, both);
             both = [.. both.Intersect(Sets(added))];
@@ -170,6 +176,9 @@ public sealed partial class SeforimDbCatalogIndex
             string stays = Define(Either(r => And(HeadingTyped(r), Q.TermU64(FieldLeafAddsTitleWordDv, 1)))!);
             if (nearMisses) stays = Define(Or(stays, Title)!);
             string[] reading = added is null ? [] : [Q.FirstOf([_asTyped])];
+            // A word written another way in the library: the rows holding it as typed and the others are apart.
+            string[] apart = [.. typed.Tokens.Where(t => t.OneWord).SelectMany(t => t.Alternatives.Skip(1))
+                .Select(alt => Q.FirstOf([Q.Terms(FieldFullTocPath, typed.Variants.Lookup(alt[0]).Prepend(alt[0]))]))];
             string missing = WordsMissing();
             var rules = new List<string>();
             string inOrder = Either(r => r.OrderWords.Count < 2 ? Q.All : Q.InOrder(FieldFullTocPath, r.OrderWords))!;
@@ -178,12 +187,12 @@ public sealed partial class SeforimDbCatalogIndex
                 rules.Add(Q.LeaveOut([.. reading, level, book], [Q.FirstOf([inOrder])]));
                 if (added is not null && typed.OrderWords.Count >= 2) rules.Add(Q.LeaveOut([level, book], [Q.FirstOf([inOrder])], against: _asTyped, unless: _asTyped));
             }
-            rules.Add(Q.LeaveOut([.. reading, byLiteral, book], [missing, titleFirst], against: Title, unless: stays));
+            rules.Add(Q.LeaveOut([.. reading, .. apart, byLiteral, book], [missing, titleFirst], against: Title, unless: stays));
             string typedStays = Or(stays, _asTyped)!;
             // (before the next rule, which can take the typed title itself)
-            if (added is not null) rules.Add(Q.LeaveOut([byLiteral, book], [missing, titleFirst], against: And(Title, _asTyped), unless: typedStays));
-            rules.Add(Q.LeaveOut([.. reading, byLiteral, book, structure], [missing, level], unless: stays));
-            if (added is not null) rules.Add(Q.LeaveOut([byLiteral, book, structure], [missing, level], against: _asTyped, unless: typedStays));
+            if (added is not null) rules.Add(Q.LeaveOut([.. apart, byLiteral, book], [missing, titleFirst], against: And(Title, _asTyped), unless: typedStays));
+            rules.Add(Q.LeaveOut([.. reading, .. apart, byLiteral, book, structure], [missing, level], unless: stays));
+            if (added is not null) rules.Add(Q.LeaveOut([.. apart, byLiteral, book, structure], [missing, level], against: _asTyped, unless: typedStays));
             return rules;
         }
 

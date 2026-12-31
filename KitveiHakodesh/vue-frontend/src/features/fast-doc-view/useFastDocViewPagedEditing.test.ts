@@ -69,6 +69,19 @@ describe('the pages behind an edit, in the Pages view', () => {
   })
 })
 
+describe('the blocks drawn, told with an edit', () => {
+  it('the pages read, not the page of a caret far from them; a paragraph over two pages counts once', () => {
+    const { editing } = opened()
+    expect(editing.drawnRange()).toEqual([4, 5])
+    for (const blocks of [[20, 21, 22], [22, 23], [90]])
+      document.querySelector('.paged-page')!.insertAdjacentHTML('afterend', `<div class="paged-page">${blocks.map((block) => `<div class="paged-block" data-block="${block}"></div>`).join('')}</div>`)
+    // (put in after the first page: 90, 22 23, 20 21 22)
+    expect(editing.drawnRange()).toEqual([20, 23])
+    document.querySelectorAll('.paged-page')[2]!.before(document.querySelectorAll('.paged-page')[3]!)
+    expect(editing.drawnRange()).toEqual([20, 24])
+  })
+})
+
 describe('a page drawn again around the blocks that stand', () => {
   it('only the new ones are made ready; the line of a break alone is not put in twice', () => {
     const { editing } = opened()

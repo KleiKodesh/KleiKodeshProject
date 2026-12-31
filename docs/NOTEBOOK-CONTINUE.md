@@ -1,3 +1,5 @@
+**Moved to another user (2026-12-31): read docs/handoff/2026-12-31/NOTEBOOK-EDITOR.md first; it wins over everything below.**
+
 # Notebook editor: continue here (state of Sunday 2026-12-27, about 10:00 Jerusalem)
 
 Work was stopped by the user (tokens) and moves to another computer with a different Claude account. Nothing of the old sessions,
@@ -42,7 +44,30 @@ As said: "finish all what [you are] working on now but don't start working on ne
 - Bugs go on: typing while an undo waits, an input method's word beside a box, cells over several rows across a page's end.
 - Waiting for the user's word: the Layout tab, body control, tables laid out page by page, the older Word modes, headers in a copy, steps 17-20.
 
-## State of Tuesday 2026-12-29, 03:30 Jerusalem (wins over the state of Monday and all below)
+## PAUSED by the user, Tuesday 2026-12-29, 08:20 Jerusalem (wins over all below)
+All work stands still until the user says to go on; then the same limits as in "NO NEW WORK" above. Every session has stopped and pushed; the scheduled task
+(trig_01CTC9wJCa3NwjMEHKEYvBAc) is switched off, turn it on again when work resumes. Each tip's commit body has its own handoff.
+Landed 29 Dec: find in selected cells + copy for Word (FDV 31ea924e, app 3d3e2a356; branch-check green). Journal on master 20, PAGED_LAYOUT_VERSION 54.
+
+1. Command speed, nearest to landing: app wip/command-speed-6 d290eb244, FDV 3196640b, scroller c22e5a66 must land with it. Reviewed; golden, page-checks and
+   fidelity in Word green on 3e37d146 (no layout file changed since). branch-check green. Windows live 52459916994: 13 of 15 scenarios green, two stopped:
+   page-edge: cells-over-pages.mjs, "/stub.js does not provide an export named 'uiLanguage'" (the stub lacks a new export; cause not looked at);
+   cell-selection: runKept, cell-selection-scenario.mjs:579, 10 s without the console line it waits for (on Linux 28/0; test or page: not known).
+   Then again: those two; docx-package-save on the tip (52459921786 did not run); the six command-speed-* parts (52459965900 cancelled).
+   Slower than Monaco still: Pages view lists, numbering, style gallery, formats not drawn at the key; flow at the document's end (18 against 14 ms).
+2. Typing while an edit waits: app wip/typing-while-undo f57bd5010 (on 1's tip). Half done: 7 unit tests fail, the shortcut listeners, no live run yet.
+   List: docs/handoff/2026-12-27/typing-while-undo-faults.md on that branch. On master today, keys within some 20 ms: Ctrl+B then Delete takes the letter before the selection.
+3. Tables and paste: FDV wip/table-bugs 0565e661, app 5be2ea1b4 (journal 21). Reviewer's points: 4 done; 2 and 5 written, not fully run; 1 open: in the Pages view the second
+   Shift+arrow after a copy jumped to the paragraph before; 3 stays as Word does it. Then runs, NOTES, review.
+   Reviewer's cases for 1 (block "שורה 21", caret after ש; S = Shift+arrow, C copy, X cut, L a letter; 0 and 150 ms apart, with and without a held edit):
+   S C S C -> "ור"; S C S X -> "ור", text "שה 21"; S C S S C -> "ורה"; S C S L -> "ו", "שםה 21"; S C S Delete -> "ו", "שה 21".
+   For 2: "ו" bold, copied, three arrows, paste after 0 / 20 / 100 ms -> "שורהו 21", both ו bold.
+4. Text beside objects: FDV wip/text-beside 93a71a57 (version 55). Indents, columns and the kept paragraph mended in the known cases; the columns still decided in two places;
+   not run in Chromium 131. Then the reviewer, the long runs, golden.
+5. Row spans: FDV wip/row-spans 9c8f1a75 (version 56). A last mend touches ordinary tables: run 931, page checks, the 368 random documents again, then the reviewer.
+Waiting for the user's word besides the list above: moving text and cells by dragging as LibreOffice does (one undo step, formatting kept).
+
+## State of Tuesday 2026-12-29, 03:30 Jerusalem (older)
 Landed since: typing's place, headers and footers, objects through the page, cell selection, section after notes, order of marks, caret places,
 an input method's word beside a box, page-ends (FDV a61fac03, app 8b3c256c2). branch-check on master d2d7eb239 green. PAGED_LAYOUT_VERSION 54, journal 20.
 In work, a cloud session each; every tip has its open findings, none may land as it is:

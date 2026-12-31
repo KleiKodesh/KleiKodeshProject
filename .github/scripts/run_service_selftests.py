@@ -20,21 +20,36 @@ SELFTESTS = [
     # What a batch of journal records changes in the file index: random renames, moves, deletes on a drive made up in memory, against a fresh listing
     ('--file-index-batch-selftest', [], 'file-index batch selftest: PASS'),
     ('--fts-scope-selftest', [], 'fts-scope selftest: PASS'),
+    # The companion's map of the lines that have a word-link mark (issue #403): same marks as the lookup by link, rebuilt for a changed or another library
+    ('--word-link-map-selftest', [], 'word-link map selftest: PASS'),
+    # A TOC path beside the book's title leaves out a root that only repeats the title, written the same or a little differently
+    ('--title-root-selftest', ['KitveiHakodesh/vue-frontend/src/features/book-view/toc/titleRoot.cases.json'], 'title root selftest: PASS'),
     ('--notesbook-selftest', [], 'notes-book selftest: PASS'),
     # Synthetic files: packs, user notes shared with Otzaria, library-switch merge, semantic catalog parity with the engine's Dart reader, the notebook's service side
     ('--semantic-pack-selftest', [], 'SEMANTIC-PACK: PASS'),
     ('--combined-search-selftest', [], 'COMBINED-SEARCH: PASS'),
     ('--otzaria-notes-selftest', [], 'otzaria notes selftest: PASS'),
+    ('--found-libraries-selftest', [], 'found libraries selftest: PASS'),
+    ('--personal-books-selftest', [], 'personal books selftest: PASS'),
+    ('--hebrewbooks-download-selftest', [], 'hebrewbooks download selftest: PASS'),
     ('--userdb-carryover-selftest', [], 'userdb carry-over selftest: PASS'),
+    ('--userspace-selftest', [], 'USERSPACE: PASS'),
     ('--shared-data-selftest', [], 'ok   streams end with the service'),
     ('--line-phrase-selftest', ['KitveiHakodesh/vue-frontend/src/utils/searchPhrase.cases.json'], r'  PASS .*'),
     ('--semantic-catalog-parity', [], r'catalog parity: \d+ good, \d+ refused, 0 failures'),
     ('--fastdocview-replace-undo-selftest', [], 'Replace All undo / redo selftest: all ok'),
     ('--fastdocview-save-as-undo-selftest', [], 'Save As undo selftest: all ok'),
+    # PDF compression in its helper process: stopped in each phase, a changed result refused, put in place and back
+    ('--pdf-compress-selftest', [], 'pdf compress selftest: PASS'),
     ('--notebook-set-aside-selftest', [], 'ALL PASSED'),
     ('--fastdocview-renumber-selftest', [], 'ALL PASSED'),
     ('--fastdocview-refusal-selftest', [], 'ALL PASSED'),
     ('--fastdocview-stop-selftest', [], 'ALL PASSED'),
+    # The file explorer page: the real Windows context menu read and run
+    ('--shell-menu-selftest', [], 'shell menu selftest: PASS'),
+    ('--explorer-listing-selftest', [], 'explorer listing selftest: PASS'),
+    # The vowelings offered for one word hold that word alone (the Nakdan pane puts them in its place)
+    ('--nakdan-word-selftest', [], 'nakdan word selftest: PASS'),
 ]
 
 

@@ -270,6 +270,34 @@ describe('fastDocViewSharedOpens', () => {
     await editor.release()
   })
 
+  it('editing: an own drawn edit, one taken back and blocks read again say that no table cell came or went (a find in selected cells stays on them)', async () => {
+    const { api } = fakeApi()
+    const fullApi = {
+      ...api,
+      open: async () => summaryOf('doc', { isIndexComplete: true }),
+      headings: async () => [],
+      weights: async () => new Int32Array(10),
+      blocks: async (_id: string, first: number, count: number) =>
+        ({ version: 0, blockCount: 10, blocks: Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `b ${first + i}`, notes: [] })) }),
+    } as unknown as FastDocViewApi
+    const scope = effectScope()
+    const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
+    await view.open('C:/x.docx')
+    await view.ensureBlocks(0, 10)
+    const told: unknown[] = []
+    view.onBlocksChanged((first, oldLast, newLast, _typed, refetchOnly, _changed, _reach, _isDrawnHere, cells) => { if (!refetchOnly) told.push([first, oldLast, newLast, cells]) })
+    const none = { added: 0, removed: 0 }
+    view.drawLocally(4, 4, [{ kind: 'paragraph', html: 'a' }, { kind: 'paragraph', html: 'b' }])
+    expect(told.splice(0)).toEqual([[4, 4, 5, none]])
+    view.takeBackDrawn(4, 4, 5, {})
+    expect(view.blockCount.value).toBe(10)
+    expect(told.length).toBeGreaterThan(0)
+    expect(told.splice(0).map((one) => (one as unknown[])[3])).toSatisfy((cells: unknown[]) => cells.every((one) => JSON.stringify(one) === JSON.stringify(none)))
+    view.refetchBlocks([2, 3])
+    expect(told).toEqual([[2, 3, 3, none]])
+    scope.stop()
+  })
+
   describe('a view\'s own drawn edit that comes back as the whole content', () => {
     async function drawingView() {
       const { api, opened } = fakeApi()

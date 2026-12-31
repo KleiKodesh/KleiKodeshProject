@@ -1,31 +1,26 @@
 using DocDesignTaskPane.Helpers;
 using System;
-using System.IO;
 using System.Runtime.InteropServices;
 
 namespace DocDesignTaskPane.HebrewNumbering
 {
     /// <summary>
-    /// Loads native\hebnum.dll into Word's process and passes it the user's Hebrew numbering settings.
+    /// Loads the hebnum patch (native\hebnum.c) into Word's process and passes it the user's Hebrew numbering settings.
     /// The DLL patches Office's number-to-text function (MSO!MsoCchFormatLongNfc) in memory only, so Word's
     /// Hebrew formats (\* hebrew1, \* hebrew2, Hebrew footnote and page numbers) keep working past 392
     /// and follow the chosen style. Nothing on disk or in the documents changes; it runs on Word's own
     /// threads and starts none. Research: MsWordPatch\FINDINGS.md.
-    /// 64-bit Office only (the DLL checks the exact Office build and stays inactive on any other).
+    /// The DLL checks the function's first bytes and stays inactive on an Office build it does not know.
     /// </summary>
     public static class HebrewNumberingFix
     {
-        public const string DllName = "hebnum.dll";
-
-        [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern IntPtr LoadLibrary(string path);
-
-        [DllImport(DllName, CallingConvention = CallingConvention.Winapi)]
-        static extern int HebnumConfigure(int enabled, int marks, int footnoteMarksNone, int taboo, int thousands, int alphabetic);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        delegate int HebnumConfigureFn(int enabled, int marks, int footnoteMarksNone, int taboo, int thousands, int alphabetic);
+        static HebnumConfigureFn HebnumConfigure;
 
         static bool _loaded;
 
-        /// <summary>True when the patch is installed in this Word (64-bit, recognised Office build).</summary>
+        /// <summary>True when the patch is installed in this Word (recognised Office build).</summary>
         public static bool IsActive { get; private set; }
 
         /// <summary>Loads the DLL once and applies the saved settings. Never throws.</summary>
@@ -35,10 +30,8 @@ namespace DocDesignTaskPane.HebrewNumbering
             {
                 if (!_loaded)
                 {
-                    if (!Environment.Is64BitProcess) return;
-                    // CodeBase, not Location: VSTO shadow-copies add-in assemblies to a cache folder without hebnum.dll
-                    string dir = Path.GetDirectoryName(new Uri(typeof(HebrewNumberingFix).Assembly.CodeBase).LocalPath);
-                    if (LoadLibrary(Path.Combine(dir, DllName)) == IntPtr.Zero) return;
+                    HebnumConfigure = NativeDll.Load<HebnumConfigureFn>("HebnumConfigure");
+                    if (HebnumConfigure == null) return;
                     _loaded = true;
                 }
                 Apply();

@@ -4,7 +4,6 @@ import {
   IconChevronDown16Regular,
   IconChevronLeft16Regular,
   IconDelete16Regular,
-  IconFolderSearch16Regular,
   IconArrowMove20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { useResizeObserver } from '@vueuse/core'
@@ -12,6 +11,7 @@ import { useFolderReorder } from './useFolderReorder'
 import BookGlyph from '@/components/BookGlyph.vue'
 import FolderGlyph from '@/components/FolderGlyph.vue'
 import AddGlyph from '@/components/AddGlyph.vue'
+import { documentIcon } from '@/utils/documentIcons'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { fileIcon, fileTitle, fileTooltip } from './fsItemFileIcon'
 import FileRowSide from './FileRowSide.vue'
@@ -60,6 +60,8 @@ const emit = defineEmits<{
   pickFolder: [CategoryNode[]]
 }>()
 const reorder = useFolderReorder(() => props.canMove, (from, to) => emit('moveFolder', from, to))
+/** The side bar's own icon of the personal files' text search. */
+const INDEX_ICON = documentIcon('userSpaceSearch').icon20
 
 // parent = the index of the row's folder row (-1 at the top), for the sticky path headers.
 type TreeRow = { uid: string; level: number; parent: number } & (
@@ -325,7 +327,7 @@ function selectRow(index: number, event?: MouseEvent) {
           @mousedown.prevent
           @click.stop="emit('indexFolder', row.node)"
         >
-          <IconFolderSearch16Regular />
+          <component :is="INDEX_ICON" />
         </button>
         <button
           v-if="row.kind === 'folder' && canRemove?.(row.node)"

@@ -9,10 +9,10 @@ import { useGroupedToolbar, itemWidth, type GroupedToolbarItem } from '@/composa
    (composables/useToolbarOverflow.ts); this file names the controls and their widths. */
 
 /**
- * The clean-text combo (BookViewCleanTextCombo) takes its eraser button plus the chevron (14px), its two separator borders (1px each) and
+ * A split button (ToolbarSplitDropdown) takes its main button plus the chevron (14px), its two separator borders (1px each) and
  * their padding (2px each). It is one pair: both halves always stay together.
  */
-export const CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS = 1 + (14 + 2 * 1 + 2 * 2) / TOOLBAR_BUTTON_SIZE
+export const SPLIT_BUTTON_WIDTH_IN_BUTTONS = 1 + (14 + 2 * 1 + 2 * 2) / TOOLBAR_BUTTON_SIZE
 /**
  * Every control on the toolbar, in the order it collapses - the FIRST key here is the first
  * to go. No control is pinned: a pane narrow enough loses all of them into the flyout, the
@@ -54,6 +54,15 @@ export const TOOLBAR_OVERFLOW_ORDER = [
   'line-step',
   'toc',
 ] as const
+
+/**
+ * The order for a book with a scan on this computer: its button opens the scan in one click, so
+ * it stays on the bar longer - up to the commentary panels, search and navigation.
+ */
+export const TOOLBAR_OVERFLOW_ORDER_WITH_SCAN: readonly ToolbarOverflowKey[] = TOOLBAR_OVERFLOW_ORDER.flatMap(
+  (key): ToolbarOverflowKey[] =>
+    key === 'hebrewbooks-editions' ? [] : key === 'side-commentaries' ? ['hebrewbooks-editions', key] : [key],
+)
 
 export type ToolbarOverflowKey = (typeof TOOLBAR_OVERFLOW_ORDER)[number]
 
@@ -130,7 +139,13 @@ export function useBookViewToolbarOverflow(
   isVertical: ComputedRef<boolean>,
   /** Whether a control is rendered at all, on the bar or in the menu: a rendered menu-only control keeps the more button up. */
   isRendered: (key: ToolbarOverflowKey) => boolean,
+  /** The book has a scan on this computer: the editions control is a split button, and collapses later. */
+  hasLocalScan: () => boolean,
 ) {
+  const items = TOOLBAR_ITEMS.map((it) =>
+    it.key === 'hebrewbooks-editions' ? { ...it, width: () => (hasLocalScan() ? SPLIT_BUTTON_WIDTH_IN_BUTTONS : 1) } : it,
+  )
+  const order = () => (hasLocalScan() ? TOOLBAR_OVERFLOW_ORDER_WITH_SCAN : TOOLBAR_OVERFLOW_ORDER)
   const moreAlwaysShown = () => [...MENU_ONLY_KEYS].some(isRendered)
-  return useGroupedToolbar(toolbarEl, TOOLBAR_ITEMS, TOOLBAR_OVERFLOW_ORDER, isPresent, isVertical, moreAlwaysShown)
+  return useGroupedToolbar(toolbarEl, items, order, isPresent, isVertical, moreAlwaysShown)
 }

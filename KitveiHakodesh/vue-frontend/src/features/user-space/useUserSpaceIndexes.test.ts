@@ -17,6 +17,11 @@ vi.mock('@/webview-host/bridge', () => ({
   folderIndexStatus: async () => ({ indexes: [...service.indexes] }),
   folderIndexStatusStream: async function* () {},
   folderIndexAdd: async (folder: string) => { service.indexes.push(state(folder)); return { folder, indexFolder: folder, created: true } },
+  folderIndexSetPaused: async (folder: string, paused: boolean) => {
+    const index = service.indexes.find((i) => i.folder === folder)
+    if (index) Object.assign(index, { paused, phase: paused ? 'ready' : 'queued' })
+    return !!index
+  },
   folderIndexRemove: async (folder: string) => { service.indexes = service.indexes.filter((i) => i.folder !== folder); return { removed: true, directory: '', deleteError: '' } },
 }))
 
@@ -58,5 +63,15 @@ describe('the catalog and the indexes are one list', () => {
     store.remove(key)
     await spaces.adoptIndexedFolders()
     expect(paths(store)).toEqual([])
+  })
+
+  it('an index is paused and resumed, and the status says so; no index, no silence', async () => {
+    service.indexes = [state('D:\\Books', { phase: 'building', pdfsWaitingForText: 3 })]
+    const { spaces } = open()
+    await spaces.setPaused('D:\\Books', true)
+    expect(spaces.userIndexes.value[0]).toMatchObject({ paused: true, phase: 'ready', pdfsWaitingForText: 3 })
+    await spaces.setPaused('D:\\Books', false)
+    expect(spaces.userIndexes.value[0]).toMatchObject({ paused: false, phase: 'queued' })
+    await expect(spaces.setPaused('D:\\Gone', true)).rejects.toThrow('D:\\Gone')
   })
 })

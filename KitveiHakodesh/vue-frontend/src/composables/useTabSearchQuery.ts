@@ -2,7 +2,7 @@ import { onBeforeUnmount, onScopeDispose } from 'vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import type { Tab } from '@/stores/tabStore'
-import { navigatesDestinationsInPlace } from '@/webview-host/bridge'
+import { opensPagesInPlace } from '@/webview-host/tabMode'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 
 /**
@@ -24,7 +24,7 @@ export function useTabSearchQuery(options: {
   const tabId = usePaneNavigation().activeTabId
   const tabStore = useTabStore()
   function save() {
-    const keep = navigatesDestinationsInPlace || tabStore.tabOrStandIn(tabId)?.route === options.route
+    const keep = opensPagesInPlace() || tabStore.tabOrStandIn(tabId)?.route === options.route
     tabStore.updateTab(tabId, { [options.field]: keep ? options.query() || undefined : undefined } as Partial<Tab>)
   }
   onScopeDispose(registerPositionCapture(save, tabId))

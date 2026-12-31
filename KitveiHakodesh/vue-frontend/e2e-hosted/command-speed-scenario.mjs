@@ -17,7 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { writeDocxParts } from './docx-files.mjs'
 import { logProfile } from './replace-speed-scenario.mjs'
-import { HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, TABLE_AT, TABLE_ROWS, WORD, installMeter, keyPress, kindOf, mousePress, rounded, summary, textOf, timeCommand } from './command-speed-meter.mjs'
+import { HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, TABLE_AT, TABLE_ROWS, WORD, installMeter, keyPress, kindOf, mousePress, rounded, spread, summary, textOf, timeCommand } from './command-speed-meter.mjs'
 
 const HEADING_TEXT = (i) => `כותרת ${i}`
 
@@ -71,8 +71,8 @@ const COMMANDS = [
   { id: 'copy (keys)', scopes: ['word', 'lines'], key: 'Control+c', monaco: 'copy', firstFrame: true, undoable: false },
   { id: 'paste (keys)', scopes: ['caret'], key: 'Control+v', monaco: 'paste', clip: 'word' },
   { id: 'paste 5 paragraphs (keys)', scopes: ['caret'], key: 'Control+v', monaco: 'pasteLines', clip: 'lines' },
-  { id: 'cut (right-click menu)', scopes: ['word'], menu: (b) => b.edit.cut, monaco: 'cut' },
-  { id: 'paste (right-click menu)', scopes: ['caret'], menu: (b) => b.edit.paste, monaco: 'paste', clip: 'word' },
+  { id: 'cut (right-click menu)', scopes: ['word'], menu: (b) => b.edit.cut, monaco: 'menuCut' },
+  { id: 'paste (right-click menu)', scopes: ['caret'], menu: (b) => b.edit.paste, monaco: 'menuPaste', clip: 'word' },
   { id: 'select all (keys)', scopes: ['caret'], key: 'Control+a', monaco: 'selectAll', undoable: false, firstFrame: true },
   { id: 'replace one (find bar)', scopes: ['find'], test: 'replace-one', monaco: 'replaceOne', monacoScope: 'caret' },
   { id: 'undo (tab strip)', scopes: ['word'], strip: 'undo', monaco: 'mark', monacoAction: 'undo', undoable: false },
@@ -81,6 +81,8 @@ const COMMANDS = [
   { id: 'zoom in (tab strip)', scopes: ['caret'], strip: 'zoom-in', monaco: 'zoom', undoable: false },
   { id: 'side bar opened (tab strip)', scopes: ['caret'], strip: 'toc', monaco: 'narrowWrapped', beside: 'narrow', oneFrame: true, undoable: false },
   { id: 'heading picked (side bar)', scopes: ['caret'], side: 'heading', monaco: 'reveal', undoable: false },
+  // its blocks are read from the file at the click; above they may still be held from the round before (its `calls` tell)
+  { id: 'heading picked, first jump (side bar)', scopes: ['caret'], side: 'heading', isFirstJump: true, monaco: 'reveal', undoable: false },
   { id: 'bold (keys)', scopes: RANGES, key: 'Control+b', monaco: 'mark' },
   { id: 'bold (ribbon)', scopes: ['word'], button: 'bold', monaco: 'mark' },
   { id: 'italic', scopes: RANGES, key: 'Control+i', monaco: 'mark' },
@@ -168,7 +170,7 @@ function installHands() {
   meter.onScreen = false
   /** Where the text stands counts too (the side bar moves it over, and wraps none of it where there is room). */
   meter.isPlaced = false
-  /** The rows around the command as drawn: what is in them, how they look, where they stand against the first. */
+  /** The rows around the command as drawn: what is in them, how they look, where they stand against the first. Not what no one sees: a note's number in the file, what the next Enter asks. */
   meter.near = () => { const [from, to] = meter.window; return meter.rows().filter((row) => row.index >= from && row.index <= to) }
   meter.signature = () => {
     let near = meter.near().map((row) => ({ ...row, box: row.text.getBoundingClientRect() }))
@@ -176,7 +178,7 @@ function installHands() {
     near.sort((a, b) => a.index - b.index || a.box.top - b.box.top)
     const top = near.length ? near[0].box.top : 0, left = near.length ? near[0].box.left : 0      // (sideways too: a page moves over when the pages' width settles)
     const marks = document.querySelector('.fdv-show-marks') ? 'marks\n' : ''
-    return marks + (meter.isPlaced ? `at ${Math.round(left)}\n` : '') + near.map(({ text, index, box }) => `${index} ${Math.round(box.left - left)},${Math.round(box.top - top)} ${Math.round(box.width)}x${Math.round(box.height)} ${text.getAttribute('style') ?? ''} ${text.innerHTML.replace(/ data-note-id="\d+"/g, '')}`).join('\n')
+    return marks + (meter.isPlaced ? `at ${Math.round(left)}\n` : '') + near.map(({ text, index, box }) => `${index} ${Math.round(box.left - left)},${Math.round(box.top - top)} ${Math.round(box.width)}x${Math.round(box.height)} ${text.getAttribute('style') ?? ''} ${text.innerHTML.replace(/ data-(?:note-id="\d+|enter-read="\w+)"/g, '')}`).join('\n')
   }
   const host = () => document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
   meter.focusText = () => { if (document.activeElement !== host()) host().focus({ preventScroll: true }) }
@@ -213,6 +215,9 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   if (!['flow', 'pages'].includes(view) || !(place in PLACES)) throw new Error(`--command-speed ${part}: <flow|pages>-<start|middle|end>`)
   const base = PLACES[place]
   const monaco = monacoResults !== null && fs.existsSync(monacoResults) ? JSON.parse(fs.readFileSync(monacoResults, 'utf8')) : { results: {} }
+  /** Over Monaco: by more than its own halves are apart in this run. */
+  const margin = spread(monaco.results)
+  if (monacoResults !== null) log(`MARGIN command-speed ${margin} ms: how far apart the medians of Monaco's own two halves are, the middle one of ${Object.keys(monaco.results).length} actions`)
   // COMMAND_SPEED_ONLY=<regular expression>: while working on one command, only those it matches
   const only = process.env.COMMAND_SPEED_ONLY ? new RegExp(process.env.COMMAND_SPEED_ONLY) : null
   const locale = (name) => ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, `${name}.json`), 'utf8')))
@@ -487,7 +492,12 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       return await timeCommand({
         page, rounds, type: command.key ? 'keydown' : command.strip === 'zoom-in' ? 'pointerdown' : 'click', firstFrame: command.firstFrame,
         undoable: how === 'undo' && command.undoable !== false, undoesLast: view === 'flow' || how === 'undo',
-        select: async () => { if (command.side) { await scrollTo(top); await settled() } await select(scope) },
+        select: async () => {
+          // a first jump: the page's block cache (800, the farthest from the reader go first) filled from other places
+          if (command.isFirstJump) for (const place of [5_000, 10_000, 15_000, 20_000, 25_000, 30_000]) { await scrollTo(place); await settled() }
+          if (command.side) { await scrollTo(top); await settled() }
+          await select(scope)
+        },
         prepare: press(command, scope),
         beforeUndo: async () => { if (command.note) await page.keyboard.press('Escape'); await page.evaluate(() => window.__speedMeter.focusText()) },
         cleanup: command.id === 'show marks' ? () => keys('Control+Shift+Digit8') : command.strip || command.undoable === false ? cleanups[command.strip] : view === 'pages' ? afterPagesRound(how, top, command.note) : undefined,
@@ -553,8 +563,8 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
         if (monacoResults === null) continue
         if (command.oneFrame && (ours.frames > 1 || ours.longest > LONGEST_FRAME_MS)) told.push(`${action} shown in frame ${ours.frames}, the longest ${ours.longest} ms (one frame of ${rounded(LONGEST_FRAME_MS)})`)
         if (!theirs) told.push(`${action}: Monaco's ${command.monaco} was not measured`)
-        else if (ours.ms > theirs.ms || ours.longest > theirs.longest) {
-          told.push(`${action} ${ours.ms} ms, longest frame ${ours.longest} (Monaco ${theirs.ms}, ${theirs.longest})`)
+        else if (ours.ms > theirs.ms + margin || ours.longest > theirs.longest + margin) {
+          told.push(`${action} ${ours.ms} ms, longest frame ${ours.longest} (Monaco ${theirs.ms}, ${theirs.longest}; margin ${margin})`)
           over.push({ command, scope, how, excess: ours.ms - theirs.ms })
         }
       }
@@ -563,6 +573,12 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     }, 600_000)      // (its rounds end sooner by themselves: timeCommand; a check that ends here stops the checks after it)
     fs.writeFileSync(path.join(artifacts, `command-speed-${part}.json`), JSON.stringify({ part, monaco, results, failures }, null, 1))
   }
+
+  await check(`command speed ${part}: the clicks' answers are read in their own frames`, async () => {
+    const { taken, missed } = await page.evaluate(() => window.__khReplies)
+    if (wanted.some((one) => !one.key && !one.clip) && taken <= missed) throw new Error(`${taken} read in the click's frame, ${missed} not there by then (serviceReplyBuffer.ts)`)
+    return `${taken} read in the click's frame, ${missed} not there by then`
+  })
 
   // why: the commands furthest over Monaco (by more than a frame) once more under the CPU profiler, its own cost in the numbers
   await check(`command speed ${part}: CPU profiles of the commands over Monaco`, async () => {

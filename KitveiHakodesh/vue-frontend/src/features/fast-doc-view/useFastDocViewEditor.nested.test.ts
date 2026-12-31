@@ -154,6 +154,18 @@ describe('an edit in a paragraph the file counts otherwise than it is drawn', ()
     it(`plain, ${command}`, async () => {
       expect((await run(['<p>ab cd</p>', '<p>next</p>'], [FILE, 'next'], (t) => t.select(t.at(0, 'cd', 1), t.at(0, 'cd', 2)), command)).length).toBeGreaterThan(0)
     })
+  it('a cut is an undo step of its own: neither a letter before it nor one after it joins it', async () => {
+    const t = setUp(['<p>ab cd</p>', '<p>next</p>'], [FILE, 'next'])
+    t.select(t.at(0, 'cd', 0), t.at(0, 'cd', 0))
+    await t.settled()
+    input(t, 'insertText', 'x')
+    t.select(t.at(0, 'cd', 0), t.at(0, 'cd', 2))
+    input(t, 'deleteByCut')
+    t.select(t.at(0, 'x', 1), t.at(0, 'x', 1))      // (the caret stands there: jsdom leaves it between nodes)
+    input(t, 'deleteContentBackward')
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS)
+    expect(t.edits.map((one) => [one.offset, one.length, one.text, !!one.continuesUndoStep])).toEqual([[3, 0, 'x', false], [4, 2, '', false], [3, 1, '', false]])
+  })
   for (const [name, first, second] of [['from', 1, 2], ['to', 0, 1]] as const)
     for (const command of Object.keys(COMMANDS))
       it(`a selection ${name} it, ${command}`, async () => {

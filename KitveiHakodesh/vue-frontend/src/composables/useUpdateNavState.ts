@@ -8,7 +8,7 @@ import { useUpdateDownloadProgress } from './useUpdateDownloadProgress'
  *   aging       - ready for 2+ days (orange, like Chrome's menu tint)
  *   overdue     - ready for 7+ days (red)
  *   downloading - the service is fetching it (muted, shows the percent)
- *   installing  - the installer was asked to start
+ *   installing  - asked to install: checking for an even newer release, then the installer opens
  *   failed      - the installer could not be started; a click retries
  */
 export type UpdateNavTone = 'ready' | 'aging' | 'overdue' | 'downloading' | 'installing' | 'failed'
@@ -74,7 +74,9 @@ function create() {
   )
 
   const tone = computed<UpdateNavTone | null>(() => {
-    if (update.isInstalling.value) return 'installing'
+    // An install first fetches an even newer release, if there is one: show that download.
+    if (update.isInstalling.value) 
+      return progress.value.downloadingVersion && !update.isInstallingWithoutWaiting.value ? 'downloading' : 'installing'
     if (update.hasInstallFailed.value) return 'failed'
     if (update.readyVersion.value) {
       const age = now.value - (readySince.value ?? now.value)
@@ -98,6 +100,9 @@ function create() {
     downloadingVersion: computed(() => progress.value.downloadingVersion),
     downloadPercent: computed(() => progress.value.percent),
     installUpdate: update.installUpdate,
+    isOpeningInstaller: update.isInstallingWithoutWaiting,
+    canInstallWithoutWaiting: update.canInstallWithoutWaiting,
+    installWithoutWaiting: update.installWithoutWaiting,
     /** The raw refs, writable - for the dev test hook (devTestHook.ts) to stage each tone. */
     devRefs: {
       readyVersion: update.readyVersion,

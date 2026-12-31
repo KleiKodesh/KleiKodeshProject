@@ -297,6 +297,9 @@ function onMoveEnd(source: WindowedScrollerMoveSource) {
 function onOpened() {
   isScrollerOpen = true
   positionReady = true
+  // a fit is made for the window beside its scrollbars, which are there only now; the size told before a page was laid out fitted
+  // nothing. LibreOffice does it whenever its edit window has its size (viewport.cxx SwView::OuterResizePixel, InnerResizePixel)
+  if (props.fit) view.value?.viewportResized()
   applyAcross()
   reportPage()
 }

@@ -18,9 +18,11 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useTabStore } from '@/stores/tabStore'
 import { ownLibraryOffer } from '@/webview-host/ownLibraryOffer'
+import { pdfCompressRun } from '@/features/pdf-reader/compress/pdfCompressRun'
 import { overlayWindowKey } from './overlayWindow'
 
 // First run only: its code loads when it shows, not with every start.
+const PdfCompressStatus = defineAsyncComponent(() => import('@/features/pdf-reader/compress/PdfCompressStatus.vue'))
 const SetupWizard = defineAsyncComponent(() => import('@/features/settings/SetupWizard.vue'))
 
 const { t } = useI18n()
@@ -62,6 +64,10 @@ const closePromptKey = computed(() => {
 const longWait = computed(() => bookViewStore.longWaitShown)
 const showClosePrompt = computed(() => !!pdfClosePending.value && closePromptKey.value === windowKey)
 
+// A compression run is shown in the window it was started in; that one closed: in the focused one.
+const compressKey = computed(() => visibleKeys.value.includes(pdfCompressRun.windowKey.value) ? pdfCompressRun.windowKey.value : focusKey.value)
+const showCompress = computed(() => pdfCompressRun.isShown.value && compressKey.value === windowKey)
+
 const pdfCloseDesc = computed(() => {
   // Each document on a line of its own, then the one-sentence warning.
   const titles = (pdfClosePending.value?.tabTitles ?? []).filter(Boolean)
@@ -73,6 +79,7 @@ const pdfCloseDesc = computed(() => {
   <!-- The pinned date bar is the WINDOW's status bar: in the flow, after the shell. -->
   <HomePageDateBar v-if="settingsStore.dateBarPinned" status-bar class="window-status-bar" />
   <ClockWidget v-if="showClock" />
+  <PdfCompressStatus v-if="showCompress" />
   <template v-if="isFocusWindow">
     <SetupWizard v-if="!setupDone || !termsAccepted" />
     <ServiceUnavailableBanner />

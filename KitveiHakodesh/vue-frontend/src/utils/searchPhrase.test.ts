@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import cases from './searchPhrase.cases.json'
 import { highlightSearchPhrase } from './searchMatchHighlight'
 import { hasSearchOperators } from './searchLanguage'
-import { searchPhrasePattern, searchPhraseWords } from './searchPhrase'
+import { findPhraseInPdfText, searchPhraseWords } from './searchPhrase'
 import { highlightFastDocViewSearchMatches } from '@/features/fast-doc-view/fastDocViewSearchHighlight'
 import { snippetFromMarkedHtml } from './searchSnippet'
 
@@ -31,17 +31,25 @@ describe('highlightFastDocViewSearchMatches with phrase (the same cases; a phras
   }
 })
 
-describe('searchPhrasePattern (the PDF reader marks with it; the same cases)', () => {
+describe('findPhraseInPdfText (the PDF reader marks with it; the same cases)', () => {
   for (const { name, query, html, count } of cases) {
     if (/[<&]/.test(html)) continue
     it(name, () => {
-      const pattern = searchPhrasePattern(query)
-      if (!pattern) expect(searchPhraseWords(query).length).toBe(1)
-      else expect([...html.normalize('NFD').matchAll(pattern)].length).toBe(count)
+      const found = findPhraseInPdfText(query, html.normalize('NFD'), count)
+      if (!found) expect(searchPhraseWords(query).length).toBe(1)
+      else expect(found.length).toBe(count)
     })
   }
   it('reads a phrase over a line end and signs literally', () => {
-    expect([...'a (b) c.d\ne'.matchAll(searchPhrasePattern('(b) c.d e')!)].map((m) => m[0])).toEqual(['(b) c.d\ne'])
+    expect(findPhraseInPdfText('(b) c.d e', 'a (b) c.d\ne', 1)).toEqual([{ index: 2, length: 9 }])
+  })
+  // issue 371: pdf.js lost the space the service (PDFium) read, so no match was marked and Enter stayed in place
+  it('marks every counted match when the page text lost the space between the words', () => {
+    expect(findPhraseInPdfText('תנא מעיין', 'תנאמעיין אבג תנאמעיין', 2)).toEqual([{ index: 0, length: 8 }, { index: 13, length: 8 }])
+    expect(findPhraseInPdfText('תנא מעיין', 'תנא מעיין אבג תנאמעיין', 2)?.length).toBe(2)
+  })
+  it('leaves words standing together alone when all counted matches have their space', () => {
+    expect(findPhraseInPdfText('תנא מעיין', 'תנאמעיין אבג תנא מעיין', 1)).toEqual([{ index: 13, length: 9 }])
   })
 })
 

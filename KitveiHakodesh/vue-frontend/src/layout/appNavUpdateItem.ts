@@ -15,7 +15,7 @@ export interface AppNavUpdateItem {
   icon: Component
   /** The colour of the icon, the hamburger dot and the row's edge. */
   color: string
-  /** Nothing to click while downloading or installing. */
+  /** Nothing to click while downloading or installing, unless the downloaded version can be installed without waiting. */
   disabled: boolean
 }
 
@@ -38,17 +38,20 @@ export function useAppNavUpdateItem() {
   const item = computed<AppNavUpdateItem | null>(() => {
     const tone = state.tone.value
     if (!tone) return null
-    const version = state.readyVersion.value ?? state.downloadingVersion.value
+    const version =
+      tone === 'downloading' ? state.downloadingVersion.value : (state.readyVersion.value ?? '')
     const text =
       tone === 'downloading'
         ? t('layout.nav.update.downloading', { version, percent: state.downloadPercent.value })
         : tone === 'installing'
-          ? t('layout.nav.update.installing')
+          ? t(state.isOpeningInstaller.value ? 'layout.nav.update.opening' : 'layout.nav.update.checking')
           : tone === 'failed'
             ? t('layout.nav.update.failed')
             : t('layout.nav.update.ready', { version })
-    const hint =
-      tone === 'failed'
+    const canSkip = state.canInstallWithoutWaiting.value
+    const hint = canSkip
+      ? t('layout.nav.update.withoutWaitingHint', { version: state.readyVersion.value ?? '' })
+      : tone === 'failed'
         ? t('layout.nav.update.retryHint')
         : tone === 'ready' || tone === 'aging' || tone === 'overdue'
           ? t('layout.nav.update.installHint')
@@ -59,8 +62,11 @@ export function useAppNavUpdateItem() {
       title: hint ? `${text}\n${hint}` : text,
       icon: tone === 'downloading' ? IconArrowDownload24Regular : IconArrowSync24Regular,
       color: TONE_COLORS[tone],
-      disabled: tone === 'downloading' || tone === 'installing',
+      disabled: (tone === 'downloading' || tone === 'installing') && !canSkip,
     }
   })
-  return { item, install: state.installUpdate }
+  // One click for every surface: install, or - while that checks or downloads - stop waiting.
+  const install = () =>
+    state.canInstallWithoutWaiting.value ? state.installWithoutWaiting() : state.installUpdate()
+  return { item, install }
 }

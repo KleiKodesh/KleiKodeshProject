@@ -64,6 +64,9 @@ public static class PdfiumTextExtractor
     internal static void EnsureInitialised()
     {
         if (_initialised) return;
+        // Pdfium/pdfium.dll's allocator (mimalloc) reads this once, as the DLL is loaded by the call below: memory a page gave back
+        // goes back to Windows at once, not after a second. Without it indexing takes about 30% more memory (Pdfium/README.md).
+        Environment.SetEnvironmentVariable("MIMALLOC_PURGE_DELAY", "0");
         PdfiumNative.InitLibrary();
         _initialised = true;
     }

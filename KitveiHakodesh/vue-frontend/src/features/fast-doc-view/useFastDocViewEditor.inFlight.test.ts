@@ -241,7 +241,7 @@ describe('typing in flight, wired into the editor', () => {
     second!.textContent = 'ד'
     t.fastDocument.refetchBlocks.mockImplementation((blocks: number[]) => { if (blocks.includes(1)) second!.textContent = 'גד' })
     t.editor.forTests.onCompositionEnd({ data: 'נ' } as CompositionEvent)
-    await vi.waitFor(() => expect(t.session.edit).toHaveBeenCalledWith(expect.objectContaining({ action: 'replace', block: 0, offset: 1, endBlock: 1, endOffset: 1, lines: ['נ'] }), undefined, expect.anything(), expect.any(Function)))
+    await vi.waitFor(() => expect(t.session.edit).toHaveBeenCalledWith(expect.objectContaining({ action: 'replace', block: 0, offset: 1, endBlock: 1, endOffset: 1, lines: ['נ'] }), undefined, expect.anything(), expect.any(Function), undefined))
     t.stop()
   })
 

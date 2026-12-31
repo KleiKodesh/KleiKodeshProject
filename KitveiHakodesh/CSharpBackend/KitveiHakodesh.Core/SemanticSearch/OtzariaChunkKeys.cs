@@ -31,6 +31,24 @@ public sealed class OtzariaChunkKeys : IDisposable
     private string? _failedError;
     private DateTime _failedAt;
 
+    // the running build's, counted in books
+    private volatile Common.ProgressEta? _eta;
+    private double _percentage;
+
+    /// <summary>How far the build running here is and its time left; nulls when none runs here or it is not known yet.</summary>
+    public (double? Percentage, int? EtaSeconds) BuildProgress =>
+        _eta is { } eta ? (Math.Round(Volatile.Read(ref _percentage), 1), eta.SecondsLeft) : (null, null);
+
+    /// <summary>Reports on the building thread itself (System.Progress would post, out of order).</summary>
+    private sealed class Reporter(OtzariaChunkKeys owner, Common.ProgressEta eta) : IProgress<ChunkKeyBuildProgress>
+    {
+        public void Report(ChunkKeyBuildProgress p)
+        {
+            Volatile.Write(ref owner._percentage, p.BooksTotal > 0 ? 100.0 * p.BooksDone / p.BooksTotal : 0);
+            eta.Report(p.BooksDone, p.BooksTotal);
+        }
+    }
+
     /// <summary>The answer for a library: its store, or why there is none yet.</summary>
     public readonly record struct Lookup(ChunkKeyStore? Store, string? Error)
     {
@@ -112,10 +130,13 @@ public sealed class OtzariaChunkKeys : IDisposable
     private void Build(string dbPath, string path, string identity, CancellationToken ct)
     {
         string? error;
+        var eta = new Common.ProgressEta();
+        Volatile.Write(ref _percentage, 0);
+        _eta = eta;
         try
         {
             using (var library = new SeforimDbChunkKeyLibrary(dbPath))
-                ChunkKeyStore.Build(path, identity, library, null, ct);
+                ChunkKeyStore.Build(path, identity, library, new Reporter(this, eta), ct);
             return;
         }
         catch (Exception e) when (ct.IsCancellationRequested && e is OperationCanceledException or AggregateException) { return; }
@@ -129,6 +150,7 @@ public sealed class OtzariaChunkKeys : IDisposable
             var inner = e is AggregateException a ? a.Flatten().InnerExceptions[0] : e;
             error = "Otzaria's chunk keys could not be built: " + inner.Message;
         }
+        finally { _eta = null; }
         lock (_lock)
         {
             _failedIdentity = identity;

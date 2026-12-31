@@ -5,7 +5,7 @@
  * FastDocView's notes-place button, so both look and behave the same. The dropdown's rows go in
  * the default slot as `.option-row` elements (28 px rows, 180-300 px wide).
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { IconChevronDown12Regular } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
@@ -24,12 +24,13 @@ const props = defineProps<{
   /** The bar it sits on, when not the stored book-view edge (a top bar opens it downward). */
   position?: 'top' | 'bottom' | 'left' | 'right'
 }>()
-const emit = defineEmits<{ toggle: [] }>()
+const emit = defineEmits<{ toggle: [event: MouseEvent]; 'open-change': [isOpen: boolean] }>()
 
 const { toolbarPosition: storedPosition } = storeToRefs(useBookViewStore())
 const toolbarPosition = computed(() => props.position ?? storedPosition.value)
 
 const isOpen = ref(false)
+watch(isOpen, (value) => emit('open-change', value))
 const dropdownRef = ref<HTMLElement | null>(null)
 const toggleButtonRef = ref<HTMLElement | null>(null)
 const mainButtonRef = ref<HTMLElement | null>(null)
@@ -56,7 +57,7 @@ defineExpose({ close, toggleOpen })
     class="split-dropdown"
     :class="{ active, single, vertical: toolbarPosition === 'left' || toolbarPosition === 'right' }"
   >
-    <button ref="mainButtonRef" class="split-dropdown-main" :disabled="disabled" :title="mainTitle" @click="emit('toggle')">
+    <button ref="mainButtonRef" class="split-dropdown-main" :disabled="disabled" :title="mainTitle" @click="emit('toggle', $event)">
       <slot name="icon" />
     </button>
     <button
@@ -104,7 +105,7 @@ button {
   padding-inline: 2px;
 }
 .split-dropdown-chevron {
-  /* Sizes here feed CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS - change both together. */
+  /* Sizes here feed SPLIT_BUTTON_WIDTH_IN_BUTTONS - change both together. */
   width: 14px;
   padding: 0;
 }

@@ -5,7 +5,7 @@ import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 
 /** Disk name for the theme preference. Nothing else reads it. */
 const KEYS = { SETTINGS_THEME: 'app.theme' } as const
-import { applyTheme, getTheme, tintTheme, BACKGROUND_TINT_DEFAULT, toggleThemeMode, type ThemePreset } from './themes'
+import { applyTheme, dimThemeText, getTheme, tintTheme, BACKGROUND_TINT_DEFAULT, TEXT_BRIGHTNESS_DEFAULT, toggleThemeMode, type ThemePreset } from './themes'
 import { darken, lighten } from './themeColorUtils'
 import { setTheme } from '@/webview-host/bridge'
 import { uiLanguage } from '@/i18n'
@@ -15,6 +15,7 @@ interface ThemeState {
   themePreset: ThemePreset
   readingBackground: string
   backgroundTint?: number
+  textBrightness?: number
 }
 
 export const useThemeStore = defineStore('theme', () => {
@@ -22,9 +23,12 @@ export const useThemeStore = defineStore('theme', () => {
   const readingBackground = ref('default')
   /** How strongly the theme's background color shows, % of the designed tint; see tintTheme. */
   const backgroundTint = ref(BACKGROUND_TINT_DEFAULT)
+  /** How bright the text of dark themes is, %; kept when the theme changes; see dimThemeText. */
+  const textBrightness = ref(TEXT_BRIGHTNESS_DEFAULT)
 
   const current = (): Required<ThemeState> => ({
     themePreset: themePreset.value, readingBackground: readingBackground.value, backgroundTint: backgroundTint.value,
+    textBrightness: textBrightness.value,
   })
   /** The choices as this page last read or saved them: what differs from them is this page's own change. */
   let synced = current()
@@ -36,6 +40,7 @@ export const useThemeStore = defineStore('theme', () => {
     themePreset.value = saved?.themePreset && getTheme(saved.themePreset) ? saved.themePreset : 'default-light'
     readingBackground.value = saved?.readingBackground || 'default'
     backgroundTint.value = typeof saved?.backgroundTint === 'number' ? saved.backgroundTint : BACKGROUND_TINT_DEFAULT
+    textBrightness.value = typeof saved?.textBrightness === 'number' ? saved.textBrightness : TEXT_BRIGHTNESS_DEFAULT
     synced = current()
   }
 
@@ -65,10 +70,10 @@ export const useThemeStore = defineStore('theme', () => {
   }
 
   function apply() {
-    applyTheme(themePreset.value, backgroundTint.value)
+    applyTheme(themePreset.value, backgroundTint.value, textBrightness.value)
     if (readingBackground.value !== 'default') {
       const bgTheme = getTheme(readingBackground.value as ThemePreset)
-      const bg = bgTheme && tintTheme(bgTheme, backgroundTint.value)
+      const bg = bgTheme && dimThemeText(tintTheme(bgTheme, backgroundTint.value), textBrightness.value)
       if (bg) {
         const s = document.documentElement.style
         s.setProperty('--reading-bg-primary', bg.reading.bgPrimary)
@@ -116,15 +121,15 @@ export const useThemeStore = defineStore('theme', () => {
 
   /** Momentary hover preview — paints `key` without saving; null restores the chosen theme. */
   function previewTheme(key: ThemePreset | null) {
-    // A hovered theme previews at its designed tint — what picking it gives (ThemePicker.select).
-    if (key) applyTheme(key, BACKGROUND_TINT_DEFAULT)
+    // A hovered theme previews at its designed tint and the chosen text brightness — what picking it gives (ThemePicker.select).
+    if (key) applyTheme(key, BACKGROUND_TINT_DEFAULT, textBrightness.value)
     else apply()
   }
 
   // Apply defaults immediately (before async init) so the UI doesn't flash
   apply()
 
-  watch([themePreset, readingBackground, backgroundTint], () => {
+  watch([themePreset, readingBackground, backgroundTint, textBrightness], () => {
     // Only what changed here is saved, over what is stored; nothing when the change came from there (readStored).
     const now = current()
     const mine = (Object.keys(now) as (keyof ThemeState)[]).filter((k) => now[k] !== synced[k])
@@ -137,5 +142,5 @@ export const useThemeStore = defineStore('theme', () => {
     syncHostTheme()
   })
 
-  return { themePreset, readingBackground, backgroundTint, chromeStrip, toggleDarkMode, previewTheme, init }
+  return { themePreset, readingBackground, backgroundTint, textBrightness, chromeStrip, toggleDarkMode, previewTheme, init }
 })

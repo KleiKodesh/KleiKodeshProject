@@ -37,6 +37,10 @@ export interface LocationPosition {
   htmlViewScrollTop?: number
   // PDF view.
   pdfPage?: number
+  // Document view (/fast-doc-view): the block at the top, the pixels into it, and the Pages view's exact place.
+  documentBlock?: number
+  documentBlockOffset?: number
+  documentPagedAnchor?: { block: number; offset: number; delta: number }
   // Full-text search results (virtualized).
   searchScrollIndex?: number
   searchScrollOffset?: number
@@ -139,6 +143,7 @@ const NON_DOCUMENT_ROUTES = new Set<TabRoute>([
   '/websites',
   '/file-search',
   '/user-space',
+  '/file-explorer',
   '/user-space-search',
   '/notebooks',
   '/hebrewbooks-search',

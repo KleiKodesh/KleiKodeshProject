@@ -211,8 +211,10 @@ namespace KitveiHakodeshDesktopApp
             {
                 if (next == null) NextLayout.Remove(main);
                 else NextLayout[main] = next;
+                SaveStartupWindows(main, next ?? "");
                 return LayoutOf(main, new List<string>());
             };
+            main.Viewer.SwapStartupLayout = next => SwapStartupLayout(main, next);
             System.Windows.Forms.Timer guard = null;
             // The page has opened a window again: the reload is over, closing windows is the reader's own doing.
             PageReloadEnded[main] = () =>

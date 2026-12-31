@@ -6,7 +6,8 @@
  * (CSS app-region: drag - WebView2 turns it into the window's caption, double-click maximizes),
  * tabs and buttons opt out (no-drag).
  *
- * Desktop app only (hasNativeChromeTabs); one per app window, showing that window's tabs.
+ * One per app window, showing that window's tabs. In Word's pane and the dev browser it shows only in tabs mode
+ * (tabMode.ts); there is no title bar there, so nothing in the row moves a window and no tab leaves for another one.
  */
 import { computed, nextTick, onScopeDispose, ref, watch, watchEffect } from 'vue'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
@@ -22,11 +23,12 @@ import { activateStripTab, closeStripTab, openNewStripTab } from '@/composables/
 import { catalogBookTitle } from '@/stores/catalogBookTitle'
 import { useTabStore, type Tab } from '@/stores/tabStore'
 import { useThemeStore } from '@/theme/themeStore'
+import { hasNativeChromeTabs } from '@/webview-host/bridge'
 import { useCaptionArea } from '@/webview-host/captionArea'
 import AppTabHoverCard from './AppTabHoverCard.vue'
 import AppTabIcon from './AppTabIcon.vue'
 import AppTabList from './AppTabList.vue'
-import { tabListState, toggleTabList } from './tabListSwitcher'
+import { closeTabList, tabListState, toggleTabList } from './tabListSwitcher'
 import { useTabHoverCard } from './useTabHoverCard'
 import { useTabPreviewCapture } from './tabPreviews'
 import { useStripTabDrag } from './useStripTabDrag'
@@ -164,7 +166,7 @@ const menuItems = computed<ContextMenuItem[]>(() => {
     tabStore.splitPaneOf(id)
       ? { label: t('layout.tabStrip.unsplitTab'), shortcut: shortcuts.textFor('view.splitView') || undefined, icon: IconSplitVertical20Regular, action: () => tabStore.closeSplitPane(id) }
       : { label: t('layout.tabStrip.splitTab'), shortcut: shortcuts.textFor('view.splitView') || undefined, icon: IconSplitVertical20Regular, action: () => { tabStore.switchTab(id); tabStore.splitTab(id) } },
-    { label: t('layout.tabStrip.moveToNewWindow'), icon: IconWindowNew20Regular, disabled: tabs.value.length < 2, action: () => tabStore.moveTabToWindow(id, null) },
+    ...(hasNativeChromeTabs ? [{ label: t('layout.tabStrip.moveToNewWindow'), icon: IconWindowNew20Regular, disabled: tabs.value.length < 2, action: () => { tabStore.moveTabToWindow(id, null) } }] : []),
     { type: 'separator' },
     { label: t('layout.tabStrip.closeTab'), icon: IconDismiss20Regular, action: () => closeStripTab(id) },
     { label: t('layout.tabStrip.closeOthers'), disabled: tabsWhere((i, c) => i !== c).length === 0, action: () => closeWhere((i, c) => i !== c) },
@@ -290,7 +292,11 @@ function onTabKeydown(event: KeyboardEvent, tab: Tab) {
 watchEffect(() => {
   hostWindow.document.documentElement.style.setProperty('--app-tab-strip-h', captionArea.value.height > 0 ? `${STRIP_HEIGHT}px` : '0px')
 })
-onScopeDispose(() => hostWindow.document.documentElement.style.removeProperty('--app-tab-strip-h'))
+onScopeDispose(() => {
+  hostWindow.document.documentElement.style.removeProperty('--app-tab-strip-h')
+  // Tabs turned off while the list was open: it must not come back open with them.
+  closeTabList(windowKey)
+})
 
 // Full strip height; glyphs pure black / white like Windows 11's own caption buttons.
 const stripStyle = computed(() => ({
@@ -304,7 +310,7 @@ const stripStyle = computed(() => ({
 
 <template>
   <!-- Fullscreen: the window shows no caption buttons (height 0) and no strip either. -->
-  <div v-if="captionArea.height > 0" ref="stripEl" class="app-tab-strip" :class="{ compact }" :style="stripStyle" @pointerenter="previews.capture">
+  <div v-if="captionArea.height > 0" ref="stripEl" class="app-tab-strip" :class="{ compact, 'no-caption': !hasNativeChromeTabs }" :style="stripStyle" @pointerenter="previews.capture">
     <!-- The open-tabs list sits at the strip's start, as in the old native strip. -->
     <div class="app-tab-strip-list-anchor">
       <button
@@ -553,7 +559,11 @@ const stripStyle = computed(() => ({
   /* Grab strip: one caption button wide, beside fullscreen. */
   min-width: 46px;
 }
-.app-tab-strip.compact .app-tab-strip-fill {
+.app-tab-strip.no-caption {
+  app-region: no-drag;
+}
+.app-tab-strip.compact .app-tab-strip-fill,
+.app-tab-strip.no-caption .app-tab-strip-fill {
   flex-basis: 0;
   min-width: 0;
 }

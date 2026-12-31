@@ -9,7 +9,7 @@
 import { openServiceSetupFailure, type OpenServiceSetupResult } from './openServiceSetupResult'
 import { hasHostBridge, emitWebviewEvent } from './seforimDb'
 import { opensInFastDocView } from '@/utils/fastDocViewFiles'
-import { serviceCall, serviceCallVoid, serviceStream } from './serviceClient'
+import { serviceCall, serviceCallVoid, serviceStream, type ServiceCallOptions } from './serviceClient'
 import { ServiceUnavailableError, isPersistentReason } from './serviceAvailability'
 import { showToast } from '@/composables/useToast'
 import { hostDiagLog } from './hostDiagLog'
@@ -72,8 +72,8 @@ function action<T>(name: string, args?: object): Promise<T> {
  * dev browser the KitveiHakodesh service (running as the user) does. Same op name and args on
  * both sides, so callers never branch on the mode.
  */
-function desktopOp<T>(name: string, args: object = {}): Promise<T> {
-  return typeof window.__webviewAction === 'function' ? action<T>(name, args) : serviceCall<T>(name, args)
+export function desktopOp<T>(name: string, args: object = {}, signal?: AbortSignal, options?: ServiceCallOptions): Promise<T> {
+  return typeof window.__webviewAction === 'function' ? action<T>(name, args) : serviceCall<T>(name, args, signal, options)
 }
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -363,7 +363,7 @@ export async function writePdfTail(filePath: string, offset: number, tail: Uint8
           })
     return r?.ok ? null : r?.error || 'write failed'
   } catch (e) {
-    return String(e)
+    return e instanceof Error ? e.message : String(e) // the app's bridge throws the host's error: callers compare its text
   }
 }
 
@@ -379,7 +379,7 @@ export async function writePdfFile(filePath: string, bytes: Uint8Array, clearRea
         : await action<{ ok?: boolean; error?: string }>('writePdfFile', { filePath, bytes: bytesToBase64(bytes), clearReadOnly })
     return r?.ok ? null : r?.error || 'write failed'
   } catch (e) {
-    return String(e)
+    return e instanceof Error ? e.message : String(e) // the app's bridge throws the host's error: callers compare its text
   }
 }
 
@@ -481,6 +481,16 @@ export async function openUrlInSystemBrowser(url: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/**
+ * "Create log file" (settings, report a problem): the host asks where to save, then writes one text file with
+ * the versions and the recent logs, the page's console errors among them. Null when the user cancelled.
+ */
+export async function saveProblemLog(appVersion?: string): Promise<string | null> {
+  if (typeof window.__webviewAction !== 'function') throw new Error('The logs are saved by the desktop app; the dev browser has no host')
+  const res = await action<{ filePath?: string; cancelled?: boolean }>('saveProblemLog', { appVersion })
+  return res.filePath ?? null
 }
 
 /**
@@ -591,7 +601,9 @@ export interface AppResetChoices {
   deleteNotes: boolean
   /** Remove the added libraries from the list (their files stay on disk). */
   removeLibraries: boolean
-  /** Put the full-text index back in its default folder beside the app. */
+  /** Delete every search index (library, catalog, files, UserSpace, HebrewBooks) and build it again. */
+  deleteIndexes: boolean
+  /** Put the search indexes back in their default folder beside the app. */
   defaultIndexFolder: boolean
 }
 
@@ -615,6 +627,13 @@ async function applyAppResetChoices(choices: AppResetChoices): Promise<void> {
       )
     }
   }
+  if (choices.defaultIndexFolder) {
+    for (const location of ['userSpace', 'hebrewBooks'] as const) {
+      // No timeout: a move to another drive takes long, and the service restart below would cut it off for good
+      const moved = await folderIndexSetLocation(location, '').catch(logged('bridge: folderIndexSetLocation', null))
+      if (moved?.moveError) console.error(`[bridge] reset: moving the ${location} indexes:`, moved.moveError)
+    }
+  }
   // Last: it restarts the service too (the index moves to the default folder at its start).
   if (choices.defaultIndexFolder) {
     await withTimeout(serviceCall('setFtsIndexFolder', { path: '' }).catch(logged('bridge: setFtsIndexFolder')), RESET_STEP_TIMEOUT_MS)
@@ -630,7 +649,14 @@ export async function resetHostApp(choices: AppResetChoices): Promise<void> {
   // at 1s, so ~77s), and postRpc re-enters discovery on each of its own 6 attempts — minutes,
   // not seconds. As the first awaited step here, that one line stalled the entire reset and
   // then failed, with nothing shown — the "reset does nothing" report.
-  await withTimeout(resetCatalogTocIndex(), RESET_STEP_TIMEOUT_MS)
+  if (choices.deleteIndexes) {
+    await withTimeout(resetCatalogTocIndex(), RESET_STEP_TIMEOUT_MS)
+    for (const location of ['userSpace', 'hebrewBooks'] as const) {
+      // No timeout: it returns once the old indexes are deleted, which the service restart below must not cut off
+      const error = await folderIndexReset(location).catch(logged('bridge: folderIndexReset', null))
+      if (error) console.error(`[bridge] reset: the ${location} indexes:`, error)
+    }
+  }
 
   if (typeof window.__webviewAction !== 'function') {
     // Dev: the C# host doesn't exist, so reset the indexes through the service, then reload.
@@ -638,8 +664,10 @@ export async function resetHostApp(choices: AppResetChoices): Promise<void> {
     // and the whole kitvei-hakodesh.* localStorage namespace before calling this. A raw
     // localStorage.clear() used to sit here, which both duplicated that work and reached
     // outside the app's namespace.
-    await serviceCall('ftsResetIndex').catch(logged('bridge: serviceCall'))
-    await serviceCall('resetDocumentLocatorIndex').catch(logged('bridge: serviceCall'))
+    if (choices.deleteIndexes) {
+      await serviceCall('ftsResetIndex').catch(logged('bridge: serviceCall'))
+      await serviceCall('resetDocumentLocatorIndex').catch(logged('bridge: serviceCall'))
+    }
     // The excluded folders live in a file beside the file index, which no index wipe touches.
     // Before clearSeforimDbPath: that call restarts the service.
     await setExcludedFolders([]).catch(logged('bridge: setExcludedFolders'))
@@ -678,8 +706,10 @@ export async function resetHostApp(choices: AppResetChoices): Promise<void> {
   // can observe a half-wiped state. Do not add a fourth step here assuming a shared queue.
   // The service owns every index and data setting in both runtimes; only the host-side
   // window and theme settings are still the WebView2 host's to reset.
-  await withTimeout(serviceCall('ftsResetIndex'), RESET_STEP_TIMEOUT_MS)
-  await withTimeout(serviceCall('resetDocumentLocatorIndex'), RESET_STEP_TIMEOUT_MS)
+  if (choices.deleteIndexes) {
+    await withTimeout(serviceCall('ftsResetIndex'), RESET_STEP_TIMEOUT_MS)
+    await withTimeout(serviceCall('resetDocumentLocatorIndex'), RESET_STEP_TIMEOUT_MS)
+  }
   // The excluded folders live in a file beside the file index, which no index wipe touches.
   // Before clearSeforimDbPath: that call restarts the service.
   await withTimeout(setExcludedFolders([]), RESET_STEP_TIMEOUT_MS)
@@ -1082,6 +1112,11 @@ export async function folderIndexGetLocation(location: FolderIndexLocationKind):
 /** Keeps the place's indexes in `folder` ('' = beside the app) and moves the existing ones there now (their build goes on). */
 export async function folderIndexSetLocation(location: FolderIndexLocationKind, folder: string): Promise<FolderIndexLocation> {
   return serviceCall('userSpaceFolderIndexSetLocation', { location, folder })
+}
+
+/** Deletes the place's indexes and builds them again in the background; '' or what went wrong, one line per index. */
+export async function folderIndexReset(location: FolderIndexLocationKind): Promise<string> {
+  return serviceCall('userSpaceFolderIndexReset', { location })
 }
 
 export async function folderIndexStatus(): Promise<FolderIndexStatus> {
@@ -1605,6 +1640,14 @@ export async function swapWindowLayout(next: string | null): Promise<string> {
   return (await action<{ current?: string }>('swapWindowLayout', { next })).current ?? ''
 }
 
+/**
+ * The desktop app, started into another workspace than it was closed in: its waiting windows become those of `next`
+ * (null: none saved, one window stays), and the layout it was closed with is returned (AppViewer.SwapStartupLayout).
+ */
+export async function swapStartupLayout(next: string | null): Promise<string> {
+  return (await action<{ current?: string }>('swapStartupLayout', { next })).current ?? ''
+}
+
 /** The desktop app brings this app window to the front (AppViewer.RaiseAppWindow); nothing elsewhere. */
 export async function raiseAppWindow(windowKey: string): Promise<void> {
   if (window.__khsPageHost) await action('raiseAppWindow', { windowKey })
@@ -1658,9 +1701,9 @@ export interface TaskbarJumpListItem {
  * Sends the taskbar jump list to the host. The reply names the icon keys the host has no
  * saved .ico for yet - only those need drawing (sendTaskbarJumpListIcons).
  */
-export async function sendTaskbarJumpList(category: string, items: TaskbarJumpListItem[], workspaces: TaskbarJumpListItem[]): Promise<string[]> {
+export async function sendTaskbarJumpList(items: TaskbarJumpListItem[], workspaces: TaskbarJumpListItem[]): Promise<string[]> {
   if (typeof window.__webviewAction !== 'function') return []
-  const reply = (await action('taskbarJumpList', { category, items, workspaces })) as { missingIcons?: string[] } | null
+  const reply = (await action('taskbarJumpList', { items, workspaces })) as { missingIcons?: string[] } | null
   return reply?.missingIcons ?? []
 }
 
@@ -1672,9 +1715,9 @@ export function sendTaskbarJumpListIcons(icons: { key: string; pngs: string[] }[
 
 /** How fetching a HebrewBooks PDF ended - `url` when it can be shown, else the reason. */
 export type HbPdfFetchResult =
-  | { url: string; /** The PDF on disk (the service's copy), when it has one. */ path?: string; cancelled?: undefined; notFound?: undefined; noInternet?: undefined; error?: undefined }
-  | { url?: undefined; cancelled: true; notFound?: undefined; noInternet?: undefined; error?: undefined }
-  | { url?: undefined; cancelled?: undefined; notFound: boolean; noInternet: boolean; error?: string }
+  | { url: string; /** The PDF on disk (the service's copy), when it has one. */ path?: string; cancelled?: undefined; notFound?: undefined; noInternet?: undefined; stalled?: undefined; error?: undefined }
+  | { url?: undefined; cancelled: true; notFound?: undefined; noInternet?: undefined; stalled?: undefined; error?: undefined }
+  | { url?: undefined; cancelled?: undefined; notFound: boolean; noInternet: boolean; stalled?: boolean; error?: string }
 
 /**
  * Fetches a HebrewBooks PDF (local folder, then cache, then download) and resolves to a URL
@@ -1693,6 +1736,7 @@ export async function fetchHbPdfUrl(
       path?: string
       notFound?: boolean
       noInternet?: boolean
+      stalled?: boolean
       cancelled?: boolean
       error?: string
       detail?: string
@@ -1705,7 +1749,7 @@ export async function fetchHbPdfUrl(
 ${r?.detail || r?.error || JSON.stringify(r)}`)
     // Anything else carries the service's reason (HTTP status, disk error with the folder,
     // invalid id) so the caller can show it instead of failing silently.
-    return { notFound: !!r?.notFound, noInternet: !!r?.noInternet, error: r?.error || undefined }
+    return { notFound: !!r?.notFound, noInternet: !!r?.noInternet, stalled: !!r?.stalled, error: r?.error || undefined }
   } catch (e) {
     console.error(`[hb-download] book ${bookId} threw:`, e)
     const noInternet = !navigator.onLine
@@ -1738,13 +1782,15 @@ export function triggerHbDownload(
       emitWebviewEvent({ event: 'hbPdfReady', url: result.url, path: result.path, bookId, bookTitle, tabId })
     } else if (result.cancelled) {
       // The tab was already reset, nothing to show.
-      emitWebviewEvent({ event: 'hbPdfCancelled', tabId, cancelled: true })
+      emitWebviewEvent({ event: 'hbPdfCancelled', tabId, bookId, cancelled: true })
     } else {
       emitWebviewEvent({
         event: 'hbPdfCancelled',
         tabId,
+        bookId,
         notFound: result.notFound,
         noInternet: result.noInternet,
+        stalled: result.stalled,
         error: result.error,
       })
     }
@@ -2178,10 +2224,38 @@ async function setDbPathRetryingWhileUnavailable(path: string): Promise<void> {
  * Persist a typed seforim DB path. The service writes the registry value and restarts
  * itself; throws when the file doesn't exist.
  */
-export async function setDbPath(path: string): Promise<void> {
+export async function setDbPath(path: string): Promise<string> {
   const res = await serviceCall<{ path: string; error?: string; instanceId?: string }>('setSeforimDbPath', { path })
   if (res.error) throw new Error(res.error)
   switchedFromInstanceId = res.instanceId ?? null
+  return res.path
+}
+
+/** Saves the library in use as the user's own choice; nothing restarts. */
+export async function keepDbPath(): Promise<void> {
+  try {
+    await serviceCall('keepSeforimDbPath')
+  } catch (err) {
+    console.error('[bridge] keepDbPath failed:', err)
+  }
+}
+
+/** A library found on this computer (Core SeforimDbFoundLibraries). */
+export interface FoundSeforimLibrary {
+  app: 'otzaria' | 'zayit' | 'pardes' | 'own'
+  path: string
+  /** The library in use now. */
+  current: boolean
+}
+
+/** The libraries found on this computer; empty when the service cannot say. */
+export async function listSeforimLibraries(): Promise<FoundSeforimLibrary[]> {
+  try {
+    return (await serviceCall<{ libraries?: FoundSeforimLibrary[] }>('listSeforimLibraries')).libraries ?? []
+  } catch (err) {
+    console.error('[bridge] listSeforimLibraries failed:', err)
+    return []
+  }
 }
 
 /**
@@ -2346,13 +2420,28 @@ export async function checkForUpdateNow(): Promise<UpdateStatus | null> {
 }
 
 /**
- * Ask the service to start the downloaded installer (as the user, no arguments). The
+ * Ask the service to check for an even newer release (downloading it first, so this can take
+ * MINUTES) and then start the newest downloaded installer (as the user, no arguments). The
  * installer itself asks to close Word and the app. Returns false when it could not start.
  */
 export async function installReadyUpdate(): Promise<boolean> {
   try {
     const reply = await serviceCall<{ ok?: boolean }>('installUpdate')
     return reply?.ok === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * While `installReadyUpdate` still checks for or downloads an even newer release: stop waiting and
+ * open the installer already downloaded. That call then answers. Nothing when none runs.
+ * False when the service could not be asked (the install goes on waiting).
+ */
+export async function installUpdateWithoutWaiting(): Promise<boolean> {
+  try {
+    await serviceCall('installUpdateWithoutWaiting')
+    return true
   } catch {
     return false
   }

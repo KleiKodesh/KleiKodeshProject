@@ -207,13 +207,14 @@ namespace KitveiHakodesh.Core.Settings
         // ── App reset ─────────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// The app reset: deletes every KitveiHakodesh settings section EXCEPT the two that say
+        /// The app reset: deletes every KitveiHakodesh settings section EXCEPT those that say
         /// where data on disk is, which a reset must not forget:
         /// "FtsIndex" - the chosen full-text index folder (and its pending move). Forgetting it
         ///   left the index orphaned in the chosen folder, out of the uninstaller's reach.
         /// "Library" - the added libraries and their slot counter. Slots are never reused
         ///   (ids built from them live in the user's notes and bookmarks), so the counter must
         ///   survive, and the service still has the listed libraries attached.
+        /// "UserSpaceIndex", "HebrewBooksIndex" - the chosen folders of the folder indexes, as "FtsIndex".
         /// </summary>
         public static void ResetAllExceptDataLocations()
         {
@@ -227,6 +228,9 @@ namespace KitveiHakodesh.Core.Settings
             {
                 if (section.Equals("FtsIndex", StringComparison.OrdinalIgnoreCase)) continue;
                 if (section.Equals("Library", StringComparison.OrdinalIgnoreCase)) continue;
+                // where the folder indexes are kept (UserSpaceFolderIndexLocations): without it a kept index is never found again
+                if (section.Equals("UserSpaceIndex", StringComparison.OrdinalIgnoreCase)) continue;
+                if (section.Equals("HebrewBooksIndex", StringComparison.OrdinalIgnoreCase)) continue;
                 app.DeleteSubKeyTree(section, throwOnMissingSubKey: false);
             }
         }

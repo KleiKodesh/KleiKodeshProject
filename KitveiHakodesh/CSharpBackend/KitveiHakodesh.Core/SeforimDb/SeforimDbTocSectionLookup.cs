@@ -197,6 +197,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (toc.AltStructureId == null && MergedOf(toc.BookId) is { } m)
                 list.AddRange(_db.ReadTocSeifsByTextIds(toc.BookId, StructureOf(toc), textIds).Select(SeifEntry(m)));
             foreach (var e in list) _byId[(toc, e.Id)] = e;
+            // Their parents in one read per 900: a repeated label (thousands of "a" headings in a
+            // fine-grained TOC) asks LabelPair for every one, one id read each otherwise.
+            var parents = list.Where(e => e.ParentId is int p && p < SeifimTocMerge.MergedAltEntryIdOffset && !_byId.ContainsKey((toc, p)))
+                .Select(e => e.ParentId!.Value).Distinct().ToList();
+            foreach (var part in parents.Chunk(900))
+                foreach (var row in _db.ReadTocEntriesByIds(IsAlt(toc), toc.BookId, StructureOf(toc), part))
+                    _byId[(toc, row.Id)] = PlainEntry(row);
             list.Sort((a, b) => a.Order.CompareTo(b.Order));
             return list;
         }

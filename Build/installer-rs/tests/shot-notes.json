@@ -34,6 +34,34 @@
           "changes": [
             { "he": "זמני היום מוצגים נכון גם בחורף.", "en": "Zmanim show correctly in winter too." }
           ]
+        },
+        {
+          "he": "הגדרות",
+          "en": "Settings",
+          "changes": [
+            { "he": "ההגדרות נשמרות גם לאחר עדכון.", "en": "Settings are kept after an update." }
+          ]
+        },
+        {
+          "he": "תצוגת ספר",
+          "en": "Book view",
+          "changes": [
+            { "he": "הספר נפתח במקום שבו נסגר.", "en": "A book opens where it was closed." }
+          ]
+        },
+        {
+          "he": "חיפוש קבצים",
+          "en": "File search",
+          "changes": [
+            { "he": "קבצים שנמחקו אינם מופיעים עוד בתוצאות.", "en": "Deleted files no longer show in the results." }
+          ]
+        },
+        {
+          "he": "דף הבית",
+          "en": "Home page",
+          "changes": [
+            { "he": "הספרים האחרונים מוצגים לפי הסדר.", "en": "Recent books show in order." }
+          ]
         }
       ]
     }

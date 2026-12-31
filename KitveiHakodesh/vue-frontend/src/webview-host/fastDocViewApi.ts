@@ -4,6 +4,7 @@
  * side (Core FastDocView + one Dispatcher case per op) must match it exactly.
  */
 import { serviceCall, serviceGetUrl } from './serviceClient'
+import { clickedWindow } from './serviceReplyBuffer'
 import { logged } from '@/utils/errorLog'
 
 /** What `fastDocViewOpen` returns: the document's identity for every later call, and its shape. */
@@ -102,6 +103,8 @@ export interface FastDocViewBlock {
   levels?: number
   /** A field in it read other blocks. With the list: what an edit elsewhere is checked against (isReached). */
   readsOtherBlocks?: boolean
+  /** `html` is the page's own drawing of a format (useFastDocViewDocument.ts drawFormatLocally); never the service's word. */
+  isDrawnHere?: boolean
   /** A counted field (SEQ, AUTONUM, LISTNUM) in it. */
   showsCounter?: boolean
 }
@@ -357,7 +360,7 @@ const serviceFastDocViewApi: FastDocViewApi = {
     await serviceCall('fastDocViewCancelOpen', { openId })
   },
   blocks: async (documentId, first, count) =>
-    await serviceCall<FastDocViewBlocks>('fastDocViewBlocks', { documentId, first, count }),
+    await serviceCall<FastDocViewBlocks>('fastDocViewBlocks', { documentId, first, count }, undefined, { frameOf: clickedWindow() }),
   notes: async (documentId, first, count) =>
     (await serviceCall<FastDocViewNote[]>('fastDocViewNotes', { documentId, first, count })) ?? [],
   noteBlocks: async (documentId, first = 0) =>

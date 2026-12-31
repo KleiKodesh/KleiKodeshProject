@@ -1,18 +1,77 @@
-﻿// hebnum.dll - fixes Word/Office Hebrew numbering above 392 and adds Hebrew numbering styles.
-// Inline-hooks MSO!MsoCchFormatLongNfc (export ordinal 12096):
+﻿// hebnum.c (in WordPatches32/64.dll) - fixes Word/Office Hebrew numbering above 392 and adds Hebrew numbering styles.
+// Inline-hooks MSO!MsoCchFormatLongNfc (an export by ordinal, kOrd):
 //   int MsoCchFormatLongNfc(long n, wchar_t* buf, int nfc, int cch, WORD lid, int flags)
 // nfc 45 (hebrew1, gematria) and 47 (hebrew2, alphabetic) are produced here; every other format goes to Office.
 // No threads are started: the hook runs on whatever Word thread asks for a number.
 // See FINDINGS.md (MsWordPatch) for how the function, its 392 limit and the callers were found.
 #include <windows.h>
-#include <tlhelp32.h>
+#ifdef _M_IX86
+#include "../../Native/hook32.h"
+#pragma comment(linker, "/EXPORT:HebnumFormat=_HebnumFormat@20")
+#pragma comment(linker, "/EXPORT:HebnumConfigure=_HebnumConfigure@24")
+#pragma comment(linker, "/EXPORT:HebnumRemote=_HebnumRemote@4")
+#else
+#include "../../Native/hook64.h"
+#endif
 
 typedef int (WINAPI *PFN)(long, wchar_t*, int, int, WORD, int);
+static BOOL Install(void);
 static PFN g_orig;                         // trampoline to the original function
-static const BYTE kPrologue[15] = {        // 16.0.20625: mov [rsp+20h],rbx; push rbp; push rsi; push rdi; sub rsp,240h
-    0x48,0x89,0x5c,0x24,0x20, 0x55, 0x56, 0x57, 0x48,0x81,0xec,0x40,0x02,0x00,0x00 };
-// Bytes before WWLIB!CchXchFootnote's call to CchLongToRgxchNfc (unique in WWLIB 16.0.20625): footnote/endnote marks.
-static const BYTE kFootnoteSite[12] = { 0x44,0x8b,0xcd,0x0f,0x48,0xce,0x66,0x89,0x44,0x24,0x20,0xe8 };
+// MSO exports by ordinal, the numbers differ between versions: MsoCchFormatLongNfc, MsoNfcFirstLast.
+typedef struct { int format, firstLast; } ORDS;
+typedef struct { const char* sig; int len; } SIG;   // len = first bytes, whole instructions, that the hook replaces
+#ifndef _M_IX86
+static const ORDS kOrd[] = { { 12096, 42491 },    // 16.0.17932 (Word 2024), 19127 (Word 2016, 2019), 20326 (2021), 365
+                             { 4927, 3811 },      // 16.0.14334 (LTSC 2021), 16.0.10417 (LTSC 2019)
+                             { 2194, 4422 }, { 9807, 5742 } };   // Word 2016 from an MSI; Word 2013
+// MsoCchFormatLongNfc in 16.0.20326, 20625 and 20729; in 17932 and 14334; in 19127; in 10417; in 2016 MSI; in 2013
+static const SIG kFormat[] = {
+    { "48 89 5c 24 20 55 56 57 48 81 ec 40 02 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 84 24 30 02 00 00 41 8b f1 41 8b d8 "
+      "48 8b fa 8b e9 45 85 c9 0f 8e", 5 },
+    { "40 53 55 56 57 41 56 48 81 ec 70 04 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 84 24 60 04 00 00 41 8b f1 41 8b d8 "
+      "48 8b fa 8b e9 45 33 f6 45 85 c9 0f 8e", 5 },
+    { "40 53 55 56 57 41 56 48 81 ec 40 02 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 84 24 30 02 00 00 41 8b f1 41 8b d8 "
+      "48 8b fa 8b e9 45 33 f6 45 85 c9 7e", 5 },
+    { "40 53 55 56 57 41 56 48 81 ec 40 02 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 84 24 30 02 00 00 45 33 f6 41 8b f1 "
+      "41 8b d8 48 8b fa 8b e9 45 85 c9 7e", 5 },
+    { "53 55 56 57 41 56 48 81 ec 40 02 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 84 24 30 02 00 00 45 33 f6 41 8b f1 "
+      "41 8b d8 48 8b fa 8b e9 45 85 c9 0f 8e", 6 },
+    { "48 89 5c 24 20 55 48 8b ec 56 57 41 56 41 57 48 81 ec 40 02 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 45 d0 45 33 ff "
+      "41 8b f1 41 8b d8 48 8b fa 44 8b f1 45 85 c9 0f 8e", 5 } };
+// MsoNfcFirstLast in all but 2013; in 2013
+static const SIG kFirstLast[] = {
+    { "48 89 5c 24 08 55 56 57 41 56 41 57 48 83 ec 20 83 cb ff 45 8b f9 89 5c 24 58 8b fb 89 5c 24 60 49 8b f0 4c 8b f2 "
+      "8b e9 e8", 5 },
+    { "48 8b c4 48 89 58 08 48 89 70 20 55 48 8b ec 57 41 54 41 56 41 57 48 83 ec 20 83 cb ff 45 8b e1 49 8b f0 4c 8b f2 "
+      "44 8b f9 89 58 10 8b fb 89 58 18 e8", 7 } };
+// Bytes up to WWLIB!CchXchFootnote's call to CchLongToRgxchNfc (one of these, once, in each WWLIB): footnote/endnote marks.
+static const char* const kFootnoteSite[] = {
+    "44 8b cd 0f 48 ce 66 89 44 24 20 e8",
+    "66 89 4c 24 20 45 8b ce 8b c8 49 8b d7 e8",                 // 14334, 10417
+    "66 89 4c 24 20 33 c2 2b c2 49 8b d7 8b c8 e8",              // 2013
+    // 2016 MSI: CchXchFootnote ends in a jump to CchLongToRgxchNfc, so these are the two calls of CchXchFootnote
+    "48 8b 54 24 70 44 89 64 24 30 48 89 44 24 28 44 89 7c 24 20 e8",
+    "48 8b 09 48 89 44 24 28 c7 44 24 20 fd 00 00 00 e8" };
+#define MATCHES Matches64
+#define HOOK(at, len, hook, orig) Hook64(at, len, (void*)(hook), (void**)(orig))
+#else
+static const ORDS kOrd[] = { { 3981, 33424 }, { 3487, 720 }, { 3483, 3161 }, { 832, 7803 } };   // the same versions as in 64-bit
+// MsoCchFormatLongNfc in 16.0.14334 and later; in 10417; in 2016 MSI and 2013
+static const SIG kFormat[] = {
+    { "55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 81 ec", 5 },
+    { "55 8b ec 81 ec 08 02 00 00 a1 ?? ?? ?? ?? 33 c5 89 45 fc 83 7d 14 00 56 57 8b 7d 0c 7e ?? 8b 4d 10 e8", 9 },
+    { "55 8b ec 81 ec 04 02 00 00 a1 ?? ?? ?? ?? 33 c5 89 45 fc 83 7d 14 00 57 8b 7d 0c 0f 8e ?? ?? ?? ?? 56 ff 75 10 e8", 9 } };
+// MsoNfcFirstLast in 10417 and later; in 2016 MSI and 2013
+static const SIG kFirstLast[] = {
+    { "55 8b ec 51 51 8b 4d 08 56 83 ce ff 57 8b fe 89 75 fc 89 7d f8 e8", 5 },
+    { "55 8b ec 51 51 56 57 ff 75 08 83 ce ff 8b fe 89 75 fc 89 7d f8 e8", 5 } };
+static const char* const kFootnoteSite[] = {
+    "8b c6 99 33 c2 2b c2 8b 55 08 51 8b c8 e8",
+    "8b c6 99 33 c2 2b c2 8b 55 08 8b c8 e8",                    // 14334, 10417
+    "50 ff 75 14 8b ?? 99 33 c2 2b c2 50 e8" };                  // 2016 MSI, 2013
+#define MATCHES Matches32
+#define HOOK(at, len, hook, orig) Hook32(at, len, -1, (void*)(hook), (void**)(orig))
+#endif
 
 // ---- settings (written by the add-in through HebnumConfigure) ----
 enum { MARKS_NONE = 0, MARKS_UNICODE = 1, MARKS_ASCII = 2 };
@@ -135,9 +194,8 @@ static __declspec(noinline) BOOL IsFootnoteCaller(void) {
     void* frames[5];
     USHORT got = RtlCaptureStackBackTrace(0, 5, frames, NULL);
     for (USHORT i = 0; i < got; i++) {
-        const BYTE* ret = (const BYTE*)frames[i];
-        __try { if (memcmp(ret - 16, kFootnoteSite, sizeof kFootnoteSite) == 0) return TRUE; }
-        __except (EXCEPTION_EXECUTE_HANDLER) { }
+        for (int j = 0; j < ARRAYSIZE(kFootnoteSite); j++)
+            if (MATCHES((BYTE*)frames[i] - 4 - (lstrlenA(kFootnoteSite[j]) + 1) / 3, kFootnoteSite[j])) return TRUE;
     }
     return FALSE;
 }
@@ -154,6 +212,7 @@ static int WINAPI Hook(long n, wchar_t* buf, int nfc, int cch, WORD lid, int fla
 // Called by the add-in. Returns 1 when the hook is installed (Word build recognised), else 0.
 __declspec(dllexport) int WINAPI HebnumConfigure(int enabled, int marks, int footnoteMarksNone,
                                                  int taboo, int thousands, int alphabetic) {
+    static volatile LONG tried; if (!InterlockedExchange(&tried, 1)) Install();     // the first call hooks Word
     InterlockedExchange(&g_enabled, enabled ? 1 : 0);
     InterlockedExchange(&g_marks, marks);
     InterlockedExchange(&g_footMarksNone, footnoteMarksNone ? 1 : 0);
@@ -162,14 +221,14 @@ __declspec(dllexport) int WINAPI HebnumConfigure(int enabled, int marks, int foo
     InterlockedExchange(&g_alpha, alphabetic);
     return g_orig != NULL;
 }
+// For tests from outside (one argument): 0 / 1 = off / on, Word's own style.
+__declspec(dllexport) DWORD WINAPI HebnumRemote(LPVOID p) { return (DWORD)HebnumConfigure((int)(INT_PTR)p, 0, 0, 0, 0, 0); }
 
-// MSO!MsoNfcFirstLast (export ordinal 42491): void (int nfc, int* first, int* last, DWORD flags).
+// MSO!MsoNfcFirstLast: void (int nfc, int* first, int* last, DWORD flags).
 // Word asks it for a format's allowed range; for hebrew1/hebrew2 Office's data says 1..392, so Word refuses a list
 // "start at" above 392 (WWLIB!NValidateNfcNStartAt -> OurNfcFirstLast, which caps last at 0x7FFF itself).
 typedef void (WINAPI *PFN_FL)(int, int*, int*, DWORD);
 static PFN_FL g_origFL;
-static const BYTE kPrologueFL[16] = {      // 16.0.20625: mov [rsp+8],rbx; push rbp,rsi,rdi,r14,r15; sub rsp,20h
-    0x48,0x89,0x5c,0x24,0x08, 0x55, 0x56, 0x57, 0x41,0x56, 0x41,0x57, 0x48,0x83,0xec,0x20 };
 #define HEBREW_LAST 32767                  // Word's own list maximum
 #define ALPHA_WORD_LAST 999                // Word-style hebrew2 = one tav per 22: 999 is 46 letters; 5787 (264) overflows
                                            // Word's list buffer and shows nothing
@@ -181,67 +240,25 @@ static void WINAPI HookFL(int nfc, int* first, int* last, DWORD flags) {
     if (*last < lim) *last = lim;
 }
 
-// Other threads of Word are paused while the jump is written, so none runs half-written bytes.
-static int SuspendOthers(HANDLE* th, int max) {
-    int n = 0; DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (snap == INVALID_HANDLE_VALUE) return 0;
-    THREADENTRY32 te; te.dwSize = sizeof te;
-    for (BOOL ok = Thread32First(snap, &te); ok && n < max; ok = Thread32Next(snap, &te)) {
-        if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue;
-        HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, te.th32ThreadID);
-        if (!h) continue;
-        if (SuspendThread(h) == (DWORD)-1) { CloseHandle(h); continue; }
-        th[n++] = h;
-    }
-    CloseHandle(snap);
-    return n;
-}
-static BOOL AnyInside(HANDLE* th, int n, BYTE* p, int len) {
-    for (int i = 0; i < n; i++) {
-        CONTEXT c; c.ContextFlags = CONTEXT_CONTROL;
-        if (GetThreadContext(th[i], &c) && c.Rip > (DWORD64)p && c.Rip < (DWORD64)(p + len)) return TRUE;
-    }
-    return FALSE;
-}
-static void ResumeAll(HANDLE* th, int n) { for (int i = 0; i < n; i++) { ResumeThread(th[i]); CloseHandle(th[i]); } }
-
-// Inline hook: verify the exact prologue (len >= 14, position independent), copy it to a trampoline that jumps back,
-// then write `jmp [rip]` to the hook. Returns the trampoline, or NULL (unknown build: nothing changed).
-static void* InlineHook(BYTE* target, const BYTE* prologue, int len, void* hook) {
-    if (!target || memcmp(target, prologue, len) != 0) return NULL;
-    BYTE* tr = (BYTE*)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    if (!tr) return NULL;
-    memcpy(tr, target, len);
-    tr[len] = 0xFF; tr[len + 1] = 0x25; *(DWORD*)(tr + len + 2) = 0;     // jmp [rip+0]
-    *(ULONG_PTR*)(tr + len + 6) = (ULONG_PTR)(target + len);
-    DWORD old;
-    VirtualProtect(tr, 64, PAGE_EXECUTE_READ, &old);
-    BYTE patch[16]; patch[0] = 0xFF; patch[1] = 0x25; *(DWORD*)(patch + 2) = 0;
-    *(ULONG_PTR*)(patch + 6) = (ULONG_PTR)hook;
-    for (int i = 14; i < len; i++) patch[i] = 0x90;
-    if (!VirtualProtect(target, len, PAGE_EXECUTE_READWRITE, &old)) { VirtualFree(tr, 0, MEM_RELEASE); return NULL; }
-    HANDLE th[256]; int nth = SuspendOthers(th, 256);
-    BOOL busy = AnyInside(th, nth, target, len);
-    if (!busy) memcpy(target, patch, len);
-    ResumeAll(th, nth);
-    VirtualProtect(target, len, old, &old);
-    if (busy) { VirtualFree(tr, 0, MEM_RELEASE); return NULL; }   // a thread was mid-prologue: leave Word as is
-    FlushInstructionCache(GetCurrentProcess(), target, len);
-    return tr;
+// How many bytes of f the hook replaces; 0 = none of these signatures.
+static int Known(BYTE* f, const SIG* sigs, int n) {
+    for (int i = 0; f && i < n; i++) if (MATCHES(f, sigs[i].sig)) return sigs[i].len;
+    return 0;
 }
 
 static BOOL Install(void) {
     HMODULE mso = GetModuleHandleW(L"mso.dll");
     if (!mso) return FALSE;
-    g_orig = (PFN)InlineHook((BYTE*)GetProcAddress(mso, MAKEINTRESOURCEA(12096)), kPrologue, sizeof kPrologue, (void*)Hook);
-    if (!g_orig) return FALSE;                                // the range hook only makes sense with the formatter
-    g_origFL = (PFN_FL)InlineHook((BYTE*)GetProcAddress(mso, MAKEINTRESOURCEA(42491)), kPrologueFL, sizeof kPrologueFL, (void*)HookFL);
-    return TRUE;
+    for (int i = 0; i < ARRAYSIZE(kOrd); i++) {
+        BYTE* f = (BYTE*)GetProcAddress(mso, MAKEINTRESOURCEA(kOrd[i].format));
+        BYTE* r = (BYTE*)GetProcAddress(mso, MAKEINTRESOURCEA(kOrd[i].firstLast));
+        int len = Known(f, kFormat, ARRAYSIZE(kFormat));
+        if (!len) continue;
+        if (!HOOK(f, len, Hook, &g_orig)) return FALSE;            // the range hook only makes sense with the formatter
+        len = Known(r, kFirstLast, ARRAYSIZE(kFirstLast));
+        if (len) HOOK(r, len, HookFL, &g_origFL);
+        return TRUE;
+    }
+    return FALSE;
 }
 
-BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {
-    (void)reserved;
-    if (reason == DLL_PROCESS_ATTACH) { DisableThreadLibraryCalls(h); Install(); }
-    return TRUE;
-}

@@ -1,16 +1,18 @@
 /**
- * useAtBookSuggestions - book names for the search bar's '@' filter: while the caret sits at
- * the end of an '@...' part ("כה תאמר @בית אה"), the library books whose title STARTS WITH
- * the typed text drop under the field; picking one writes its full title in place of the
+ * useAtBookSuggestions - category and book names for the search bar's '@' filter: while the caret
+ * sits at the end of an '@...' part ("כה תאמר @בית אה"), the library's categories ("תלמוד בבלי") and
+ * then its books whose title STARTS WITH the typed text drop under the field; picking one writes its full title in place of the
  * typed part. Drawn by <RecentSearchesDropdown> (same keys and look as the recent searches),
  * so it implements that dropdown's controller; history members are no-ops.
  */
 import { readonly, ref, watch, type Ref } from 'vue'
-import { findCatalogBooks } from '@/webview-host/seforimApi'
+import { findCatalogBooks, findCatalogCategoryTitles } from '@/webview-host/seforimApi'
 import type { RecentSearchesController } from '@/composables/useRecentSearches'
 
 /** Enough to choose from; the user types more letters to narrow. */
 const SUGGESTION_LIMIT = 30
+/** Categories come first, so only a few: the books stay in reach. */
+const CATEGORY_LIMIT = 10
 /** One lookup per typing pause, not per keystroke. */
 const LOOKUP_DELAY_MS = 120
 
@@ -30,10 +32,13 @@ export interface AtBookSuggestions extends RecentSearchesController {
   onCaretMove: () => void
   /** The '@' text the shown titles complete (drawn normal, the rest bold). */
   typed: Readonly<Ref<string>>
+  /** The suggestion names a category (drawn with a folder). */
+  isCategory: (title: string) => boolean
 }
 
 export function useAtBookSuggestions(query: Ref<string>, inputEl: Readonly<Ref<HTMLInputElement | null>>): AtBookSuggestions {
   const titles = ref<string[]>([])
+  const categories = ref<ReadonlySet<string>>(new Set())
   const open = ref(false)
   const activeIndex = ref(-1)
   /** The '@' text the shown titles complete. */
@@ -59,10 +64,14 @@ export function useAtBookSuggestions(query: Ref<string>, inputEl: Readonly<Ref<H
     const id = ++lookup
     if (!p) { titles.value = []; close(); return }
     timer = setTimeout(async () => {
-      const rows = await findCatalogBooks(p.text, SUGGESTION_LIMIT, true).catch(() => [])
+      const [categoryTitles, rows] = await Promise.all([
+        findCatalogCategoryTitles(p.text, CATEGORY_LIMIT).catch(() => []),
+        findCatalogBooks(p.text, SUGGESTION_LIMIT, true).catch(() => []),
+      ])
       if (id !== lookup) return // the user typed on
-      // Distinct titles: books sharing a name complete to the same text.
-      titles.value = [...new Set(rows.map((r) => r.title))].filter((title) => title !== p.text)
+      // Distinct titles: a category and books sharing a name complete to the same text.
+      categories.value = new Set(categoryTitles)
+      titles.value = [...new Set([...categoryTitles, ...rows.map((r) => r.title)])].filter((title) => title !== p.text)
       typed.value = p.text
       activeIndex.value = -1
       open.value = titles.value.length > 0 && inputEl.value?.ownerDocument.activeElement === inputEl.value
@@ -122,5 +131,6 @@ export function useAtBookSuggestions(query: Ref<string>, inputEl: Readonly<Ref<H
     setActive: (index: number) => { activeIndex.value = index },
     record: () => {},
     typed: readonly(typed),
+    isCategory: (title: string) => categories.value.has(title),
   }
 }

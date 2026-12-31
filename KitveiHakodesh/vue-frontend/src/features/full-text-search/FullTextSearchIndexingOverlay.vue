@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { IndexingState } from './useFullTextSearchIndexingStatus'
+import { timeLeftText } from './indexActivityText'
 defineProps<{ state: IndexingState }>()
 // Slots `message` and `count` replace the library index's wording (the user-space folder indexes' progress reuses the bar).
 </script>
@@ -23,6 +24,7 @@ defineProps<{ state: IndexingState }>()
         <template v-else>
           {{ Math.round(state.percentage) }}%
           <template v-if="state.processedChunks > 0"> · {{ state.processedChunks.toLocaleString('he-IL') }}</template>
+          <template v-if="state.etaSeconds != null"> · {{ timeLeftText(state.etaSeconds) }}</template>
         </template>
         </slot>
       </span>

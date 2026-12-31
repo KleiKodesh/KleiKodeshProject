@@ -6,7 +6,7 @@ Commentary display, filtering, and navigation for the book view. All commentary-
 
 **CommentaryView.vue** - main commentary display grouped by book. Renders commentary groups with headers and content. Handles scroll restoration and group rendering.
 
-**SingleCommentaryView.vue** / **SingleCommentaryText.vue** - a panel's single mode (the toolbar's book button): ONE commentary as a whole book, in the lines view (`lines/BookViewLinesBase.vue`), under the same toolbar. Takes `CommentaryView`'s place in `CommentaryPanelHost` and answers the same calls; the picker offers every commentary on the book, whatever the line.
+**SingleCommentaryView.vue** / **SingleCommentaryText.vue** - a panel's single mode (the toolbar's list button: its icon shows one item or several): ONE commentary as a whole book, in the lines view (`lines/BookViewLinesBase.vue`), under the same toolbar. Takes `CommentaryView`'s place in `CommentaryPanelHost` and answers the same calls; the picker offers every commentary on the book, whatever the line.
 
 **CommentaryHeader.vue** - header for a commentary book group with connection type selector and navigation buttons.
 

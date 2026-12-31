@@ -99,9 +99,10 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             ForgetShapeIfFileChanged(file);
             var connection = SqliteConnectionFactory.OpenCorpusRead(_databasePath!);
-            // The companion (our derived data, in the app folder) joins the library as schema "companion".
-            if (_isAdditionalLibrary) return connection;
+            // The companion (our derived data, in the app folder) joins the library as schema "companion";
+            // an additional library's reader joins its own companion (CompanionDatabasePath) and no other library.
             AttachCompanionIfPresent(connection, CompanionDatabasePath());
+            if (_isAdditionalLibrary) return connection;
             // Extra libraries the user added join as schemas lib1, lib2, ... (none configured: nothing happens).
             AttachAdditionalLibraries(connection);
             return connection;

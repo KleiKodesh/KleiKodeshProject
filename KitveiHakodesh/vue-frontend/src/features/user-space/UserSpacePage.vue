@@ -28,8 +28,8 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUserSpaceStore, userSpaceRootKey } from '@/stores/userSpaceStore'
-import { opensInFastDocView } from '@/utils/fastDocViewFiles'
-import { pickFolder, openLocalFile, checkUserSpaceFolder } from '@/webview-host/bridge'
+import { openLocalFileInTab } from '@/composables/openLocalFileInTab'
+import { pickFolder, checkUserSpaceFolder } from '@/webview-host/bridge'
 import type { BookRow } from '@/webview-host/queries.types'
 import { t } from '@/i18n'
 
@@ -177,39 +177,8 @@ function onSelectToc(item: TocFsItem, openInNewTab = false) {
   )
 }
 
-// Same steps as the file-search page's open: FastDocView types open straight off the
-// path; the rest are authorized by the service first and routed by what it serves.
-async function onSelectFile(file: LocalFileItem, openInNewTab = false) {
-  openInNewTab ||= !!paneNavigation.opensNewTabs
-  const dot = file.name.lastIndexOf('.')
-  const title = file.title || (dot > 0 ? file.name.substring(0, dot) : file.name)
-  const ext = dot > 0 ? file.name.substring(dot).toLowerCase() : ''
-  const route = opensInFastDocView(file.path) ? '/fast-doc-view' : ext === '.htm' || ext === '.html' ? '/html-view' : '/pdf-view'
-  // Patched by id: the active tab may change while openLocalFile awaits.
-  const targetTabId = openInNewTab ? paneNavigation.openTab({ route, title }).id : paneNavigation.openTargetTabId
-
-  if (route === '/fast-doc-view') {
-    tabStore.updateTab(targetTabId, {
-      route,
-      title,
-      localFileName: file.name,
-      localFilePath: file.path,
-      localFileVirtualUrl: undefined,
-      isOtzariaAddin: false,
-    })
-    return
-  }
-  const restored = await openLocalFile(file.path)
-  if (!restored?.url) return
-  const servedRoute = restored.kind === 'html' ? '/html-view' : restored.kind === 'pdf' ? '/pdf-view' : route
-  tabStore.updateTab(targetTabId, {
-    route: servedRoute as '/html-view' | '/pdf-view',
-    title,
-    localFileName: file.name,
-    localFilePath: file.path,
-    localFileVirtualUrl: restored.url,
-    isOtzariaAddin: false,
-  })
+function onSelectFile(file: LocalFileItem, openInNewTab = false) {
+  return openLocalFileInTab(paneNavigation, file, openInNewTab)
 }
 
 // ── Adding and removing roots ────────────────────────────────────────────────

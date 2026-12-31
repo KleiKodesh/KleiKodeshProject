@@ -1,7 +1,7 @@
 import { nextTick, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
 import { useTabStore, type Tab } from '@/stores/tabStore'
-import { reportStripLayout, reportTabDrag } from '@/webview-host/bridge'
+import { hasNativeChromeTabs, reportStripLayout, reportTabDrag } from '@/webview-host/bridge'
 import type { HostWindow } from '@/composables/detachedWindow/hostWindow'
 
 /** How far the pointer travels before a press becomes a drag (CSS px). */
@@ -92,6 +92,8 @@ export function useStripTabDrag(options: {
   }
 
   function isOffStrip(event: PointerEvent): boolean {
+    // No other window to carry the tab to: it only moves along the strip.
+    if (!hasNativeChromeTabs) return false
     const strip = stripEl.value?.getBoundingClientRect()
     if (!strip) return false
     return event.clientY < strip.top - DETACH || event.clientY > strip.bottom + DETACH

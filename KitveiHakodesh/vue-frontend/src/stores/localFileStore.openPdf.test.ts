@@ -66,3 +66,19 @@ describe('a PDF opened from outside at a page', () => {
     expect(openLocalFile).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('a recents row opened from the home page or the taskbar', () => {
+  it('opens a document in a new tab where the reader stopped', async () => {
+    localStorage.clear()
+    setActivePinia(createPinia())
+    const tabs = useTabStore()
+    const file = 'C:\\s\\a.docx'
+    const tab = tabs.openTab({ route: '/fast-doc-view', title: 'a', localFilePath: file })
+    // (kept in memory; jsdom has no IndexedDB to store it in)
+    tabs.setTabViewState(tab.id, { fastDocViewFile: file, fastDocViewBlockIndex: 40, fastDocViewBlockOffset: 2 }).catch(() => {})
+    const row = tabs.recentLocations.find((l) => l.localFilePath === file)!
+    await useLocalFileStore().openFromHistory(row, true)
+    expect(tabs.activeTab.id).not.toBe(tab.id)
+    expect(tabs.activeTab.openFilePlace).toMatchObject({ documentBlock: 40, documentBlockOffset: 2 })
+  })
+})

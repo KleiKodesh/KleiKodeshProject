@@ -97,6 +97,8 @@
   opacity: 1;
 }
 /* The add-note tool's selection, started: only its own line can be selected. */
+.book-text .note-select-locked .seif-label,
+.book-text .note-select-locked .seif-label *,
 .book-text .note-select-locked .line:not(.note-select-line),
 .book-text .note-select-locked .line:not(.note-select-line) * {
   user-select: none;

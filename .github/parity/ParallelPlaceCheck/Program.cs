@@ -374,3 +374,62 @@ int SiblingEnd(int book, ParallelSection sec)
     }
     return Math.Max((Scalar("select max(lineIndex) from line where bookId=$b", ("$b", book)) is long last ? (int)last : 0) + 1, sec.LineIndex + 1);
 }
+
+// A commentary's context menu (issue #431), the page's own sequence of calls (useParagraphLinksMenu.ts): the line's
+// groups -> its source's first line -> the source's section -> the section's commentators -> one opened at its place.
+// Tosafot on the Bavli ("tosafot al ..."), 25 linked lines of each of 6 books.
+{
+    var tosafot = Rows("select b.id from book b where b.title like $t and exists (select 1 from link l where l.targetBookId=b.id and l.connectionTypeId=$c) order by b.id limit 6",
+        ("$t", "\u05ea\u05d5\u05e1\u05e4\u05d5\u05ea \u05e2\u05dc %"), ("$c", commentary)).Select(r => r[0]).ToList();
+    int asked = 0, sourced = 0, placed = 0, sectioned = 0, listed = 0, opened = 0, byLink = 0, inSection = 0;
+    var sectionLines = new List<int>(); var moreCounts = new List<int>();
+    var menuMs = new List<double>(); var moreMs = new List<double>(); var openMs = new List<double>();
+    CommentaryGroupRange First(CommentaryGroupDetails g) => new() { GroupIndex = g.GroupIndex, BookId = g.BookId, Type = g.Type, FromPos = 0, ToPos = 1, BookTypes = g.ConnectionTypes.ToList() };
+    foreach (int book in tosafot)
+    {
+        int last = Scalar("select max(lineIndex) from line where bookId=$b", ("$b", book)) is long x ? (int)x : 0;
+        for (int i = 1; i <= 25; i++)
+        {
+            var at = Rows("select l.id, l.lineIndex from line l where l.bookId=$b and l.lineIndex >= $i and exists (select 1 from link k where k.targetLineId=l.id and k.connectionTypeId=$c) order by l.lineIndex limit 1",
+                ("$b", book), ("$i", last * i / 27), ("$c", commentary));
+            if (at.Count == 0) continue;
+            asked++;
+            var ids = new List<long> { at[0][0] };
+            var t = Stopwatch.GetTimestamp();
+            var groups = db.GetCommentaryGroupDetails(new CommentaryPanelListRequest { LineIds = ids, BookId = book, FromIndex = at[0][1], ToIndex = at[0][1] }).Groups;
+            menuMs.Add(Stopwatch.GetElapsedTime(t).TotalMilliseconds);
+            if (groups.FirstOrDefault(g => g.Type == "SOURCE") is not { } source) continue;
+            sourced++;
+            t = Stopwatch.GetTimestamp();
+            var line = db.GetCommentaryRows(new CommentaryRowsRequest { LineIds = ids, BookId = book, FromIndex = at[0][1], ToIndex = at[0][1], Ranges = { First(source) } }).Rows.FirstOrDefault(r => r.Position == 0);
+            if (line == null) continue;
+            if (Scalar("select count(*) from link where sourceLineId=$s and targetLineId=$t", ("$s", line.LineId), ("$t", at[0][0])) is > 0L) placed++;
+            var section = db.ResolveParallelPlace(source.BookId, (int)line.LineId, source.BookId, null).Section;
+            if (section == null) continue;
+            sectioned++; sectionLines.Add(section.EndIndex - section.LineIndex);
+            var list = db.GetCommentaryGroupDetails(new CommentaryPanelListRequest { BookId = source.BookId, FromIndex = section.LineIndex, ToIndex = section.EndIndex }).Groups;
+            moreMs.Add(Stopwatch.GetElapsedTime(t).TotalMilliseconds);
+            var more = list.Where(g => g.Type is "COMMENTARY" or "TARGUM" && !g.Placeholder && g.BookId != book).ToList();
+            if (list.Any(g => g.BookId == book) && more.Count > 0) listed++;
+            moreCounts.Add(more.Count);
+            foreach (var pick in more.Take(6))
+            {
+                t = Stopwatch.GetTimestamp();
+                var place = db.ResolveParallelPlace(source.BookId, (int)line.LineId, pick.BookId, null);
+                int? index = place.Method == "link" ? place.TargetLineIndex
+                    : db.GetCommentaryRows(new CommentaryRowsRequest { BookId = source.BookId, FromIndex = section.LineIndex, ToIndex = section.EndIndex, Ranges = { First(pick) } }).Rows.FirstOrDefault(r => r.Position == 0)?.LineIndex;
+                openMs.Add(Stopwatch.GetElapsedTime(t).TotalMilliseconds);
+                opened++;
+                if (place.Method == "link") byLink++;
+                if (index is int target && Scalar(@"select count(*) from line o join link k on k.targetLineId=o.id join line s on s.id=k.sourceLineId
+                        where o.bookId=$o and o.lineIndex=$i and s.bookId=$s and s.lineIndex>=$f and s.lineIndex<$e",
+                        ("$o", pick.BookId), ("$i", target), ("$s", source.BookId), ("$f", section.LineIndex), ("$e", section.EndIndex)) is > 0L) inSection++;
+            }
+        }
+    }
+    string Mid(IEnumerable<double> v) { var o = v.OrderBy(x => x).ToList(); return o.Count == 0 ? "-" : $"median={o[o.Count / 2]:F1} max={o[^1]:F1}"; }
+    Console.WriteLine($"MENU books={tosafot.Count} asked={asked} sourced={sourced} sourceLineLinked={placed} sectioned={sectioned} listed={listed} opened={opened} byLink={byLink} onThePage={inSection}");
+    Console.WriteLine($"MENU sectionLines {Mid(sectionLines.Select(v => (double)v))}; moreCommentaries {Mid(moreCounts.Select(v => (double)v))}");
+    Console.WriteLine($"MENU ms: menu {Mid(menuMs)}; submenu {Mid(moreMs)}; open {Mid(openMs)}");
+    if (asked == 0 || sourced < asked * 0.9 || placed < sourced * 0.9 || listed < sourced * 0.9 || opened == 0 || inSection < opened * 0.9) { Console.WriteLine("MENU FAILED"); Environment.ExitCode = 1; }
+}

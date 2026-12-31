@@ -1,0 +1,105 @@
+# "Install update" for real: the installed copy of the service and the Word add-in's own updater from this commit, the
+# latest release downloaded from GitHub, its real installer started. The connection is slowed, frozen and left hanging
+# on purpose (UpdateLiveCheck.cs). Everything prints into the log.
+name: Update live check
+on:
+  workflow_dispatch:
+    inputs:
+      part:
+        description: Which part
+        type: choice
+        options: [all, app, addin]
+        default: all
+  push:
+    branches: ['wip/update-live*']
+permissions:
+  contents: read
+concurrency:
+  group: update-live-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  app:
+    if: ${{ inputs.part != 'addin' && !contains(github.event.head_commit.message, '[addin only]') }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: { mode: [console, service] }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Build the service into the install folder, and the test
+        shell: pwsh
+        run: |
+          Set-Content KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/HebrewBooks/hb-mirror.json '{}'
+          dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -c Debug -v q -nologo -o C:\kk\tests
+          if ($LASTEXITCODE) { throw 'tests build failed' }
+          dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService -c Debug -v q -nologo -o "$env:LOCALAPPDATA\KleiKodesh\KitveiHakodeshService"
+          if ($LASTEXITCODE) { throw 'service build failed' }
+      - name: The app's install, end to end (${{ matrix.mode }})
+        shell: pwsh
+        timeout-minutes: 20
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          New-Item HKCU:\SOFTWARE\KleiKodesh -Force | Out-Null
+          Set-ItemProperty HKCU:\SOFTWARE\KleiKodesh -Name Version -Value '0.0.1'
+          $inst = "$env:LOCALAPPDATA\KleiKodesh\KitveiHakodeshService"
+          if ('${{ matrix.mode }}' -eq 'service') { & "$inst\KitveiHakodeshService.exe" --install | Out-Host }
+          $latest = gh release view -R $env:GITHUB_REPOSITORY --json tagName --jq .tagName
+          & C:\kk\tests\KitveiHakodeshService.Tests.exe --update-live-check --latest $latest --mode ${{ matrix.mode }}
+          $code = $LASTEXITCODE
+          Get-ChildItem "$inst\logs" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Select-String -Path $_.FullName -Pattern 'pdat|nstall|rror' | Select-Object -Last 60 | ForEach-Object { Write-Host "  $($_.Line)" } }
+          exit $code
+
+  addin:
+    if: ${{ inputs.part != 'app' }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - uses: microsoft/setup-msbuild@v3
+      - name: Install VSTO runtime
+        run: choco install vstor2010 -y --no-progress
+      - name: Build the add-in's code, the service and the test
+        shell: pwsh
+        run: |
+          Set-Content KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/HebrewBooks/hb-mirror.json '{}'
+          foreach ($config in git ls-files '*packages.config') {
+            nuget restore $config -PackagesDirectory (Join-Path (Split-Path $config) '..\packages') -NonInteractive -Verbosity quiet
+          }
+          nuget restore KleiKodeshVsto/packages.config -PackagesDirectory packages -NonInteractive -Verbosity quiet
+          # The page is not needed: a stand-in, stamped newer than its sources (KitveiHakodesh.targets skips the build).
+          New-Item -ItemType Directory -Force KitveiHakodesh/vue-frontend/dist | Out-Null
+          Set-Content KitveiHakodesh/vue-frontend/dist/index.html '<html></html>'
+          Set-Content KitveiHakodesh/vue-frontend/dist/.build-stamp ''
+          # The add-in's DLL only (no manifest, no signing): Word is not needed to run its update code.
+          msbuild KleiKodeshVsto/KleiKodeshVsto.csproj /restore "/t:ResolveReferences;MarkupCompilePass1;CoreCompile" /p:Configuration=Debug /nologo /v:minimal
+          if ($LASTEXITCODE) { throw 'add-in build failed' }
+          dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -c Debug -v q -nologo -o C:\kk\tests
+          if ($LASTEXITCODE) { throw 'tests build failed' }
+          $root = "$env:LOCALAPPDATA\KleiKodesh"
+          dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService -c Debug -v q -nologo -o "$root\KitveiHakodeshService"
+          if ($LASTEXITCODE) { throw 'service build failed' }
+          Copy-Item KitveiHakodesh/CSharpBackend/KitveiHakodeshLib/bin/Debug/*.dll $root
+          Copy-Item KleiKodeshVsto/obj/Debug/KleiKodesh.dll $root
+          # Ships beside the real add-in (Private references), from Visual Studio's Office tools.
+          Copy-Item (Resolve-Path "$env:ProgramFiles\Microsoft Visual Studio\*\*\Common7\IDE\ReferenceAssemblies\v4.0\Microsoft.Office.Tools*.dll") $root
+          if (-not (Test-Path "$root\Microsoft.Office.Tools.Common.v4.0.Utilities.dll")) { throw 'the Office tools DLLs were not found' }
+          if (Test-Path KleiKodeshVsto/app.config) { Copy-Item KleiKodeshVsto/app.config "$root\addin-update-harness.exe.config" }
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe "/out:$root\addin-update-harness.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll (Resolve-Path KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/addin-update-harness.cs).Path
+          if ($LASTEXITCODE) { throw 'harness build failed' }
+      - name: The Word add-in's install click and window
+        shell: pwsh
+        timeout-minutes: 20
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          New-Item HKCU:\SOFTWARE\KleiKodesh -Force | Out-Null
+          Set-ItemProperty HKCU:\SOFTWARE\KleiKodesh -Name Version -Value '0.0.1'
+          $latest = gh release view -R $env:GITHUB_REPOSITORY --json tagName --jq .tagName
+          & C:\kk\tests\KitveiHakodeshService.Tests.exe --update-live-check --latest $latest --mode console --addin "$env:LOCALAPPDATA\KleiKodesh\addin-update-harness.exe"
+          exit $LASTEXITCODE

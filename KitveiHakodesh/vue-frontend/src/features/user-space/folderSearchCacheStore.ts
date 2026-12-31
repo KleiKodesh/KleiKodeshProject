@@ -40,6 +40,8 @@ export interface FolderSearchDescription {
   /** The scope the results were searched in, and the scopes read in full (a widened filter searches only what is new). */
   folders: string[]
   skipped: string[]
+  /** `folders` are files picked by name (@): searched together, not one by one. */
+  together?: boolean
   searched: FolderTextSearchScope[]
 }
 
@@ -64,8 +66,9 @@ export interface FolderSearchCacheMeta {
   marker: FolderChangeMarker | null
   /** The part of the search the folder indexes answered: its folders, and what their indexes held then (`folderIndexStamp`; '' = not
    *  known, the search was cut short before it said). Those hits stay as they are while the stamp is the same, and are searched again when
-   *  it is not. Null when no index took part. */
-  indexed: { folders: string[]; stamp: string } | null
+   *  it is not. Null when no index took part. `catalogStamp`: the same for the library's index, which answers the catalog folders
+   *  (absent = none, '' = not known), and `matcher` marks their rows. */
+  indexed: { folders: string[]; stamp: string; catalogStamp?: string; matcher?: Uint8Array | null } | null
   /** Files read again since (changed or removed): from which chunk on their hits are current (see FolderSearchResults). */
   superseded: { paths: string[]; from: number[] }
   search: FolderSearchDescription
@@ -153,11 +156,11 @@ function writeMeta(meta: FolderSearchCacheMeta): void {
 }
 
 /** A NEW search for the tab: a stored search of the same key goes (its chunks too), the new entry starts empty. `indexedFolders`: the ones
- *  the folder indexes answer (their stamp comes with the first hits). */
-export async function beginFolderSearchCache(tabId: string, search: FolderSearchDescription, marker: FolderChangeMarker | null, indexedFolders: string[] = []): Promise<void> {
+ *  the folder indexes answer (their stamp comes with the hits); null = no index takes part, the library's neither. */
+export async function beginFolderSearchCache(tabId: string, search: FolderSearchDescription, marker: FolderChangeMarker | null, indexedFolders: string[] | null = null): Promise<void> {
   const key = folderSearchKey(search.sent, search.maxWordDistance, search.requireOrdered, search.ocrVariants, search.dt)
   const old = await idbGet<FolderSearchCacheMeta>(metaKey(hashOf(key)))
-  const meta: FolderSearchCacheMeta = { id: await nextId(), key, rev: 0, chunks: 0, complete: false, donePrefix: 0, donePrefixPath: '', filesFailed: false, focused: false, marker, indexed: indexedFolders.length ? { folders: [...indexedFolders], stamp: '' } : null, superseded: { paths: [], from: [] }, search }
+  const meta: FolderSearchCacheMeta = { id: await nextId(), key, rev: 0, chunks: 0, complete: false, donePrefix: 0, donePrefixPath: '', filesFailed: false, focused: false, marker, indexed: indexedFolders ? { folders: [...indexedFolders], stamp: '' } : null, superseded: { paths: [], from: [] }, search }
   active.set(tabId, meta)
   const tabPointer = tabKey(tabId)
   enqueue(async () => {

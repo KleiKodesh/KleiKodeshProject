@@ -81,8 +81,15 @@ describe('opening a search result (issue #466)', () => {
 
   it('new tab and current tab do not split', () => {
     const { openSearchResult: open } = useOpenSearchResult()
+    const before = tabs.tabs.length
     open('tab', BOOK)
     expect(at(target.id)?.route).toBe('/search')
+    // No `opened` callback here, as the library search calls it: the tab opens all the same (issue #481).
+    expect(tabs.tabs).toHaveLength(before + 1)
+    expect(at(tabs.activeTabId)).toMatchObject({ route: '/book-view', bookId: 7, openTocLineIndex: 3 })
+    const opened = vi.fn()
+    open('tab', PDF, { opened })
+    expect(opened).toHaveBeenCalledWith(tabs.activeTabId)
     open('current', BOOK)
     expect(at(target.id)?.route).toBe('/book-view')
     expect(tabs.splitPaneOf(target.id)).toBeUndefined()

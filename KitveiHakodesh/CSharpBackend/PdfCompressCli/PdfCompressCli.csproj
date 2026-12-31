@@ -15,5 +15,11 @@
     <Compile Include="../KitveiHakodesh.Core/PdfCompress/PdfCompressNativeLoader.cs" />
     <Compile Include="../KitveiHakodesh.Core/PdfCompress/CcittFaxDecoder.cs" />
     <Compile Include="../KitveiHakodesh.Core/PdfCompress/PdfCompressor.cs" />
+    <Compile Include="../KitveiHakodesh.Core/PdfCompress/PdfCompressVerifier.cs" />
+    <Compile Include="../KitveiHakodesh.Core/PdfText/PdfiumNative.cs" />
+    <Compile Include="../KitveiHakodesh.Core/PdfText/PdfiumOpenFiles.cs" />
+    <Compile Include="../KitveiHakodesh.Core/PdfText/PdfiumTextExtractor.cs" />
+    <Compile Include="../KitveiHakodesh.Core/Common/HandledErrorLog.cs" />
+    <Content Include="../KitveiHakodesh.Core/Pdfium/pdfium.dll" Link="pdfium.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

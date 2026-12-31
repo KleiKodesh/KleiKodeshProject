@@ -343,9 +343,9 @@ export function useFastDocViewNoteField(options: {
 
   /**
    * Edits made by the service, the selection then `after`. False: not made, a paragraph it touches is not typed into.
-   * `decide`: awaited in the edits' turn, gives them as they are sent; null: they are not made. `drawn`: told once the note shows it, or it was not made.
+   * `drawn`: told once the note shows it, or it was not made. `decide`: awaited in the edits' turn, gives them as they are sent; null: they are not made.
    */
-  function edit(edits: FastDocViewNoteEdit[], after: NoteRange, decide?: () => Promise<{ edits: FastDocViewNoteEdit[]; after?: NoteRange } | null>, drawn: () => void = () => {}): boolean {
+  function edit(edits: FastDocViewNoteEdit[], after: NoteRange, drawn: () => void = () => {}, decide?: () => Promise<{ edits: FastDocViewNoteEdit[]; after?: NoteRange } | null>): boolean {
     sendTyping()
     for (const change of edits.slice(0, 1))
       for (let index = change.block; index <= ('endBlock' in change ? change.endBlock : change.block) && index < texts.length; index++)
@@ -373,7 +373,7 @@ export function useFastDocViewNoteField(options: {
     const caret = changeCaret(change)
     const edits: FastDocViewNoteEdit[] = [change]
     if (pending && lines.length === 1 && lines[0]) edits.push(formatEdit([start, caret], pending.format, pending.clear))
-    edit(edits, [caret, caret], first && (async () => await first() ? { edits } : null))
+    edit(edits, [caret, caret], undefined, first && (async () => await first() ? { edits } : null))
   }
 
   const formatEdit = ([start, end]: NoteRange, format: FastDocViewRunFormat, clear = false, resetParagraphs = false): FastDocViewNoteEdit => ({
@@ -642,7 +642,7 @@ export function useFastDocViewNoteField(options: {
     const drawn = formatSent(range, format)
     inTurn(range, (at) => {
       if (samePlace(at[0], at[1])) { setCaretFormat(at[0], format, false); drawn() }
-      else edit([{ ...formatEdit(at, format), ...toNoteEnd(at) }], at, undefined, drawn)
+      else edit([{ ...formatEdit(at, format), ...toNoteEnd(at) }], at, drawn)
     })
   }
   function clearFormatting(range: NoteRange, resetParagraphs: boolean): void {
@@ -650,15 +650,13 @@ export function useFastDocViewNoteField(options: {
     inTurn(range, (at) => {
       const isCaret = samePlace(at[0], at[1])
       if (isCaret) setCaretFormat(at[0], {}, true)
-      if (!isCaret || resetParagraphs) edit([{ ...formatEdit(at, {}, true, resetParagraphs), ...(isCaret ? {} : toNoteEnd(at)) }], at, undefined, drawn)
+      if (!isCaret || resetParagraphs) edit([{ ...formatEdit(at, {}, true, resetParagraphs), ...(isCaret ? {} : toNoteEnd(at)) }], at, drawn)
       else drawn()
     })
   }
-  function applyParagraphFormat(range: NoteRange, format: FastDocViewParagraphFormat | ((start: NotePlace) => Promise<FastDocViewParagraphFormat>)): void {
+  function applyParagraphFormat(range: NoteRange, format: FastDocViewParagraphFormat): void {
     inTurn(range, (at) => {
-      const over = { action: 'paragraph', block: at[0].paragraph, offset: at[0].offset, endBlock: at[1].paragraph, endOffset: at[1].offset, ...toNoteEnd(at) } as const
-      if (typeof format === 'function') edit([over], at, async () => ({ edits: [{ ...over, ...await format(at[0]) }] }))
-      else edit([{ ...over, ...format }], at)
+      edit([{ action: 'paragraph', block: at[0].paragraph, offset: at[0].offset, endBlock: at[1].paragraph, endOffset: at[1].offset, ...toNoteEnd(at), ...format }], at)
     })
   }
   /** Resolves with where the pasted text starts and ends, null when it was refused. `read`: as useFastDocViewEditor.ts pasteContent's. */
@@ -673,7 +671,7 @@ export function useFastDocViewNoteField(options: {
       }
       sendTyping()
       let isAsked: boolean
-      if (typeof read === 'function') isAsked = edit([...notePasteEdits(at[0], at[1], ['']).edits], at, async () => { const built = await read(); return built && editsOf(built) })
+      if (typeof read === 'function') isAsked = edit([...notePasteEdits(at[0], at[1], ['']).edits], at, undefined, async () => { const built = await read(); return built && editsOf(built) })
       else { const { edits, after } = editsOf({ lines: read, paragraphs }); isAsked = edit(edits, after) }
       if (!isAsked) { resolve(null); return }
       idleListeners.push(() => resolve(caret && samePlace(selection[1], caret) ? [at[0], caret] : null))

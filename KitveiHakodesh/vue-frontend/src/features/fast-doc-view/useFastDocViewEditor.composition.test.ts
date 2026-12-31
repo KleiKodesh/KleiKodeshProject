@@ -183,7 +183,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
   const session = {
     filePath: 'x.docx', edit,
     // an Enter or a join the page draws: the texts are this view's at once
-    drawLocally: vi.fn((first: number, _was: number, now: [number, string][]) => {
+    drawLocally: vi.fn((first: number, _was: number, _now: number, now: [number, string][]) => {
       const isSplit = now.length > 1
       const was = file.splice(first, isSplit ? 1 : file.length - count.value + 1, ...now.map(([, text]) => text))
       drawn0.push({ first, was, now: now.length })
@@ -2404,6 +2404,8 @@ describe('an Enter the page drew, refused', () => {
       await t.idle()
       expect(t.file()).toEqual(['אב', '1234'])
       expect(t.caret()).toEqual({ block: 1, offset: 3 })
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      expect(vi.mocked(showToast).mock.calls.map(([text]) => text).slice(1)).toEqual([expect.stringMatching(enters === 1 ? /אחת/ : /^2 /)])      // the refusal, then the skipped ones: never silently
     })
 })
 
@@ -3236,6 +3238,32 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
       const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection()!, now = t.rootOf(0)!.firstChild
       expect([anchorNode === now, anchorOffset, focusNode === now, focusOffset]).toEqual([true, from, true, to])
     })
+
+  // a view switched, a page drawn again: the put-back selection's own drawing goes, and it is selected again at the latest then; what is selected after that is the user's
+  for (const isTold of [true, false]) for (const [what, from, to] of [
+    ['a caret in another paragraph', [0, 1], [0, 1]], ['a selection in another paragraph', [0, 1], [0, 3]],
+    ['a caret in the paragraph\'s new drawing', [1, 2], [1, 2]], ['a caret at the end of what was selected', [1, 4], [1, 4]], ['a selection from the same start', [1, 1], [1, 6]],
+  ] as const) it(`the drawing the undo selected in is gone, then ${what} with nothing told${isTold ? '' : ', the rows kept before its selectionchange'}: the user's stays`, async () => {
+    const t = setUp(['אבג', '156'], [{ file: ['אבג', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    await t.answer()
+    await t.idle()
+    await landed()
+    expect(getSelection()!.toString()).toBe('234')
+    t.drawRow(1)
+    getSelection()!.setBaseAndExtent(t.rootOf(from[0])!.firstChild!, from[1], t.rootOf(to[0])!.firstChild!, to[1])
+    if (isTold) document.dispatchEvent(new Event('selectionchange'))
+    t.editor.keepCaret()
+    document.dispatchEvent(new Event('selectionchange'))
+    await landed()
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection()!
+    expect([anchorNode === t.rootOf(from[0])!.firstChild, anchorOffset, focusNode === t.rootOf(to[0])!.firstChild, focusOffset]).toEqual([true, from[1], true, to[1]])
+    t.send('insertText', 'x')
+    t.editor.sendPendingTyping()
+    await t.idle()
+    expect(t.edits.at(-1)).toMatchObject({ block: from[0], offset: from[1], ...(to[1] > from[1] && { length: to[1] - from[1] }) })
+  })
 
   it('an end the Pages view moved to its block\'s drawing on the next page is no move of the user\'s: selected again', async () => {
     const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])

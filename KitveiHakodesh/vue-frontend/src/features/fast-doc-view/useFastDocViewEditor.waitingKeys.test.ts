@@ -371,7 +371,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
   })
   const session = {
     filePath: 'x.docx', edit,
-    drawLocally: vi.fn((_first: number, _was: number, now: [number, string][]) => { drawnStructures++; known.clear(); for (const [block, text] of now) known.set(block, text) }),
+    drawLocally: vi.fn((_first: number, _was: number, _now: number, now: [number, string][]) => { drawnStructures++; known.clear(); for (const [block, text] of now) known.set(block, text) }),
     paragraphText: vi.fn((block: number): Promise<string> => {
       if (known.has(block)) return Promise.resolve(known.get(block)!)
       const before = editsGiven

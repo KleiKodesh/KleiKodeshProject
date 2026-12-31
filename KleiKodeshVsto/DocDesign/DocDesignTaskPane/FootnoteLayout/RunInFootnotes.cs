@@ -6,7 +6,7 @@ namespace DocDesignTaskPane.FootnoteLayout
     /// <summary>
     /// Run-in footnotes (one paragraph of footnotes per page), per document.
     /// How: footnote N's final paragraph mark is made hidden when footnote N+1's reference is on the same page; Word
-    /// then draws N+1's text on N's line. ftnlay.dll widens the first note's layout block over the joined notes and
+    /// then draws N+1's text on N's line. The ftnlay patch widens the first note's layout block over the joined notes and
     /// empties their own blocks, so nothing is drawn twice. With hidden text shown (¶) the notes look ordinary.
     /// The marks are set only when the user turns run-in on, and again just before every save and print (edits move
     /// references between pages): never in the background, so the user's Undo list holds only their own actions.
