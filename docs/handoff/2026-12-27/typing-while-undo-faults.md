@@ -14,3 +14,30 @@ Within 10-20 ms after Ctrl+B on a selection: Ctrl+X does nothing (no message); D
 ## Seen 29 Dec (whether on master: not checked)
 Undo of a letter typed over 5 paragraphs: selectPlaces -> cells.putBack over rows still old, the table's cells marked ~8 ms; one round of five read had a frame in between.
 Bold etc. in the Pages view are not drawn at the key (shownRange null there): named speed bug, after the landing. Slow there: list 40, numbering 38-40, gallery 31-37 ms (Linux).
+
+# Added when the work moved to another user (31 Dec)
+
+## The two reds of the Windows run 52459916994 (d290eb244)
+**page-edge: cause read in the code, not mended.** The test's page replaces `@/i18n` by `e2e-hosted/page-edge/stub.js`, which has no `uiLanguage`. The page view now reaches a file that
+imports it: PagedViewHost.vue -> usePagedArrowKeys.ts -> usePaneNavigation.ts -> useAppShellPane.ts -> tabStore.ts -> websitesList.ts. A fault of the test's stub, not of the editor. Mend:
+`uiLanguage = 'en'` among stub.js's exports; other exports may be missing after it (not run).
+
+**cell-selection, runKept, "a style renamed" (cell-selection-scenario.mjs:584): cause not known.** From the log: the two undos before it were made; then nothing at all for 10 s, and
+"renameStyle" is nowhere in the log. So no edit was sent: the test stood still between the right click on the style and Enter, or the page dropped the command. The test cannot say which: `told()`
+starts its 10 s before the menu opens, and its timeout ends the run before a click's own 30 s would name the step. First: start `told()` just before Enter, run it again. Passed on Linux
+every time here (28/0).
+
+## Known, in no other note
+- The reviewer's "Ctrl+X / Delete 10-20 ms after Ctrl+B": NOT reproduced by keys-in-turn on the unchanged editor. Try the caret-places document ("שורה 21"), caret set by script.
+- keys-in-turn on the unchanged editor: 19 passed, 28 failed: cut / bold behind an arrow after a format; an arrow after a format (Pages, held); Enter before a picture, then a letter;
+  letters or Delete over cells, then bold. That is the list to turn green.
+- After the service died and the file is opened again, the page takes it as another view's change (`onWholeChange` -> `handOverTyping`), forgets the caret, and the next letter goes to the
+  paragraph's start. Likely mend: keep the caret over a reopening of the same file.
+- After a format, undo or list edit `loadOutline` reads all headings and all weights again (200 KB at 50,000 paragraphs); `outlineKept` is told only for text edits (useNotebookDocument.ts).
+- Not asked of LibreOffice yet: a letter typed over several paragraphs, then more letters: two undo steps here, one in VS Code.
+- Given to others: dragging cells into another cell loses text (table-bugs session). Waiting for the user's word: table rows windowed, an answer by cells.
+
+## typing-while-undo-probes/
+Throwaway scripts, paths of the old machine inside. undo-probe, refused-probe, sel-probe, zz-pages-sel: selection and edits timed against each other. sd-*: the service dying, with
+service-dies-wiring.patch for the rigs. table-caret-scenario: ms a key in a 20,000-row table. bench, ret, rss: draw speed, what holds memory in a heap snapshot, memory over time. cs-loop: one
+scenario on two builds in turn.
