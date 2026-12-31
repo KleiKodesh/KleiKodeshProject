@@ -229,8 +229,8 @@ namespace KleiKodesh.Ribbon
             public System.Threading.Tasks.Task<string> VowelizeAsync(string text, System.Threading.CancellationToken cancellationToken) =>
                 KitveiHakodeshLib.Service.KitveiHakodeshNakdanClient.VowelizeAsync(text, cancellationToken);
 
-            public System.Threading.Tasks.Task<System.Collections.Generic.List<string>> WordOptionsAsync(string context, int offset, System.Threading.CancellationToken cancellationToken) =>
-                KitveiHakodeshLib.Service.KitveiHakodeshNakdanClient.WordOptionsAsync(context, offset, cancellationToken);
+            public System.Threading.Tasks.Task<System.Collections.Generic.List<string>> WordOptionsAsync(string context, int offset, int length, System.Threading.CancellationToken cancellationToken) =>
+                KitveiHakodeshLib.Service.KitveiHakodeshNakdanClient.WordOptionsAsync(context, offset, length, cancellationToken);
 
             public System.Threading.Tasks.Task WarmUpAsync(System.Threading.CancellationToken cancellationToken) =>
                 KitveiHakodeshLib.Service.KitveiHakodeshNakdanClient.WarmUpAsync(cancellationToken);

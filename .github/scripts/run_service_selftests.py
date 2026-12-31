@@ -30,6 +30,7 @@ SELFTESTS = [
     ('--combined-search-selftest', [], 'COMBINED-SEARCH: PASS'),
     ('--otzaria-notes-selftest', [], 'otzaria notes selftest: PASS'),
     ('--found-libraries-selftest', [], 'found libraries selftest: PASS'),
+    ('--personal-books-selftest', [], 'personal books selftest: PASS'),
     ('--hebrewbooks-download-selftest', [], 'hebrewbooks download selftest: PASS'),
     ('--userdb-carryover-selftest', [], 'userdb carry-over selftest: PASS'),
     ('--userspace-selftest', [], 'USERSPACE: PASS'),
@@ -47,6 +48,8 @@ SELFTESTS = [
     # The file explorer page: the real Windows context menu read and run
     ('--shell-menu-selftest', [], 'shell menu selftest: PASS'),
     ('--explorer-listing-selftest', [], 'explorer listing selftest: PASS'),
+    # The vowelings offered for one word hold that word alone (the Nakdan pane puts them in its place)
+    ('--nakdan-word-selftest', [], 'nakdan word selftest: PASS'),
 ]
 
 

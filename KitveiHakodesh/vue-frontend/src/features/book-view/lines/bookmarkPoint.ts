@@ -3,6 +3,7 @@
  * letter counting, the snippet, the point a text selection marks, and the stored record.
  * See useBookViewLinesBookmarkPoint for why positions count letters, not characters.
  */
+import { textRootOfRow } from './seifLabel'
 import type { BookBookmark } from '@/stores/bookBookmarks'
 
 export interface BookViewLinesBookmarkPoint {
@@ -38,10 +39,10 @@ export function rowOf(node: Node, scrollerElement: HTMLElement): HTMLElement | n
   return row && scrollerElement.contains(row) ? row : null
 }
 
-/** The row's text from its start up to (node, offset). */
+/** The row's own text (no seif label) from its start up to (node, offset). */
 export function textBefore(row: HTMLElement, node: Node, offset: number): string {
   const range = row.ownerDocument.createRange()
-  range.setStart(row, 0)
+  range.setStart(textRootOfRow(row), 0)
   range.setEnd(node, offset)
   return range.toString()
 }
@@ -58,9 +59,11 @@ export function selectionPointInRow(
   if (!row) return null
   const before = textBefore(row, range.startContainer, range.startOffset)
   const endsInRow = rowOf(range.endContainer, scrollerElement) === row
-  const selectedText = range.collapsed ? '' : endsInRow ? range.toString() : (row.textContent ?? '').slice(before.length)
+  const rowText = textRootOfRow(row).textContent ?? ''
+  const selectedText = range.collapsed ? ''
+    : (endsInRow ? textBefore(row, range.endContainer, range.endOffset) : rowText).slice(before.length)
   // A caret (nothing selected): the snippet is the text right after it.
-  const snippet = snippetOf(range.collapsed ? (row.textContent ?? '').slice(before.length, before.length + SNIPPET_LENGTH * 2) : selectedText)
+  const snippet = snippetOf(range.collapsed ? rowText.slice(before.length, before.length + SNIPPET_LENGTH * 2) : selectedText)
   if (!snippet) return null
   return {
     row,

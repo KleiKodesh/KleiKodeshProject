@@ -28,6 +28,16 @@ namespace KitveiHakodesh.Core.SeforimDb
     {
         // ── Book + lines ──────────────────────────────────────────────────────────
 
+        /// <summary>The file of a book with no text in the library, or null (see GetBookSourceFile).</summary>
+        private string? ReadBookSourceFile(int bookId)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetBookSourceFile;
+            cmd.Parameters.AddWithValue("@bookId", bookId);
+            return cmd.ExecuteScalar() as string;
+        }
+
         /// <summary>One book's own rows: its metadata row, its category chain, and the raw protection
         /// level and banner text (SeforimDbBookInfo.cs turns those into the answer). The level /
         /// banner are read only when the caller says those tables exist (SeforimDbSchema).</summary>
@@ -956,7 +966,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
-                    string? path = SeforimDbTitleRoot.PathBesideTitle(r.GetString(2), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(3));
+                    string? path = SeforimDbTitleRoot.PathBesideTitle(r.GetString(3), r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(4));
                     if (path != null) result.Paths.Add(new TocEntryPathRow { TocEntryId = r.GetInt64(0), Path = path });
                 }
             }
@@ -986,7 +996,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
-                    string? path = SeforimDbTitleRoot.PathBesideTitle(r.GetString(3), r.IsDBNull(2) ? null : r.GetString(2), r.GetString(4));
+                    string? path = SeforimDbTitleRoot.PathBesideTitle(r.GetString(4), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(2) ? null : r.GetString(2), r.GetString(5));
                     if (path != null) list.Add(new EnclosingTocPathRow { GroupKey = r.GetInt32(0), BookId = r.GetInt32(1), TocPath = path });
                 }
             }
@@ -2312,6 +2322,23 @@ namespace KitveiHakodesh.Core.SeforimDb
             BindList(cmd, "h", excluded);
             using var r = cmd.ExecuteReader();
             while (r.Read()) list.Add(new CatalogBookRow { Id = r.GetInt32(0), Title = r.IsDBNull(1) ? "" : r.GetString(1) });
+            return list;
+        }
+
+        /// <summary>Distinct titles of the categories starting with the text, the highest in the tree first,
+        /// at most limit, minus the excluded root categories and what is under them.</summary>
+        internal List<string> ReadCatalogCategoryTitles(string prefix, int limit, IReadOnlyCollection<int> excludedRootCategoryIds)
+        {
+            var list = new List<string>();
+            var excluded = excludedRootCategoryIds.ToList();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.FindCatalogCategoryTitles(excluded.Count);
+            cmd.Parameters.AddWithValue("@query", prefix);
+            cmd.Parameters.AddWithValue("@limit", limit);
+            BindList(cmd, "h", excluded);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add(r.GetString(0));
             return list;
         }
 
@@ -3953,6 +3980,17 @@ namespace KitveiHakodesh.Core.SeforimDb
                         r.IsDBNull(2) ? "" : r.GetString(2),
                         r.IsDBNull(3) ? "" : r.GetString(3));
                 return map;
+            }
+
+            /// <summary>The TOC roots written differently than their book's title: (bookId, title, root).</summary>
+            internal List<(int BookId, string Title, string Root)> ReadCatalogIndexTocRootsUnlikeTitle()
+            {
+                var rows = new List<(int, string, string)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexTocRootsUnlikeTitle;
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) rows.Add((r.GetInt32(0), r.GetString(1), r.GetString(2)));
+                return rows;
             }
 
             /// <summary>One book's TOC rows (id, parentId, text, lineIndex - -1 when NULL).</summary>

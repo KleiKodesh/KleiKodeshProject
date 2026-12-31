@@ -31,7 +31,7 @@ WORKERS = max(2, (os.cpu_count() or 4) - 1)
 
 # the service's selftests that open the search engine, and those that run a model: only they need these libraries
 NEED_ENGINE = {'fts-shared', 'index-order', 'otzaria-index', 'fts-scope', 'notesbook', 'semantic-pack'}
-NEED_ONNX = {'semantic-pack'}
+NEED_ONNX = {'semantic-pack', 'nakdan-word'}
 SERVICE_WINDOWS_ONLY = {'file-index-journal': 'an NTFS drive and its journal'}
 
 # FastDocView's modes that need no file or folder named, the longest first. --editing holds the first ones again and more (well over 5 minutes): by name only

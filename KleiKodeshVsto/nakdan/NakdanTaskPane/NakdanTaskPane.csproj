@@ -111,6 +111,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Core\HebrewTextExtensions.cs" />
+    <Compile Include="Core\HebrewWordRange.cs" />
     <Compile Include="Core\OoxmlHelper.cs" />
     <Compile Include="Core\RunInfo.cs" />
     <Compile Include="Core\RunWriter.cs" />

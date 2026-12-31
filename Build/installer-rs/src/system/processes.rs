@@ -4,10 +4,11 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
 };
-use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsHungAppWindow, IsWindowVisible, PostMessageW, WM_CLOSE};
 
 /// Process ids whose exe name matches (case-insensitive), e.g. "WINWORD.EXE".
 pub fn find(exe_name: &str) -> Vec<u32> {
@@ -65,7 +66,7 @@ pub fn wait_until_gone(exe_name: &str, timeout: Duration) -> bool {
     true
 }
 
-/// Ends a process outright. Only for our own background processes (never Word).
+/// Ends a process outright: our own background processes, and a Word with no window when the user agreed.
 pub fn kill(pid: u32) {
     unsafe {
         if let Ok(handle) = OpenProcess(PROCESS_TERMINATE, false, pid) {
@@ -98,6 +99,64 @@ pub fn wait_until_no_visible_window(exe_name: &str, timeout: Duration) -> bool {
     true
 }
 
+/// How a running program looks to the user of this session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presence {
+    Window,
+    /// Runs in the background: nothing on screen the user could close.
+    Hidden,
+    /// Another signed-in Windows user's (its windows cannot be seen from here).
+    OtherSession,
+}
+
+pub fn presence(pid: u32) -> Presence {
+    let session = |pid: u32| {
+        let mut id = 0u32;
+        unsafe { ProcessIdToSessionId(pid, &mut id) }.ok().map(|_| id)
+    };
+    let own = session(unsafe { GetCurrentProcessId() });
+    if own.is_none() || session(pid) != own {
+        Presence::OtherSession
+    } else if has_visible_window(pid) || is_ghosted(pid) {
+        Presence::Window
+    } else {
+        Presence::Hidden
+    }
+}
+
+/// Ends those of `pids` that are still copies of the program with no window (looked at again right here).
+pub fn end_hidden(exe_name: &str, pids: &[u32]) {
+    for pid in find(exe_name) {
+        if pids.contains(&pid) && presence(pid) == Presence::Hidden {
+            kill(pid);
+        }
+    }
+}
+
+/// "Not responding": Windows shows its own "Ghost" window in place of the program's. Whether the program's own
+/// window still counts as visible then was not checked, so a hung program is taken as one with a window while any
+/// ghost is on screen.
+fn is_ghosted(pid: u32) -> bool {
+    unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let (pid, hung, ghost) = &mut *(lparam.0 as *mut (u32, bool, bool));
+        let mut owner = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut owner));
+        if owner == *pid {
+            *hung |= IsHungAppWindow(hwnd).as_bool();
+        } else if IsWindowVisible(hwnd).as_bool() {
+            let mut class = [0u16; 16];
+            let len = GetClassNameW(hwnd, &mut class) as usize;
+            *ghost |= String::from_utf16_lossy(&class[..len]) == "Ghost";
+        }
+        BOOL(1)
+    }
+    let mut state = (pid, false, false);
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut state as *mut (u32, bool, bool) as isize));
+    }
+    state.1 && state.2
+}
+
 fn has_visible_window(pid: u32) -> bool {
     unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let state = &mut *(lparam.0 as *mut (u32, bool));
@@ -127,5 +186,30 @@ fn post_close_to_windows_of(pid: u32) {
     }
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(pid as isize));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::process::CommandExt;
+
+    /// A background program (as a Word left without a window) is recognised, and ended when asked.
+    #[test]
+    fn a_program_without_a_window_is_hidden_and_can_be_ended() {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let name = format!("kks-hidden-{}.exe", std::process::id());
+        let exe = std::env::temp_dir().join(&name);
+        let ping = std::path::Path::new(&std::env::var("SystemRoot").unwrap()).join(r"System32\PING.EXE");
+        std::fs::copy(ping, &exe).unwrap();
+        let mut child = std::process::Command::new(&exe).args(["-n", "60", "127.0.0.1"]).creation_flags(CREATE_NO_WINDOW).spawn().unwrap();
+        assert_eq!(presence(child.id()), Presence::Hidden);
+        assert!(!close_gracefully(&name, Duration::from_millis(500)), "a close request does not reach it");
+        end_hidden(&name, &[]);
+        assert!(is_running(&name), "only the copies asked about");
+        end_hidden(&name, &[child.id()]);
+        let _ = child.wait();
+        assert!(wait_until_gone(&name, Duration::from_secs(5)));
+        let _ = std::fs::remove_file(&exe);
     }
 }

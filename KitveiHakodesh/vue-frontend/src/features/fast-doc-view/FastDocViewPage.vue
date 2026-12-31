@@ -96,6 +96,7 @@ import IconPdfThumbnails from '@/features/pdf-reader/icons/IconPdfThumbnails.vue
 import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import { useFastDocViewPictures } from './useFastDocViewPictures'
 import { isSavedForFile } from './fastDocViewFileKey'
+import { isDefaultLook, lookAsTabState, openingLook, type FastDocViewLook } from './fastDocViewDefaultView'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { peekTabViewState, type TabState } from '@/stores/tabStatePersistence'
 import { FAST_DOC_VIEW_MAX_NOTES_PER_REQUEST, useFastDocViewNotes, type FastDocViewIndexedNote } from './useFastDocViewNotes'
@@ -283,15 +284,15 @@ const pagesScroll = ref<PagedScrollMode>('vertical')
 const pagesSpread = ref<PagedSpreadMode>('none')
 function setPagesScroll(mode: PagedScrollMode) {
   pagesScroll.value = mode
-  void patchTabState({ fastDocViewPagesScroll: mode })
+  void saveLook()
 }
 function setPagesSpread(mode: PagedSpreadMode) {
   pagesSpread.value = mode
-  void patchTabState({ fastDocViewPagesSpread: mode })
+  void saveLook()
 }
 function setPagesFit(fit: PagedFit) {
   pagesFit.value = fit
-  void patchTabState({ fastDocViewPagesFit: fit })
+  void saveLook()
 }
 /** The paper on the flowing view too (the Pages view's pages take it themselves). */
 const flowPaper = computed(() => paperSurface(pagesPaper.value, fastDocViewPaperColors))
@@ -302,13 +303,26 @@ function setPagesPaper(paper: string) {
 /** The Pages view changed the zoom to fit the window: shown and kept like any zoom, the fit stays. */
 function onPagedZoomChange(percent: number) {
   zoom.value = percent
-  void saveZoom()
+  void saveLook()
 }
 /** The reader's own zoom ends a fit (the dropdown then shows none chosen). */
 function endPagesFit() {
   if (pagesFit.value === null) return
   pagesFit.value = null
-  void patchTabState({ fastDocViewPagesFit: 'manual' })
+  void saveLook()
+}
+/** "Set as default" in the view menu: documents open as this one is shown now. */
+const shownLook = computed<FastDocViewLook>(() => ({
+  pagesView: pagesView.value, zoom: zoom.value, notesZoom: notesZoom.value, pagesFit: pagesFit.value, pagesScroll: pagesScroll.value, pagesSpread: pagesSpread.value,
+}))
+const isShownLookDefault = computed(() => isDefaultLook(shownLook.value, settingsStore.fastDocViewDefaultLook))
+function setDefaultLook() {
+  // a fitted zoom is this window's, not the reader's choice
+  settingsStore.fastDocViewDefaultLook = { ...shownLook.value, ...(pagesView.value && pagesFit.value ? { zoom: ZOOM_CONFIG.DEFAULT } : {}) }
+}
+/** Always whole, with its file: a part of it would mix with a default set later, or be taken for another document's. */
+function saveLook(): Promise<void> {
+  return patchTabState({ ...lookAsTabState(shownLook.value), fastDocViewFile: filePath ?? undefined })
 }
 /** The Pages view's exact saved reading position (page start + px below it), used when it is for the block opened at. */
 const initialPagedAnchor = ref<{ block: number; offset: number; delta: number } | null>(null)
@@ -343,7 +357,8 @@ async function togglePagesView() {
   initialOffsetPx.value = 0
   initialPagedAnchor.value = null
   pagesView.value = !pagesView.value
-  await patchTabState({ fastDocViewPagesView: pagesView.value, fastDocViewBlockIndex: initialIndex.value, fastDocViewBlockOffset: 0, fastDocViewPagedAnchor: undefined, fastDocViewFile: filePath ?? undefined })
+  textMoved = false
+  await patchTabState({ ...lookAsTabState(shownLook.value), fastDocViewBlockIndex: initialIndex.value, fastDocViewBlockOffset: 0, fastDocViewPagedAnchor: undefined, fastDocViewFile: filePath ?? undefined })
 }
 /** A clean-text / divine-name change remounts the Pages view (its key): it reopens at the block the reader is on now. */
 watch(() => `${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`, () => {
@@ -359,18 +374,26 @@ function onPagedPosition(anchor: { block: number; offset: number; delta: number 
   void savePagedPositionSoon()
 }
 /** Also as the tab leaves the page (registerPositionCapture): synchronous, inside the navigation, and nothing is left to save after it. */
+function savePlace() {
+  if (pagesView.value) savePagedPosition()
+  else if (textMoved) savePositionNow()
+}
 function savePagedPosition() {
   const anchor = unsavedAnchor
   unsavedAnchor = null
   if (!anchor || !pagesView.value) return                         // switched back meanwhile: the continuous view saves its own
   initialIndex.value = anchor.block
   firstVisibleIndex.value = anchor.block                          // the TOC's current heading follows the pages too
-  const place = { fastDocViewBlockIndex: anchor.block, fastDocViewBlockOffset: 0, fastDocViewPagedAnchor: anchor, fastDocViewFile: filePath ?? undefined }
+  writePlace({ fastDocViewBlockIndex: anchor.block, fastDocViewBlockOffset: 0, fastDocViewPagedAnchor: anchor, fastDocViewFile: filePath ?? undefined })
+}
+/** At once when the tab's state is known: a navigation reads the place in the same turn. */
+function writePlace(place: Partial<TabState>) {
   const existing = peekTabViewState(tabId) ?? storedState
   if (existing) void tabStore.setTabViewState(tabId, { ...existing, ...place })
   else void patchTabState(place)
 }
-onScopeDispose(registerPositionCapture(savePagedPosition, tabId))
+onScopeDispose(registerPositionCapture(savePlace, tabId))
+onBeforeUnmount(savePlace)
 
 /**
  * Tab view state writes, one at a time: each reads the stored state and writes it back with its
@@ -389,11 +412,14 @@ function patchTabState(patch: Record<string, unknown>): Promise<void> {
   return tabStateWrites
 }
 
+/** The reader is moving the text and its moveend, which saves the place, has not come yet. */
+let textMoved = false
 /** Saves where the reader is now (block + offset) into the tab's view state. */
-async function savePositionNow() {
+function savePositionNow() {
   const first = windowedScroller.value?.readFirstVisible(0)
   if (!first) return
-  await patchTabState({
+  textMoved = false
+  writePlace({
     fastDocViewBlockIndex: first.index,
     fastDocViewBlockOffset: Math.round(first.offsetWithinRow),
     fastDocViewPagedAnchor: undefined,
@@ -406,26 +432,20 @@ async function savePositionNow() {
 // focus inside a pane, zoom that pane only (useZoomHandler on each scroller); the toolbar buttons,
 // and the keys with the focus elsewhere in the page, step both, each from its own value.
 const notesZoom = ref<number>(ZOOM_CONFIG.DEFAULT)
-async function saveZoom() {
-  await patchTabState({
-    fastDocViewZoom: zoom.value !== ZOOM_CONFIG.DEFAULT ? zoom.value : undefined,
-    fastDocViewNotesZoom: notesZoom.value !== ZOOM_CONFIG.DEFAULT ? notesZoom.value : undefined,
-  })
-}
 function setZoom(value: number) {
   endPagesFit()
   zoom.value = value
-  void saveZoom()
+  void saveLook()
 }
 function setNotesZoom(value: number) {
   notesZoom.value = value
-  void saveZoom()
+  void saveLook()
 }
 function zoomBoth(step: (current: number) => number) {
   endPagesFit()
   zoom.value = step(zoom.value)
   notesZoom.value = step(notesZoom.value)
-  void saveZoom()
+  void saveLook()
 }
 /** Ctrl+wheel / pinch zoom here: percentage points per wheel-delta unit (the shared default of 1 was too sensitive). */
 const FAST_DOC_WHEEL_SENSITIVITY = 0.5
@@ -641,6 +661,11 @@ function onScrollerScroll() {
   firstVisibleIndex.value = windowedScroller.value?.readFirstVisible(0)?.index ?? firstVisibleIndex.value
 }
 
+function onScrollerMove(source: WindowedScrollerMoveSource) {
+  textMoved = source === 'reader'                                 // a landing passes places the reader is not at
+  if (textMoved) editor?.readerMoved()
+}
+
 /**
  * The text stopped moving (the scroller's moveend): the block in view is saved as the tab's
  * position. A move the READER made (wheel, touch, keys, the scrollbar - told
@@ -649,7 +674,7 @@ function onScrollerScroll() {
  */
 function onScrollerMoveEnd(source: WindowedScrollerMoveSource) {
   firstVisibleIndex.value = windowedScroller.value?.readFirstVisible(0)?.index ?? firstVisibleIndex.value
-  void savePositionNow()
+  savePositionNow()
   if (source !== 'reader') return
   followPinnedNote.value = null
   search.onReaderScroll()
@@ -902,14 +927,16 @@ onMounted(async () => {
   } : undefined
   if (placeState) void patchTabState(placeState)
   const saved = hitState || placeState ? { ...stored, ...(hitState ?? placeState) } : stored
-  if (saved?.fastDocViewZoom != null) zoom.value = saved.fastDocViewZoom
-  // the Pages view's fit: the reader's choice; a tab that had its own zoom before fits existed keeps it
-  if (saved?.fastDocViewPagesFit) pagesFit.value = saved.fastDocViewPagesFit === 'manual' ? null : saved.fastDocViewPagesFit === 'actual' ? 'auto' : saved.fastDocViewPagesFit   // 'actual' (100 %) is no longer offered: a tab that had it fits like 'auto'
-  else if (saved?.fastDocViewZoom != null) pagesFit.value = null
+  // Another file in the tab opens in the reader's default, once one is set; without one, as the file before it was shown.
+  const isTabsLook = !settingsStore.fastDocViewDefaultLook || isSavedForFile(stored?.fastDocViewFile ?? stored?.fastDocViewPositionFile, filePath)
+  const look = openingLook(isTabsLook ? saved : hitState && { fastDocViewPagesView: hitState.fastDocViewPagesView }, settingsStore.fastDocViewDefaultLook)
+  void patchTabState({ ...(isTabsLook ? {} : lookAsTabState(look)), fastDocViewFile: filePath ?? undefined })
+  zoom.value = look.zoom
+  notesZoom.value = look.notesZoom
+  pagesFit.value = look.pagesFit
+  pagesScroll.value = look.pagesScroll
+  pagesSpread.value = look.pagesSpread
   if (saved?.fastDocViewPagesPaper) pagesPaper.value = saved.fastDocViewPagesPaper
-  if (saved?.fastDocViewPagesScroll) pagesScroll.value = saved.fastDocViewPagesScroll
-  if (saved?.fastDocViewPagesSpread) pagesSpread.value = saved.fastDocViewPagesSpread
-  if (saved?.fastDocViewNotesZoom != null) notesZoom.value = saved.fastDocViewNotesZoom
   // Per FILE (another file in this tab starts fresh): the position and the TOC's search, expanded headings and scroll -
   // places in that file's text. Per TAB (kept across files, as the book view keeps them per tab): zoom, the TOC and
   // notes pane open / place / split / sync. Global settings (ignore margins, clean text) are not tab state; the search
@@ -919,7 +946,7 @@ onMounted(async () => {
   const fileState = isSameFile ? saved : null
   // another file: its stale per-file fields are dropped now, so a later save (which records this file) never adopts them
   if (!isSameFile) {
-    void patchTabState({ fastDocViewBlockIndex: undefined, fastDocViewBlockOffset: undefined, fastDocViewToc: undefined, fastDocViewPositionFile: undefined, fastDocViewFile: filePath ?? undefined })
+    void patchTabState({ fastDocViewBlockIndex: undefined, fastDocViewBlockOffset: undefined, fastDocViewPagedAnchor: undefined, fastDocViewToc: undefined, fastDocViewPositionFile: undefined, fastDocViewFile: filePath ?? undefined })
   }
   tocState.value = fileState?.fastDocViewToc
   // a notebook just made opens as its draft stood: no side panel pushing the page aside under the typing
@@ -929,8 +956,7 @@ onMounted(async () => {
   if (saved?.fastDocViewNotesSync != null) notesSync.value = saved.fastDocViewNotesSync
   if (saved?.fastDocViewNotesPlace) notesPlace.value = saved.fastDocViewNotesPlace
   if (saved?.fastDocViewNotesFractions) notesFractions.value = { ...saved.fastDocViewNotesFractions }
-  // Pages is the default view; the tab keeps the reader's own choice (a folder search's hit opens continuous: it sets false)
-  if (saved?.fastDocViewPagesView != null) pagesView.value = saved.fastDocViewPagesView
+  pagesView.value = look.pagesView      // a folder search's hit opens continuous: it sets false
   // another file starts at the top (else it opened scrolled, and the search's first Enter re-anchored past its first match)
   initialIndex.value = fileState?.fastDocViewBlockIndex ?? 0
   initialOffsetPx.value = fileState?.fastDocViewBlockOffset ?? 0
@@ -2560,6 +2586,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @set-pages-paper="setPagesPaper"
       @go-to-page="pagedView?.goToPage($event)"
       @toggle-pages-view="togglePagesView"
+      :is-default-look="isShownLookDefault"
+      @set-default-look="setDefaultLook"
       @toggle-ignore-margins="settingsStore.fastDocViewIgnoreMargins = !settingsStore.fastDocViewIgnoreMargins"
       @toggle-notes-sync="notesSync = !notesSync"
       @zoom-in="zoomBoth((current) => zoomIn(current, zoomMin))"
@@ -2820,7 +2848,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                 tabindex="0"
                 @scroll="onScrollerScroll"
                 @moveend="onScrollerMoveEnd"
-                @move="(source: WindowedScrollerMoveSource) => { if (source === 'reader') editor?.readerMoved() }"
+                @move="onScrollerMove"
                 @contextmenu="onScrollerContextMenu"
               >
                 <template #row="{ index }">

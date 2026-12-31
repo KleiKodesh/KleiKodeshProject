@@ -1,7 +1,7 @@
-# unittest.py : checks every style option of hebnum.dll's formatter without Word (HebnumFormat export).
+# unittest.py : checks every style option of hebnum.c's formatter without Word (HebnumFormat export).
 import ctypes, os, sys
 sys.stdout.reconfigure(encoding="utf-8")
-d = ctypes.WinDLL(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hebnum.dll"))
+d = ctypes.WinDLL(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Native", "WordPatches%d.dll" % (ctypes.sizeof(ctypes.c_void_p) * 8)))
 fmt, cfg = d.HebnumFormat, d.HebnumConfigure
 fmt.argtypes = [ctypes.c_long, ctypes.c_int, ctypes.c_int, ctypes.c_wchar_p, ctypes.c_int]
 def run(n, nfc=45, ctx=0):
@@ -38,3 +38,4 @@ check("hebrew2 word", 23, "‏תא", nfc=47); check("hebrew2 word", 392, "‏" +
 cfg(1, 1, 0, 0, 0, 1); check("hebrew2 gematria", 22, "כ״ב", nfc=47); check("hebrew2 gematria", 23, "כ״ג", nfc=47)
 cfg(1, 0, 0, 0, 0, 0); check("roman untouched", 5, "<office>", nfc=2)
 print("FAILURES:", fails)
+raise SystemExit(1 if fails else 0)

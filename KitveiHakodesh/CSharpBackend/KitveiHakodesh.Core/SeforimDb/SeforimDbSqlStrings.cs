@@ -42,6 +42,15 @@ namespace KitveiHakodesh.Core.SeforimDb
             FROM book
             WHERE id = @id";
 
+        /// <summary>The file of a book the library holds no text of. A 'link'/'url' book is a web address,
+        /// not a file (Otzaria's Book.isFileBacked). One row by key and one probe of the line index.</summary>
+        internal const string GetBookSourceFile = @"
+            SELECT filePath
+            FROM book
+            WHERE id = @bookId AND trim(COALESCE(filePath, '')) <> ''
+              AND lower(COALESCE(fileType, 'txt')) NOT IN ('link', 'url')
+              AND NOT EXISTS (SELECT 1 FROM line WHERE bookId = @bookId)";
+
         // ── Lines ─────────────────────────────────────────────────────────────────
 
         /// <summary>The summed character count of a book's lines [@fromIndex, @toIndex): one stretch's
@@ -670,8 +679,8 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE lt.lineId IN ({InPlaceholders("p", count)})
             ORDER BY lt.lineId, lt.tocEntryId";
 
-        /// <summary>Per TOC entry id: the path under its root (root→leaf, ' '-joined; null for a root), the
-        /// root's text and the book's title. SeforimDbTitleRoot says whether the root is shown.</summary>
+        /// <summary>Per TOC entry id: the texts of its root and of the heading under the root, the rest of the
+        /// path (' '-joined; both null where there is none) and the book's title, which SeforimDbTitleRoot makes the shown path of.</summary>
         public static string GetTocPathsForTocEntries(int count) => $@"
             WITH RECURSIVE ancestors(entryId, bookId, id, parentId, text, depth) AS (
               SELECT te.id, te.bookId, te.id, te.parentId, tt.text, 0
@@ -692,7 +701,8 @@ namespace KitveiHakodesh.Core.SeforimDb
               JOIN book b ON b.id = a.bookId
             )
             SELECT entryId,
-                   group_concat(CASE WHEN depth < maxDepth THEN text END, ' ') AS pathUnderRoot,
+                   group_concat(CASE WHEN depth < maxDepth - 1 THEN text END, ' ') AS rest,
+                   MAX(CASE WHEN depth = maxDepth - 1 THEN text END) AS underRootText,
                    MAX(CASE WHEN depth = maxDepth THEN text END) AS rootText,
                    MAX(bookTitle) AS bookTitle
             FROM (
@@ -703,7 +713,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             GROUP BY entryId";
 
         /// <summary>Deepest common-ancestor TOC path covering both endpoints of each (groupKey, first, last)
-        /// range: the path under the root, the root's text and the book's title, as in GetTocPathsForTocEntries.
+        /// range, in the same parts as in GetTocPathsForTocEntries.
         /// Bind interleaved triples: (@g0,@f0,@l0),(@g1,@f1,@l1)…</summary>
         public static string GetEnclosingTocPathForLineRanges(int groupCount)
         {
@@ -752,7 +762,8 @@ namespace KitveiHakodesh.Core.SeforimDb
               FROM pathAncestors pa JOIN book b ON b.id = pa.bookId
             )
             SELECT groupKey, MAX(bookId) AS bookId,
-                   group_concat(CASE WHEN depth < maxDepth THEN text END, ' ') AS pathUnderRoot,
+                   group_concat(CASE WHEN depth < maxDepth - 1 THEN text END, ' ') AS rest,
+                   MAX(CASE WHEN depth = maxDepth - 1 THEN text END) AS underRootText,
                    MAX(CASE WHEN depth = maxDepth THEN text END) AS rootText,
                    MAX(bookTitle) AS bookTitle
             FROM (
@@ -1316,6 +1327,20 @@ namespace KitveiHakodesh.Core.SeforimDb
             ORDER BY t.treeOrder
             LIMIT @limit";
 
+        /// <summary>The distinct titles of the categories that start with @query (substr, as above) and hold
+        /// a book somewhere below them, minus the hidden root categories (@h0..) and what is under them;
+        /// the highest in the tree first, at most @limit.</summary>
+        public static string FindCatalogCategoryTitles(int excludedCount) => $@"
+            SELECT c.title
+            FROM category c
+            WHERE substr(c.title, 1, length(@query)) = @query
+              AND EXISTS (SELECT 1 FROM category_closure cc JOIN book b ON b.categoryId = cc.descendantId
+                          WHERE cc.ancestorId = c.id){(excludedCount == 0 ? "" : $@"
+              AND c.id NOT IN (SELECT descendantId FROM category_closure WHERE ancestorId IN ({InPlaceholders("h", excludedCount)}))")}
+            GROUP BY c.title
+            ORDER BY MIN(c.level), MIN(c.id)
+            LIMIT @limit";
+
         /// <summary>The first book in stored tree order whose title is exactly @title.</summary>
         public static string FindCatalogBookIdByExactTitle(int excludedCount) => $@"
             SELECT b.id
@@ -1814,6 +1839,16 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         internal const string CatalogIndexAltStructures =
             "SELECT id, bookId, title, heTitle FROM alt_toc_structure";
+
+        /// <summary>The TOC roots that are written differently than their book's title (by idx_toc_parent,
+        /// about 1,000 rows).</summary>
+        internal const string CatalogIndexTocRootsUnlikeTitle = @"
+            SELECT te.bookId, b.title, tt.text
+            FROM tocEntry te
+            JOIN tocText tt ON tt.id = te.textId
+            JOIN book b ON b.id = te.bookId
+            WHERE te.parentId IS NULL AND tt.text <> b.title
+            ORDER BY te.id";
 
         /// <summary>All TOC entries ordered by book, so the build materialises one book's tree
         /// at a time instead of all of them at once.</summary>

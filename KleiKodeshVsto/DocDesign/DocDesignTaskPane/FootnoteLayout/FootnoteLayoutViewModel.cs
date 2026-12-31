@@ -6,7 +6,7 @@ namespace DocDesignTaskPane.FootnoteLayout
 {
     /// <summary>
     /// "Footnote columns" part of the Columns tab: the gap between footnote columns (Word fixes it at 0.5").
-    /// Every change is saved, sent to ftnlay.dll, and the active document's footnotes are laid out again.
+    /// Every change is saved, sent to the ftnlay patch, and the active document's footnotes are laid out again.
     /// The constructor touches no Word COM (the view is sometimes built and discarded).
     /// </summary>
     public class FootnoteLayoutViewModel : ViewModelBase

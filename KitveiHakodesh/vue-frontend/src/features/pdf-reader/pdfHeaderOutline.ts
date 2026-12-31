@@ -1,5 +1,5 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import { foldFinals, isSpelledNumberWord, readSpelledNumber } from './hebrewSpelledNumber'
+import { foldFinals, MAX_NUMBER_WORDS, isSpelledNumberWord, readSpelledNumber } from './hebrewSpelledNumber'
 
 /** One generated TOC entry: a running-header text and the first page (0-based) it heads. */
 export interface HeaderOutlineEntry {
@@ -87,7 +87,7 @@ function sectionTitle(w: string[]): string | null {
   }
   const keyword = sectionWordOf(w[at]!)!
   const parts = w[at + 1]!.split(/[^א-תA-Za-z0-9]+/).filter(Boolean)
-  const after = w.slice(at + 2, at + 3)
+  const after = w.slice(at + 2, at + 1 + MAX_NUMBER_WORDS)
   const repair = !NAMED_SECTIONS.has(keyword)
   // A number in words is one or more words, joined by a hyphen or not.
   const whole = readSpelledNumber([...parts, ...after], repair)

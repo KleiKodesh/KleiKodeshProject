@@ -22,6 +22,8 @@ The book view's main text: a `WindowedScroller` (the vue-windowed-scroller packa
 
 **useBookViewLineRenderer.ts** - line content rendering with diacritics filtering, divine name censoring, and search highlighting. Caches rendered HTML per line to avoid re-running expensive transformations on every render cycle.
 
+**seifLabel.ts** - the seif labels (leaves of the "Seifim" structure, in a book that does not print them): real text beside the `.line`, never in it, so they are selected and copied (issue #441) while highlights, notes, links and bookmarks still count the line's own text. Code that reads a whole row or the raw selection as the book's words goes through its helpers. Every other alt-TOC label stays drawn by CSS, with no text.
+
 **useBookViewLineCopyMenu.ts** - context menu for copying selected lines with optional source attribution. Provides three copy modes: block copy (selected HTML as-is), copy with source appended inline as "(Book Title, TOC Path)", and copy with source prepended as an `<h2>` block. The source is built from `getActiveTocEntry()` and `getTocPath()` for the selection's first line, falling back to the view's `currentTocPath` for the live scroll position.
 
 **useParagraphLinksMenu.ts** - the context menu's "commentaries on this paragraph", "links", "open the source" and "more commentaries" rows. The last two are for a commentary: its source at the linked line, and the source's other commentaries on the same TOC section (a daf's side), read when that submenu opens.
