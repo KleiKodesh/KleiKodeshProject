@@ -1119,6 +1119,28 @@ export async function folderIndexReset(location: FolderIndexLocationKind): Promi
   return serviceCall('userSpaceFolderIndexReset', { location })
 }
 
+/** An index of another installation or computer (Core UserSpaceFolderIndexFound). */
+export type ImportableFolderIndex = {
+  directory: string
+  /** The folder it indexes, as it was called there. */
+  folder: string
+  isHebrewBooks: boolean
+  sizeBytes: number
+  /** The folder here that holds the same files; '' = not found by that path. */
+  targetFolder: string
+}
+
+/** The indexes in a folder the user picked (an index folder, or another installation's folder), without the ones in use here. */
+export async function folderIndexFindImportable(folder: string): Promise<ImportableFolderIndex[]> {
+  return (await serviceCall<{ indexes: ImportableFolderIndex[] }>('userSpaceFolderIndexFindImportable', { folder })).indexes
+}
+
+/** Copies the index in `source` here as the index of `folder` (the same files on this computer). 'exists': the folder has an index and
+ *  `replace` was not given; 'inside': the indexed `folder` answered is around it; 'olderLayout': an older version's, not readable now. */
+export async function folderIndexImport(source: string, folder: string, replace: boolean): Promise<{ outcome: 'imported' | 'exists' | 'inside' | 'olderLayout'; folder: string }> {
+  return serviceCall('userSpaceFolderIndexImport', { source, folder, replace })
+}
+
 export async function folderIndexStatus(): Promise<FolderIndexStatus> {
   return serviceCall<FolderIndexStatus>('userSpaceFolderIndexStatus', {})
 }

@@ -30,7 +30,7 @@ ENV = {**os.environ, 'DOTNET_ROOT': DOTNET, 'PATH': DOTNET + os.pathsep + os.env
 WORKERS = max(2, (os.cpu_count() or 4) - 1)
 
 # the service's selftests that open the search engine, and those that run a model: only they need these libraries
-NEED_ENGINE = {'fts-shared', 'index-order', 'otzaria-index', 'fts-scope', 'notesbook', 'semantic-pack'}
+NEED_ENGINE = {'fts-shared', 'index-order', 'otzaria-index', 'fts-scope', 'notesbook', 'semantic-pack', 'folder-index-import'}
 NEED_ONNX = {'semantic-pack', 'nakdan-word'}
 SERVICE_WINDOWS_ONLY = {'file-index-journal': 'an NTFS drive and its journal'}
 

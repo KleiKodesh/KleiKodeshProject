@@ -2254,6 +2254,20 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.RemoveFolderAsync(a.Folder ?? "")));
                 }
 
+                // The indexes of another installation or computer in a folder the user picked.
+                case "userSpaceFolderIndexFindImportable":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexFolderArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.FindImportableAsync(a.Folder ?? "")));
+                }
+
+                // Copies one of them here, as the index of the folder that holds the same files on this computer.
+                case "userSpaceFolderIndexImport":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexImportArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.ImportAsync(a.Source ?? "", a.Folder ?? "", a.Replace)));
+                }
+
                 // Deletes a place's indexes and builds them again from nothing ("" or what went wrong, one line per index).
                 case "userSpaceFolderIndexReset":
                 {

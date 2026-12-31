@@ -34,6 +34,8 @@ SELFTESTS = [
     ('--hebrewbooks-download-selftest', [], 'hebrewbooks download selftest: PASS'),
     ('--userdb-carryover-selftest', [], 'userdb carry-over selftest: PASS'),
     ('--userspace-selftest', [], 'USERSPACE: PASS'),
+    # A folder index of another installation or computer copied here (issue #504): its paths moved, only changed files read again
+    ('--folder-index-import-selftest', [], 'folder index import selftest: PASS'),
     ('--shared-data-selftest', [], 'ok   streams end with the service'),
     ('--line-phrase-selftest', ['KitveiHakodesh/vue-frontend/src/utils/searchPhrase.cases.json'], r'  PASS .*'),
     ('--semantic-catalog-parity', [], r'catalog parity: \d+ good, \d+ refused, 0 failures'),

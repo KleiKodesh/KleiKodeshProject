@@ -6,6 +6,7 @@ import SettingsPagePathField from './SettingsPagePathField.vue'
 import SettingsFolderIndexLocationRow from './SettingsFolderIndexLocationRow.vue'
 import SettingsIndexResetRow from './SettingsIndexResetRow.vue'
 import SettingsFolderIndexResetRows from './SettingsFolderIndexResetRows.vue'
+import SettingsFolderIndexImportRow from './SettingsFolderIndexImportRow.vue'
 import { useSettings } from './useSettingsPage'
 import { showToast } from '@/composables/useToast'
 import {
@@ -98,6 +99,9 @@ onMounted(refresh)
     <div class="settings-group-title">{{ $t('settings.group.userSpaceIndex') }}</div>
     <SettingsFolderIndexLocationRow location="userSpace" :label="$t('settings.advanced.userSpaceIndexFolder')" />
     <SettingsFolderIndexResetRows location="userSpace" />
+
+    <div class="settings-group-title">{{ $t('settings.indexImport.title') }}</div>
+    <SettingsFolderIndexImportRow />
   </div>
 </template>
 
