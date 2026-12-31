@@ -168,8 +168,9 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 - What the user started is never dropped silently: it finishes, or the user is asked or told.
 - Every session follows this unreminded: each subagent brief states it, and each QA review treats a
   citation not actually read in this session as a finding.
-- Speed and efficiency in all code: the editor as fast as VS Code / Monaco, measured side by side
-  with Monaco in the same GitHub Actions run, never assumed.
+- Speed and efficiency in all code: the editor close to VS Code / Monaco in speed, measured side by side
+  with Monaco in the same GitHub Actions run, never assumed. It does not have to be exactly as fast: close
+  enough is fine (user, 2026-12-31; wins over every older "as fast as Monaco" / "at or under Monaco" in the notes).
 
 # A small change costs a small change (VITAL CANON, user 2026-12-23)
 
