@@ -3063,7 +3063,6 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
   --fdv-muted: var(--text-secondary);
   --fdv-muted-strong: var(--text-secondary);
   --fdv-rule: var(--border-color);
-  --fdv-table-border: color-mix(in srgb, var(--text-primary) 45%, var(--bg-primary));
   --fdv-frame-border: var(--border-color);
 }
 /* The scroller's class lands on its inner viewport (not the component root), which carries no scope
