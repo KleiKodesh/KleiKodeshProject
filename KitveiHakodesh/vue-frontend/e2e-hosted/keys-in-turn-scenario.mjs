@@ -9,7 +9,8 @@ import { writeDocxParts } from './docx-files.mjs'
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 const LINE = 'שורה אחת', FEW = ['>', '>', '>']
 /**
- * `text`: the paragraph, P a picture and S a symbol. `at`: letters before the caret. `keys`: > and < an arrow forward and back in the text, with + Shift held. `right`: the paragraphs after it.
+ * `text`: the paragraph, P a picture and S a symbol. `at`: letters before the caret. `keys`: > and < an arrow forward and back in the text, with + Shift held; ime:xy a word composed letter by letter;
+ * press:3:2 the mouse in cell 3 (the paragraph: 0) behind its second letter. `right`: the paragraphs after it.
  * `isBrowsersCopy`: pressed slowly the copy is the browser's, which writes the looks another way than the service: the looks are not compared.
  * `cells`: the text is a table's, rows by /, cells by |; `at`: cell, letters.
  */
@@ -41,6 +42,14 @@ const CASES = [
   { name: 'undo behind Delete over what is bold', text: LINE, at: 1, keys: ['+>', '+>', 'Control+b', 'Delete', 'Control+z', 'x'], right: ['שxה אחת'] },
   { name: 'copy behind italic and an arrow, pasted', text: LINE, at: 1, keys: ['+>', '+>', 'Control+i', '>', '+>', 'Control+c', '>', 'Control+v'], right: ['שורהה אחת'], isBrowsersCopy: true },
   { name: 'cut behind bold, an arrow, pasted', text: LINE, at: 1, keys: ['+>', '+>', 'Control+b', 'Control+x', '>', 'Control+v'], right: ['שהור אחת'], isBrowsersCopy: true },
+  { name: 'a word behind bold and an arrow', text: LINE, at: 1, keys: ['+>', 'Control+b', '>', 'ime:xy', 'z'], right: ['שוxyzרה אחת'] },
+  { name: 'a word behind Enter', text: LINE, at: 4, keys: ['Enter', 'ime:xy', 'z'], right: ['שורה', 'xyz אחת'] },
+  { name: 'a word, an arrow over a picture, a word', text: 'אבPSגד', at: 2, keys: ['ime:xy', '>', 'ime:zw'], right: ['אבxyPzwSגד'] },
+  { name: 'a letter, an arrow over a picture, a letter', text: 'אבPSגד', at: 2, keys: ['x', '>', 'y'], right: ['אבxPySגד'] },
+  { name: 'a press and a letter behind undo', text: LINE, at: 4, keys: ['x', 'Control+z', 'press:0:2', 'y'], right: ['שוyרה אחת'] },
+  { name: 'a press and a letter behind bold', text: LINE, at: 4, keys: ['+>', '+>', 'Control+b', 'press:0:2', 'y'], right: ['שוyרה אחת'] },
+  { name: 'cells: a press and a letter behind undo', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 4], keys: ['x', 'Control+z', 'press:3:2', 'y'] },
+  { name: 'cells: a press and a letter behind the undo of Delete', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 4], keys: ['Shift+ArrowDown', 'Delete', 'Control+z', 'press:3:2', 'y'] },
   { name: 'cells: an arrow and cut behind italic', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [1, 0], keys: ['Shift+ArrowDown', 'Control+i', 'ArrowLeft', 'Control+x'] },
   { name: 'cells: an arrow and bold behind centred', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 4], keys: ['Shift+ArrowDown', 'Control+e', 'ArrowLeft', 'Control+b'] },
   { name: 'cells: letters and bold', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 4], keys: ['Shift+ArrowDown', 'x', 'y', 'Control+b'] },
@@ -61,8 +70,9 @@ function writeDocument(file) {
     P: () => `<w:r><w:drawing><wp:inline><wp:extent cx="190500" cy="190500"/><wp:docPr id="${++id}" name="p"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="p"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdPixel"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="190500" cy="190500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`,
     S: () => '<w:r><w:sym w:font="Wingdings" w:char="F04A"/></w:r>',
   }
-  const paragraph = (text) => `<w:p>${/[א-ת]/.test(text) ? '<w:pPr><w:bidi/></w:pPr>' : ''}${text.split(/([PS])/).filter(Boolean).map((part) => things[part]?.() ?? `<w:r><w:t xml:space="preserve">${part}</w:t></w:r>`).join('')}</w:p>`
-  const table = (cells) => `<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>${cells.split('/').map((row) => `<w:tr>${row.split('|').map((text) => `<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph(text)}</w:tc>`).join('')}</w:tr>`).join('')}</w:tbl>`
+  const paragraph = (text, isKept = false) => `<w:p><w:pPr>${isKept ? '<w:keepNext/>' : ''}${/[א-ת]/.test(text) ? '<w:bidi/>' : ''}</w:pPr>${text.split(/([PS])/).filter(Boolean).map((part) => things[part]?.() ?? `<w:r><w:t xml:space="preserve">${part}</w:t></w:r>`).join('')}</w:p>`
+  // (whole on one page: a cell on the next one would be out of the mouse's reach)
+  const table = (cells) => `<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>${cells.split('/').map((row) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${row.split('|').map((text) => `<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph(text, true)}</w:tc>`).join('')}</w:tr>`).join('')}</w:tbl>`
   const body = CASES.map(({ text, cells }) => `${paragraph('לפני')}${cells ? table(cells) : paragraph(text)}${paragraph('אחרי')}`.repeat(VIEWS.length * WAYS.length)).join('')
   writeDocxParts(file, {
     '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
@@ -110,7 +120,14 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
     })
   }, 90_000)
 
-  const press = (key, isRtl) => {
+  const keyboard = await page.context().newCDPSession(page)
+  const press = async (key, isRtl, spots) => {
+    if (key.startsWith('press:')) { const { x, y } = spots[key]; return page.mouse.click(x, y) }
+    if (key.startsWith('ime:')) {
+      const word = key.slice(4)
+      for (let to = 1; to <= word.length; to++) await keyboard.send('Input.imeSetComposition', { text: word.slice(0, to), selectionStart: to, selectionEnd: to })
+      return keyboard.send('Input.insertText', { text: word })
+    }
     const arrow = { '>': isRtl ? 'ArrowLeft' : 'ArrowRight', '<': isRtl ? 'ArrowRight' : 'ArrowLeft' }[key.at(-1)]
     return page.keyboard.press(!arrow ? key : key.length > 1 ? `Shift+${arrow}` : arrow)
   }
@@ -122,8 +139,8 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
     const isRtl = /[א-ת]/.test(text), before = cells ? at[1] : at
     const spot = await page.evaluate(({ block, cell, before, isByScript }) => {
       const row = window.__keysRig.row(block), element = cell === null ? row : row.querySelectorAll('td')[cell], walk = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
-      const { top, bottom } = element.getBoundingClientRect(), view = element.closest('.windowed-scroller-viewport, .paged-view-scroll')?.getBoundingClientRect()
-      if (bottom > Math.min(innerHeight - 40, view?.bottom ?? innerHeight) || top < (view?.top ?? 0)) element.scrollIntoView({ block: 'center' })
+      const { top, bottom } = row.getBoundingClientRect(), view = element.closest('.windowed-scroller-viewport, .paged-view-scroll')?.getBoundingClientRect()
+      if (bottom > Math.min(innerHeight - 40, view?.bottom ?? innerHeight) || top < (view?.top ?? 0)) row.scrollIntoView({ block: 'center' })
       const isOfThing = (text) => !text.data.trim() || text.parentElement.closest('[data-place], fdv-place')
       let node
       while ((node = walk.nextNode()) && isOfThing(node)) { /* on */ }
@@ -154,8 +171,18 @@ export async function runKeysInTurn({ page, check, waitFor, root }) {
     await page.evaluate(() => navigator.clipboard.writeText('of before'))
     const count = (await state()).blockCount
     if (way.startsWith('held')) await page.evaluate(() => { window.__fdvEditGate = new Promise((go) => { window.__keysAnswer = go }) })
+    const spots = await page.evaluate(({ block, keys }) => Object.fromEntries(keys.filter((key) => key.startsWith('press:')).map((key) => {
+      const [, cell, letters] = key.split(':').map(Number), row = window.__keysRig.row(block), range = document.createRange()
+      const texts = document.createTreeWalker(row.querySelectorAll('td')[cell] ?? row, NodeFilter.SHOW_TEXT)
+      let node = texts.nextNode()
+      while (!node.data.trim()) node = texts.nextNode()
+      range.setStart(node, letters - 1)
+      range.setEnd(node, letters)
+      const box = range.getBoundingClientRect(), isRtl = getComputedStyle(node.parentElement).direction === 'rtl'
+      return [key, { x: isRtl ? box.left + 1 : box.right - 1, y: box.top + box.height / 2 }]
+    })), { block, keys })
     for (const key of keys) {
-      await press(key, isRtl)
+      await press(key, isRtl, spots)
       if (pause) await page.waitForTimeout(pause)
       if (pause === null) { await idle(); await frames(); await page.waitForTimeout(30) }
     }

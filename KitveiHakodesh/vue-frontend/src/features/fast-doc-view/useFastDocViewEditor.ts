@@ -27,7 +27,7 @@ import {
 import { documentRefusal, editRefusalReason, failureText, isRefusal } from './fastDocViewRefusals'
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
 import { pastedTextLines } from './fastDocViewPasteText'
-import { afterEmptyDrawnPart, alignDrawing, placesAt, placesBehindAll, deletedBeside, thingsNear, placesBefore, heldForWord, domPositionBeside, placeOverThing, placeOverUndrawn, stepOverThing, stepOverBreak, fieldPartsBefore, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret as putCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER, takeOwnLineOfTyped, moveToLineEnd, paragraphWithLocked, isOnMarksLine, moveIntoBreaksRun } from '@/features/notebooks/notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, placesAt, placesBehindAll, deletedBeside, thingsNear, placesBefore, heldForWord, domPositionBeside, placeOverThing, placeOverUndrawn, stepOverThing, stepOverBreak, fieldPartsBefore, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret as putCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText, type MovedInText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER, takeOwnLineOfTyped, moveToLineEnd, paragraphWithLocked, isOnMarksLine, moveIntoBreaksRun } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, MARK_LINE_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
 import { rootTypedInto } from './fastDocViewTypedRoots'
 import { caretAfterTextChange, caretAfterTextChanges, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBack, textChangeBetween, textChangesBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
@@ -5198,10 +5198,13 @@ export function useFastDocViewEditor(options: {
     const forward = direction === 'forward' ? true : direction === 'backward' ? false : (direction === 'right') !== placeIsRtl(from)
     return wordStep(from, forward, textKnownHere)
   }
+  /** The paragraph's drawing may show a change that its text does not have, or not yet have one. */
+  const movedInText: MovedInText = (at, drawn, now) => caretAfterTextChange(at, textChangeBetween(drawn, now))
   /** `place` over the picture or the like beside it; null: none is there, as far as its paragraph is drawn. */
   function overThing(place: Place, forward: boolean): Place | null {
     const element = blockElement(place.block)
-    const places = element && stepOverThing(element, place.offset, place.places ?? 0, forward, textKnownHere(place.block))
+    const text = textKnownHere(place.block)
+    const places = element && stepOverThing(element, place.offset, place.places ?? 0, forward, text, text === undefined ? undefined : movedInText)
     return places === null ? null : { block: place.block, offset: place.offset, ...(places && { places }) }
   }
   /** A word's move; a picture or the like is a word of its own (as in deleteWordFrom). */
@@ -5218,7 +5221,7 @@ export function useFastDocViewEditor(options: {
   /** `text`, the model's of `block`, with a letter for each picture or the like as far as the paragraph is drawn: read once, for all the letters of a word at `offset` (in a table those beside it alone). */
   function textWithThingsOf(block: number, text: string, offset: number): TextWithThings {
     const element = blockElement(block)
-    return new TextWithThings(text, element ? thingsNear(element, text, offset, (at, drawn, now) => caretAfterTextChange(at, textChangeBetween(drawn, now))) : [])
+    return new TextWithThings(text, element ? thingsNear(element, text, offset, movedInText) : [])
   }
 
   /** A character or word move from `range`, its caret at `caret`, in the model's text; null: not such a move, or a text is not known here. */
@@ -5236,7 +5239,7 @@ export function useFastDocViewEditor(options: {
       const from: Place = place, to = overThing(from, forward) ?? characterStep(from, forward, textKnownHere, fastDocument.blockCount.value)
       if (!to || forward || (to.block === from.block && to.offset === from.offset)) { place = to; continue }
       // going back, behind all that stands there
-      const element = blockElement(to.block), places = element ? placesBehindAll(element, to.offset, textKnownHere(to.block)) : 0
+      const element = blockElement(to.block), text = textKnownHere(to.block), places = element ? placesBehindAll(element, to.offset, text, text === undefined ? undefined : movedInText) : 0
       place = { ...to, ...(places && { places }) }
     }
     return place
@@ -5256,7 +5259,15 @@ export function useFastDocViewEditor(options: {
       return
     }
     const from = modelCaretFor(movesBefore), range = modelRangeFor(movesBefore)
-    const setModel = (place: Place) => { modelCaret = place; modelCaretMoves = movesBefore; virtual = null; selectionMade.value = null }
+    const setModel = (place: Place) => {
+      modelCaret = place
+      modelCaretMoves = movesBefore
+      virtual = null
+      selectionMade.value = null
+      // a word begun behind the move, before it was made: it goes here
+      const at = compositionStart?.behind === movesBefore && !isSavedWord(compositionStart) ? modelRangeFor(movesBefore) : null
+      if (at) Object.assign(compositionStart!, { places: [{ ...at[0] }, { ...at[1] }], selected: null })
+    }
     const place = range && modelMove(move, range, from!)
     if (place) {
       editTrail('move in turn, model', () => ({ from, to: place }))

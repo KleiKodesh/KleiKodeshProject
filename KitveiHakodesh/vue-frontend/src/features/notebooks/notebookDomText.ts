@@ -225,10 +225,18 @@ function eachThing(root: Element, visit: (thing: Element, offset: number) => boo
     return length > upTo
   }, undefined, () => { length += 1; return length > upTo })
 }
-/** The things standing at `offset` of `root`'s text, in order. `text`, that text: in a table only the paragraph there is looked in. */
-function thingsAt(root: Element, offset: number, text = ''): Element[] {
+/** A place of a paragraph's drawn text, in its text as it is now. */
+export type MovedInText = (offset: number, drawn: string, now: string) => number
+/**
+ * The things standing at `offset` of `root`'s text, in order. `text`, that text: in a table only the paragraph there is looked in. With `moved` it may have another change than the
+ * drawing (a word composed there, typing on its way): the things stand with their letters.
+ */
+function thingsAt(root: Element, offset: number, text = '', moved?: MovedInText): Element[] {
   const found: Element[] = [], at = paragraphsAt(root, text, offset)[0]
-  if (at && holdsThing(at.paragraph)) eachThing(at.paragraph, (thing, before) => { if (before + at.start === offset) found.push(thing); return false }, offset - at.start)
+  if (!at || !holdsThing(at.paragraph)) return found
+  const now = moved && text.slice(at.start, at.end), drawn = moved && domText(at.paragraph)
+  if (moved && drawn !== now) eachThing(at.paragraph, (thing, before) => { if (at.start + moved(before, drawn!, now!) === offset) found.push(thing); return false })
+  else eachThing(at.paragraph, (thing, before) => { if (before + at.start === offset) found.push(thing); return false }, offset - at.start)
   return found
 }
 /** Where each thing of `root`'s text stands, whether anything of it is drawn, and whether a press beside it leaves it (KEPT_PLACE_SELECTOR): in one walk, for a word's move or delete, which goes over many letters. */
@@ -242,7 +250,7 @@ export function thingsInText(root: Element): ThingInText[] {
  * The same as far as `root`, a table with the text `text`, has them beside `offset`: in the paragraph there and the ones before and after it, no further than a word's move goes. `text` may have
  * another change than the drawing: each paragraph's things stand with their letters (`moved`, from the drawn text to the paragraph's).
  */
-export function thingsNear(root: Element, text: string, offset: number, moved: (offset: number, drawn: string, now: string) => number): ThingInText[] {
+export function thingsNear(root: Element, text: string, offset: number, moved: MovedInText): ThingInText[] {
   return paragraphsAt(root, text, offset, 1).flatMap(({ paragraph, start, end }) => {
     const things = thingsInText(paragraph)
     if (things.length === 0) return things
@@ -294,7 +302,7 @@ function stepOver(things: Element[], places: number, forward: boolean): number |
   for (let to = from + (forward ? 1 : -1); to >= 0 && to <= things.length; to += forward ? 1 : -1) if (seenPlaces(things, to) === to) return to
   return null
 }
-export const stepOverThing = (root: Element, offset: number, places: number, forward: boolean, text?: string): number | null => stepOver(thingsAt(root, offset, text), places, forward)
+export const stepOverThing = (root: Element, offset: number, places: number, forward: boolean, text?: string, moved?: MovedInText): number | null => stepOver(thingsAt(root, offset, text, moved), places, forward)
 /**
  * Where a step from `node`, `offset` over the thing beside it leaves the caret: the browser's own stops twice between two that touch (two pictures); null: none is
  * beside it, or the place is between a thing's own letters.
@@ -402,8 +410,8 @@ export function heldForWord(root: Element, at: Range): (() => void) | null {
 /** How many things stand at `offset` of `root`'s text. `text`: as for thingsAt, here and below. */
 export const placesAt = (root: Element, offset: number, text?: string): number => thingsAt(root, offset, text).length
 /** How many of those are before a caret put behind them all (seenPlaces). */
-export function placesBehindAll(root: Element, offset: number, text?: string): number {
-  const things = thingsAt(root, offset, text)
+export function placesBehindAll(root: Element, offset: number, text?: string, moved?: MovedInText): number {
+  const things = thingsAt(root, offset, text, moved)
   return seenPlaces(things, things.length)
 }
 /**
