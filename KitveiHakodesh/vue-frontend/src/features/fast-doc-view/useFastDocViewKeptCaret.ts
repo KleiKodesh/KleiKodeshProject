@@ -19,10 +19,10 @@ export interface FastDocViewKeptCaretFunctions {
 export function useFastDocViewKeptCaret({
   session, host, hostWindow, caretState, count, blockElement, selectionPlaces, textOfCaretBlock, viewSent, startPending, pendingInputs, replay, making, sentEdits, waiting, sentInFlight,
   textKnownHere,
-  modelCaretFor, modelSelectionFor, modelRangeFor, caretMoves, isInputWaiting, isSelectedBackward, run, drawingsOf, restoreSelection,
+  modelCaretFor, modelSelectionFor, modelRangeFor, opensNow, caretMoves, isInputWaiting, isSelectedBackward, run, drawingsOf, restoreSelection,
 }: Pick<EditorFunctions,
   'session' | 'host' | 'hostWindow' | 'caretState' | 'count' | 'blockElement' | 'selectionPlaces' | 'textOfCaretBlock' | 'viewSent' | 'startPending' | 'pendingInputs' | 'replay' |
-  'making' | 'sentEdits' | 'waiting' | 'sentInFlight' | 'textKnownHere' | 'modelCaretFor' | 'modelSelectionFor' | 'modelRangeFor' | 'caretMoves' | 'isInputWaiting' | 'isSelectedBackward' | 'run' |
+  'making' | 'sentEdits' | 'waiting' | 'sentInFlight' | 'textKnownHere' | 'modelCaretFor' | 'modelSelectionFor' | 'modelRangeFor' | 'opensNow' | 'caretMoves' | 'isInputWaiting' | 'isSelectedBackward' | 'run' |
   'drawingsOf' | 'restoreSelection'>) {
   /** Where a kept place is now, its change found from the texts when it was not told (another view's undo); null: not known. */
   async function placeNow(place: Place): Promise<Place | null> {
@@ -126,6 +126,18 @@ export function useFastDocViewKeptCaret({
     const isBackward = !samePlace(...places) && isSelectedBackward(), were = places.map(({ block }) => paragraphBefore(block)), ends = places.map(placeOnly)
     // An Enter or a join the page drew is still on its way: the file has not these paragraphs yet. They are looked for once it is made, and what is typed there finds them by their text (placeNow)
     const isAhead = [making(), ...sentEdits].some((one) => one?.isShown && one.action.action !== 'text')
+    // What waits is numbered as the file was: in a paragraph asked for it goes where that is now; where any other is nobody knows, and what is to be done there is refused
+    const opensBefore = opensNow()
+    void opened.then((found) => {
+      if (opensNow() === opensBefore) return
+      const places = new Set([...[...waiting].flatMap((one) => [...one.places ?? []]), caretState.modelCaret, caretState.lastCaret, caretState.typedCaret])
+      for (const place of places) if (place) {
+        const was = were.find((one) => one?.block === place.block), now = was && found.get(was.block)?.now
+        if (!now || (now.text !== was.inFile && now.text !== was.typed && was.typed !== was.inFile)) { place.isLost = true; continue }
+        place.block = now.block
+        if (now.text !== was.inFile && now.text !== was.typed) place.offset = caretAfterTextChanges(place.offset, textChangesBetween(was.inFile, now.text))
+      }
+    })
     run(async () => {
       const found = await opened
       await session.settled()      // (what was on its way, another window's too, moves it on)
@@ -136,7 +148,7 @@ export function useFastDocViewKeptCaret({
         const block = was && (known && !known.isCut ? known.now : await paragraphNow(was, count(), textOfCaretBlock))?.block
         const text = typeof block === 'number' ? await textOfCaretBlock(block) : undefined      // (with the letters that were on their way, if they went in)
         if (!was || typeof block !== 'number' || text === undefined) break
-        now.push({ ...ends[end]!, block, offset: Math.min(caretAfterTextChanges(ends[end]!.offset, textChangesBetween(was.typed, text)), text.length), inModel: true })
+        now.push({ ...ends[end]!, opens: undefined, block, offset: Math.min(caretAfterTextChanges(ends[end]!.offset, textChangesBetween(was.typed, text)), text.length), inModel: true })
       }
       if (now.length < 2) {
         for (const { places } of waiting) for (const place of places ?? []) place.isLost = true      // (what was pressed meanwhile: there, too)

@@ -1,6 +1,6 @@
 import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { FastDocViewPlaceChanged } from './fastDocViewEditing'
-import { caretAfterTextChanges, textChangesBetween } from './fastDocViewTextChange'
+import { caretAfterTextChanges, movedAction, movedBlock, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeOf, textChangesBetween, thingPutBy, withTextChanges, type FastDocViewSplice } from './fastDocViewTextChange'
 
 /** A paragraph as a view had it when its file was opened again. `typed`: its text with the letters on their way; `inFile`: without them; the two beside it: null: there was none, undefined: not drawn. `count`: the paragraphs there were. */
 export interface ParagraphBefore { block: number; typed: string; inFile: string; before: string | null | undefined; after: string | null | undefined; count: number }
@@ -42,18 +42,61 @@ export function isPutIn(action: FastDocViewEditAction): boolean {
  * the known texts beside it, [block, text]; and the opening of the file it was made on.
  */
 export interface PlaceOfEdit { block: number; text: string | undefined; beside: [number, string][]; opens: number; otherTexts: number }
-/**
- * The file was opened again, the one before being the `from`th opening: where the paragraphs the view asked for are, how many there are (`count`), and how many more than before. `ours`, `file`: such a paragraph as the view's next edit
- * there takes it to be, and as the file has it, both with the edits made since; `isCut`: an Enter there, or a thing put in, was made since.
- */
-export interface OpenedAgain { from: number; paragraphs: Map<number, { now: ParagraphNow | null; ours: string; file: string; isCut?: true }>; count: number; added: number }
-/** An edit was made since: paragraphs `first` to `oldLast` are `first` to `newLast` now. `isOwn`: the view's own, what it did to its paragraph is known (placeNow). */
-export function movedAgain({ paragraphs }: OpenedAgain, { first, oldLast, newLast }: { first: number; oldLast: number; newLast: number }, isOwn: boolean): void {
-  for (const one of paragraphs.values()) {
-    if (!one.now || one.now.block < first) continue
-    if (one.now.block > oldLast) one.now = { ...one.now, block: one.now.block + newLast - oldLast }
-    else if (!isOwn) one.isCut = true
+/** An edit put in at a place whose turn has not come. `action`: as it is to be made on the file as it was open when it was given, with every edit made since; null: not known any more. */
+export interface WaitingEdit { view: object; action: FastDocViewEditAction | null; place: PlaceOfEdit; isDrawn: boolean }
+
+/** What `action`, put in at a place, does to the paragraphs, of which there are `added` more after it. */
+export function spliceOf(action: FastDocViewEditAction & { block: number }, added: number): FastDocViewSplice {
+  const change = textChangeOf(action), thing = thingPutBy(action)
+  return { first: action.block, oldLast: action.block, newLast: action.block + added, textIn: () => thing ? thing.changes : change === undefined ? null : change === 'none' ? change : [change], replaced: added > 0 ? replacedBy(action) : undefined }
+}
+
+/** An edit of `madeIn` was made (null: what it did is not known): the other views' that wait are to be made on the text with it, each behind its view's own before it (useFastDocViewPlacesThroughEdits.ts moves the view's in the same way). */
+export function moveWaiting(waiting: Iterable<WaitingEdit>, madeIn: object, splice: FastDocViewSplice | null): void {
+  const comes = new Map<object, FastDocViewSplice | null>()
+  for (const one of waiting) {
+    if (one.view === madeIn) continue
+    const now = comes.has(one.view) ? comes.get(one.view)! : splice, was = one.action
+    one.action = was && now && movedAction(now, was)
+    if (!was || !now || !one.action || !('block' in was) || !('block' in one.action)) { comes.set(one.view, null); continue }
+    const { block } = one.action, { text, beside } = one.place
+    one.place = { ...one.place, block, text: text === undefined || !('offset' in was) ? undefined : shownAfter(now, was, text),
+      beside: beside.flatMap(([at, text]): [number, string][] => {
+        const change = textChangeAt(now, at), moved = movedBlock(now, at)
+        return change && Math.abs(moved - block) === 1 ? [[moved, change === 'none' ? text : withTextChanges(text, change)]] : []
+      }) }
+    comes.set(one.view, one.isDrawn ? spliceAfter(now, was) : now)
   }
+}
+
+/** A paragraph a view stood in as the file was opened again: its number (`was`) and text (`ours`) in the file as it was, and where it is and what it says in the file as it is, all with the edits made since. `now` null: not known where. */
+interface KnownParagraph { was: number; ours: string; now: number | null; file: string }
+/**
+ * The file was opened again, the one before being the `from`th opening: the paragraphs the view asked for (`paragraphs`: as it was told of them, `known`: for what it has still on its way), and how many more there are than before.
+ */
+export interface OpenedAgain { from: number; paragraphs: Map<number, { now: ParagraphNow | null; isCut?: true }>; known: KnownParagraph[]; added: number }
+/** An edit was made since: `before`: as it was given, on the file as it was (null: it was not); `now`: as it was made (null: what it did is not told). */
+export function throughEdit(again: OpenedAgain, before: FastDocViewSplice | null, now: FastDocViewSplice | null): void {
+  if (!now) {
+    again.known = []
+    for (const one of again.paragraphs.values()) one.isCut = true
+    return
+  }
+  for (const one of again.paragraphs.values()) if (one.now) {
+    if (textChangeAt(now, one.now.block) === null) one.isCut = true
+    one.now = { ...one.now, block: movedBlock(now, one.now.block) }
+  }
+  again.known = !before ? [] : again.known.flatMap((one): KnownParagraph[] => {
+    const change = textChangeAt(before, one.was), was = movedBlock(before, one.was), at = one.now !== null ? movedBlock(now, one.now) : null
+    if (change === 'none') return [{ ...one, was, now: at }]
+    if (one.now === null) return [{ ...one, was }]
+    const made = textChangeAt(now, one.now)
+    if (change) return [{ was, ours: withTextChanges(one.ours, change), now: at, file: Array.isArray(made) ? withTextChanges(one.file, made) : one.file }]
+    // an Enter: its two halves
+    const cut = before.replaced?.offset, there = now.replaced?.offset
+    if (cut === undefined || there === undefined || before.first !== before.replaced!.endBlock || before.replaced!.endOffset !== cut || before.replaced!.lines.some((line) => line !== '') || before.replaced!.lines.length !== 2) return []
+    return [{ was: one.was, ours: one.ours.slice(0, cut), now: one.now, file: one.file.slice(0, there) }, { was: one.was + 1, ours: one.ours.slice(cut), now: one.now + 1, file: one.file.slice(there) }]
+  })
 }
 /** The copy open now, `count` paragraphs. `otherTexts`: as in PlaceOfEdit, now. */
 export interface FileAgain { again: OpenedAgain | undefined; count: number; otherTexts: number; textOf: (block: number) => Promise<string> }
@@ -71,32 +114,26 @@ export async function placeNow(place: PlaceOfEdit, action: FastDocViewEditAction
   const { again, count, otherTexts, textOf } = file
   if (!again || again.from !== place.opens || !('offset' in action)) throw refused()
   const reads = async (at: number, text: string) => at >= 0 && at < count && await textOf(at) === text
-  const asked = again.paragraphs.get(place.block)
-  // (cut in two, or moved by an edit made since, an Enter above it or another window's: found by its text then, as any other)
-  const own = asked?.isCut || (asked?.now && !await reads(asked.now.block, asked.file)) ? undefined : asked
-  if (asked && !own && place.text === undefined) throw refused()
-  const ours = own?.ours ?? place.text, { offset } = action
-  const made = ours === undefined || action.action !== 'text' ? undefined : ours.slice(0, offset) + action.text + ours.slice(offset)
+  // (its number is the file's as it was with every edit made since, `was` too)
+  const own = again.known.find((one) => one.was === place.block)
+  const { offset } = action
   if (own) {
-    if (!own.now) throw refused()
-    const there = caretAfterTextChanges(offset, textChangesBetween(own.ours, own.file)), moved = at(own.now.block, there)
-    if (made !== undefined && action.action === 'text') {
-      own.ours = made
-      own.file = own.file.slice(0, there) + action.text + own.file.slice(there)
-    } else own.isCut = true      // (so too; a note's mark or a table put in it as well)
-    return moved
+    if (own.now === null || !await reads(own.now, own.file)) throw refused()
+    return at(own.now, caretAfterTextChanges(offset, textChangesBetween(own.ours, own.file)))
   }
   if (place.text === undefined) {
     if (place.otherTexts !== otherTexts) throw refused()
     return action
   }
   const found: number[] = []
-  // (the last: another window's Enter made since)
-  for (const added of new Set([0, again.added, again.added + count - again.count])) {
+  // one of two alike side by side: which, the paragraphs beside it tell, as those beside an empty one
+  const isAlike = place.text === '' || place.beside.some(([, text]) => text === place.text)
+  for (const added of new Set([0, again.added])) {
     let isSame = true
-    for (const [at, text] of [[place.block, place.text] as const, ...place.beside]) isSame &&= await reads(at + added, text)
+    for (const [at, text] of [[place.block, place.text] as const, ...isAlike ? place.beside : []]) isSame &&= await reads(at + added, text)
     if (isSame) found.push(place.block + added)
   }
   if (found.length !== 1) throw refused()
+  again.known.push({ was: place.block, ours: place.text, now: found[0]!, file: place.text })      // (what is put in there next, and in the halves an Enter makes of it, needs no search)
   return at(found[0]!, offset)
 }

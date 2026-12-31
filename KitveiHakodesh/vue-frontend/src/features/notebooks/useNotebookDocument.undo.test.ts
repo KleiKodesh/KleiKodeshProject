@@ -93,7 +93,8 @@ describe("another view's edit made before an edit that waits its turn", () => {
   for (const [what, others, read, isMade] of [
     ['above its paragraph', { action: 'split', block: 1, offset: 2 }, ['1234'], true],
     ['above its paragraph, another text there now', { action: 'split', block: 1, offset: 2 }, ['other'], false],
-    ['in its paragraph', { action: 'split', block: 3, offset: 0 }, ['1234'], false],
+    ['in its paragraph, before all of its text', { action: 'split', block: 3, offset: 0 }, ['1234'], true],
+    ['in its paragraph, between its letters, where it reads as it did before', { action: 'split', block: 3, offset: 1 }, ['1234'], false],
   ] as const)
     it(`the file opened again then, the other's Enter ${what}: ${isMade ? 'made where its paragraph is' : 'not made'}`, async () => {
       let isGone = false

@@ -27,11 +27,12 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
   if (!serviceDies) throw new Error('service-dies: run-linux-rig.mjs alone ends the service and starts it again')
   const file = path.join(root, 'service-dies.docx')
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-  writeDocxParts(file, {
+  const write = (file, texts) => writeDocxParts(file, {
     '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
-    'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${CASES.map((_, i) => `<w:p><w:r><w:t>${textOf(i)}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`,
+    'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${texts.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`,
   })
+  write(file, CASES.map((_, i) => textOf(i)))
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const shown = (block) => page.evaluate((block) => document.querySelector(`[data-index="${block}"] [data-fast-doc-view-text-root]`)?.textContent ?? '', block)
@@ -98,5 +99,59 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
     log(`${name}: page "${seen}", file "${inFile}", told ${JSON.stringify(told)}`)
     if (seen !== wanted || inFile !== wanted) throw new Error(`wanted "${wanted}", the page "${seen}", the file "${inFile}", told ${JSON.stringify(told)}`)
     return `"${whole}"`
+  }, 120_000)
+  // an edit that takes text or changes its look, the service ending with no answer to it, whether it had made it or not: made once, nothing told, and the caret where the edit leaves it
+  const WAS = ['one', 'alfa beta', 'three']
+  const TAKES = [
+    { name: 'a letter over two selected', keys: ['Shift+ArrowRight', 'Shift+ArrowRight', 'Z'], right: ['one', 'alfa ZYta', 'three'] }, { name: 'Ctrl+Delete', keys: ['Control+Delete'], right: ['one', 'alfa Y', 'three'] },
+    { name: 'Backspace before the first letter', at: 0, keys: ['Backspace'], right: ['oneYalfa beta', 'three'] }, { name: 'a Backspace', keys: ['Backspace'], right: ['one', 'alfaYbeta', 'three'] },
+    { name: 'bold', keys: ['Shift+ArrowRight', 'Control+b'], right: ['one', 'alfa Yeta', 'three'], isBold: true }, { name: 'an undo', before: 'X', keys: ['Control+z'], right: ['one', 'alfa Ybeta', 'three'] },
+    { name: 'an Enter', keys: ['Enter'], right: ['one', 'alfa ', 'Ybeta', 'three'] },
+  ]
+  for (const isMade of [true, false]) for (const [index, { name, at = 5, before, keys, right, isBold }] of TAKES.entries()) await check(`service dies: ${name}, which it ${isMade ? 'had made' : 'never had'}, its answer lost`, async () => {
+    const file = path.join(root, `service-dies-${isMade}-${index}.docx`)
+    write(file, WAS)
+    await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+    await waitFor('its text to edit', async () => { const now = await state(); return now?.isIndexComplete && now.editorIdle === true }, 60_000)
+    const row = page.locator('[data-index="1"]:visible [data-fast-doc-view-text-root]').first()
+    await row.waitFor()
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await row.click({ position: { x: 3, y: 5 } })
+    await page.keyboard.press('Home')
+    for (let i = 0; i < at; i++) await page.keyboard.press('ArrowRight')
+    if (before) await page.keyboard.press(before)
+    await page.waitForTimeout(1_500)
+    await page.evaluate((isMade) => {
+      window.__told = []
+      const real = window.fetch
+      window.__taken = null
+      window.fetch = async (input, init) => {
+        let isIt = false
+        try { const body = new TextDecoder('latin1').decode(init?.body); isIt = window.__taken === null && body.includes('fastDocViewEdit') && !/flush|start|History/.test(body) } catch { /* no body */ }
+        if (!isIt) return real(input, init)
+        window.__taken = 0
+        if (isMade) window.__taken = (await real(input, init)).status
+        await new Promise((go) => { window.__lose = go })
+        window.fetch = real
+        throw new TypeError('Failed to fetch')
+      }
+    }, isMade)
+    for (const key of keys) await page.keyboard.press(key)
+    await waitFor('the edit on its way', () => page.evaluate(() => !!window.__lose), 10_000, 5)
+    await serviceDies(async () => { await page.evaluate(() => { window.__lose(); window.__lose = null }); await page.waitForTimeout(300) })
+    await waitFor('the edit made', async () => { const now = await state(); return now?.editorIdle === true && !now.editorPendingInputs && !now.unacknowledgedDraws }, 60_000)
+    await page.waitForTimeout(500)
+    await page.keyboard.press('Y')
+    await page.waitForTimeout(1_000)
+    const seen = await page.locator('[data-index]:visible [data-fast-doc-view-text-root]').allTextContents()
+    await page.keyboard.press('Control+s')
+    await waitFor('the save', async () => (await state())?.isSaved === true, 20_000).catch(() => {})
+    await page.waitForTimeout(500)
+    const { paragraphs, documentXml } = readDocx(file), told = await page.evaluate(() => window.__told)
+    log(`${name}: file ${JSON.stringify(paragraphs)}, told ${JSON.stringify(told)}`)
+    if (JSON.stringify(paragraphs) !== JSON.stringify(right) || JSON.stringify(seen) !== JSON.stringify(right) || told.length > 0) throw new Error(`wanted ${JSON.stringify(right)}, the page ${JSON.stringify(seen)}, the file ${JSON.stringify(paragraphs)}, told ${JSON.stringify(told)}`)
+    if (isBold && !/<w:b\/>/.test(documentXml)) throw new Error('not bold')
+    return 'made once'
   }, 120_000)
 }
