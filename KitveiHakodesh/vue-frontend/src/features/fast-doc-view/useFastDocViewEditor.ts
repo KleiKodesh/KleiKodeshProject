@@ -1359,8 +1359,9 @@ export function useFastDocViewEditor(options: {
    */
   let typedRoot: Element | null = null
   let typedTruth: string | null = null
-  /** The text root the page's last key was typed into (kept when a redraw takes it out: the Pages view may put it back). */
+  /** The text root the page's last key was typed into (kept when a redraw takes it out: the Pages view may put it back), and its block. */
   let lastTypedInto: HTMLElement | null = null
+  let lastTypedBlock = -1
   const typedRootDirty = () => { typedRoot = null; typedTruth = null }
   const redrawnRoots = new WeakSet<Element>()
   const ROOT_SELECTOR = `[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`
@@ -1508,6 +1509,7 @@ export function useFastDocViewEditor(options: {
     // the drawing shows this typing once the browser draws the key: the fast path's truth moves with it
     const typedInto = blockElement(block)
     lastTypedInto = typedInto
+    lastTypedBlock = block
     browserTypesIn(typedInto)
     if (typedInto === typedRoot && typedTruth !== null) typedTruth = typed.text
     else { typedRoot = typedInto; typedTruth = null }
@@ -2553,6 +2555,7 @@ export function useFastDocViewEditor(options: {
     if (caretFormat) caretFormat = formatAt && { ...caretFormat, at: formatAt }
     for (const waited of ranges) if (isWord(waited) && waited.drawnIn !== undefined) waited.drawnIn = moved(waited.drawnIn)      // (one that ended and waits too)
     if (typing) typing.block = moved(typing.block)
+    if (lastTypedInto) lastTypedBlock = moved(lastTypedBlock)
     if (lastTyping) lastTyping = textChangeAt(splice, lastTyping.block) === 'none' ? { ...lastTyping, block: moved(lastTyping.block) } : null
     if (modelTypedTo) modelTypedTo = textChangeAt(splice, modelTypedTo.place.block) === 'none' ? { ...modelTypedTo, place: { ...modelTypedTo.place, block: moved(modelTypedTo.place.block) } } : null
     sentInFlight.spliced(splice.first, splice.oldLast, splice.newLast, own)
@@ -6616,6 +6619,15 @@ export function useFastDocViewEditor(options: {
       if (!typedCaret || compositionStart) return null
       const text = typing?.block === typedCaret.block ? typing.text : sentInFlight.stateOf(typedCaret.block)
       return typeof text === 'string' && text !== 'unknown' ? { block: typedCaret.block, text, root: lastTypedInto } : null
+    },
+    /**
+     * The copy the page's last key was typed into and what its paragraph says now, wherever the caret is since and whether the file has the letters or not (null: not known, or an IME
+     * composing): a page drawn from what was read before them has an older text. VS Code draws a line from the model's text whenever it does (viewLine.ts ViewLine.renderLine: viewportData.getViewLineRenderingData).
+     */
+    typedCopy: (): { block: number; text: string; root: HTMLElement } | null => {
+      if (!lastTypedInto || compositionStart) return null
+      const text = typing?.block === lastTypedBlock ? typing.text : textKnownHere(lastTypedBlock)
+      return text === undefined ? null : { block: lastTypedBlock, text, root: lastTypedInto }
     },
     /** Typing still buffered (100-500 ms) sent now, queued before anything asked after it (a find sees every key). */
     sendPendingTyping: () => sendTyping(),
