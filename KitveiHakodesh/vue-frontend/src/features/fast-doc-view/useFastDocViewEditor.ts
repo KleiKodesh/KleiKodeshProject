@@ -5289,9 +5289,11 @@ export function useFastDocViewEditor(options: {
   /**
    * A command on what is selected, in its turn after the inputs that may move the selection: it reads the selection, and how it looks, then. Nothing of the kind waits: now, in the key
    * (formats do not: a second one goes over the same letters). VS Code runs a command on the model's cursor, moved by the command before it (cursor.ts _executeEditOperation: getSelections, then _interpretCommandResult: setSelections, in the key).
+   * An edit before it was refused, the text having changed meanwhile: not made, and told. No app read has the case (VS Code runs the command in its key, LibreOffice at once): our own choice, as
+   * for a cut and for letters typed there - what is selected then is not what was meant.
    */
   function commandInTurn(command: () => void): void {
-    if (isSelectionToCome()) queue({ type: 'action', data: null, action: () => { if (!isLeftLost()) command() }, refusals, isRepeat: isKeyRepeat })      // (the text of an edit before it changed meanwhile: not made and told, as a cut: what is selected then is not what was meant)
+    if (isSelectionToCome()) queue({ type: 'action', data: null, action: () => { if (!isLeftLost()) command() }, refusals, isRepeat: isKeyRepeat })
     else command()
   }
 
@@ -5346,7 +5348,10 @@ export function useFastDocViewEditor(options: {
     return wordStep(from, forward, textKnownHere)
   }
   /** The paragraph's drawing may show a change that its text does not have, or not yet have one. */
-  const movedInText: MovedInText = (at, drawn, now) => caretAfterTextChange(at, textChangeBetween(drawn, now))
+  const movedInText: MovedInText = (drawn, now) => {
+    const change = textChangeBetween(drawn, now)
+    return (at) => caretAfterTextChange(at, change)
+  }
   /** `place` over the picture or the like beside it; null: none is there, as far as its paragraph is drawn. */
   function overThing(place: Place, forward: boolean): Place | null {
     const element = blockElement(place.block)

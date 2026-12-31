@@ -225,8 +225,8 @@ function eachThing(root: Element, visit: (thing: Element, offset: number) => boo
     return length > upTo
   }, undefined, () => { length += 1; return length > upTo })
 }
-/** A place of a paragraph's drawn text, in its text as it is now. */
-export type MovedInText = (offset: number, drawn: string, now: string) => number
+/** From a paragraph's drawn text to its text as it is now: what changed is worked out once, then asked for each place. */
+export type MovedInText = (drawn: string, now: string) => (offset: number) => number
 /**
  * The things standing at `offset` of `root`'s text, in order. `text`, that text: in a table only the paragraph there is looked in. With `moved` it may have another change than the
  * drawing (a word composed there, typing on its way): the things stand with their letters.
@@ -235,8 +235,10 @@ function thingsAt(root: Element, offset: number, text = '', moved?: MovedInText)
   const found: Element[] = [], at = paragraphsAt(root, text, offset)[0]
   if (!at || !holdsThing(at.paragraph)) return found
   const now = moved && text.slice(at.start, at.end), drawn = moved && domText(at.paragraph)
-  if (moved && drawn !== now) eachThing(at.paragraph, (thing, before) => { if (at.start + moved(before, drawn!, now!) === offset) found.push(thing); return false })
-  else eachThing(at.paragraph, (thing, before) => { if (before + at.start === offset) found.push(thing); return false }, offset - at.start)
+  if (moved && drawn !== now) {
+    const placeNow = moved(drawn!, now!)
+    eachThing(at.paragraph, (thing, before) => { if (at.start + placeNow(before) === offset) found.push(thing); return false })
+  } else eachThing(at.paragraph, (thing, before) => { if (before + at.start === offset) found.push(thing); return false }, offset - at.start)
   return found
 }
 /** Where each thing of `root`'s text stands, whether anything of it is drawn, and whether a press beside it leaves it (KEPT_PLACE_SELECTOR): in one walk, for a word's move or delete, which goes over many letters. */
@@ -254,8 +256,8 @@ export function thingsNear(root: Element, text: string, offset: number, moved: M
   return paragraphsAt(root, text, offset, 1).flatMap(({ paragraph, start, end }) => {
     const things = thingsInText(paragraph)
     if (things.length === 0) return things
-    const drawn = domText(paragraph), now = text.slice(start, end)
-    return things.map((thing) => ({ ...thing, offset: start + (drawn === now ? thing.offset : moved(thing.offset, drawn, now)) }))
+    const drawn = domText(paragraph), now = text.slice(start, end), placeNow = drawn === now ? (at: number) => at : moved(drawn, now)
+    return things.map((thing) => ({ ...thing, offset: start + placeNow(thing.offset) }))
   })
 }
 /** A hidden run's element (the library's WordRunFormatting.IsHidden). */
