@@ -1,7 +1,7 @@
 /**
  * `service-dies` scenario: the service ends as a crash ends it while the user types, and is started again. What was typed before, while it was gone and after it is back stands where it
  * was typed, in the page, in the other window and in the file; or the user is told, in plain words, which text was not kept.
- * In each case: letters `known` (the service has them), `out` (sent, no answer: the service stands still), `waiting` (typed while that one is out), then it ends; `gone` is typed while
+ * In each case: letters `known` (the service has them), `taken` (the service has it, its answer is lost), `out` (sent, no answer: the service stands still), `waiting` (typed while that one is out), then it ends; `gone` is typed while
  * there is none, `back` once it is there again.
  */
 import path from 'node:path'
@@ -15,6 +15,10 @@ const CASES = [
   { name: 'letters it had, nothing typed till it is back', known: 'AB', back: 'CD' },
   { name: 'only waiting', out: 'A', waiting: 'BC' },
   { name: 'only typed while it is gone', gone: 'ABC' },
+  { name: 'a letter it has, its answer lost', taken: 'A' },
+  { name: 'a letter it has, its answer lost, dies at once', taken: 'A', soon: true },
+  { name: 'a letter it has, its answer lost, letters waiting', taken: 'A', waiting: 'BC' },
+  { name: 'letters it had, one its answer lost, more waiting, typed while it is gone and after', known: 'AA', taken: 'A', waiting: 'A', gone: 'BA', back: 'A' },
 ]
 const textOf = (i) => `alfa beta gama delta ${i}`
 const AT = 9      // behind "beta"
@@ -44,9 +48,9 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
     })
     await waitFor('the rows', async () => (await shown(CASES.length - 1)) !== '', 30_000)
   })
-  for (const [block, { name, known = '', out = '', waiting = '', gone = '', back = '' }] of CASES.entries()) await check(`service dies: ${name}`, async () => {
+  for (const [block, { name, known = '', taken = '', soon = false, out = '', waiting = '', gone = '', back = '' }] of CASES.entries()) await check(`service dies: ${name}`, async () => {
     const type = async (letters) => { for (const one of letters) { await page.keyboard.press(one); await page.waitForTimeout(30) } }
-    const whole = known + out + waiting + gone + back, was = textOf(block), wanted = was.slice(0, AT) + whole + was.slice(AT)
+    const whole = known + taken + out + waiting + gone + back, was = textOf(block), wanted = was.slice(0, AT) + whole + was.slice(AT)
     await page.evaluate(([block, offset]) => {
       window.__told = []
       const root = document.querySelector(`[data-index="${block}"] [data-fast-doc-view-text-root]`), text = document.createTreeWalker(root, NodeFilter.SHOW_TEXT).nextNode()
@@ -56,9 +60,30 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
     await page.waitForTimeout(500)
     await type(known)
     if (known) await page.waitForTimeout(1_500)
+    if (taken) {
+      await page.evaluate((letter) => {
+        if (!window.__realFetch) {
+          window.__realFetch = window.fetch
+          window.fetch = async (input, init) => {
+            let isIt = false
+            try { const body = new TextDecoder('latin1').decode(init?.body); isIt = !!window.__cut && body.includes('fastDocViewEdit') && body.includes('text') && body.includes(window.__cut) && !body.includes('flush') } catch { /* no body */ }
+            if (!isIt) return window.__realFetch(input, init)
+            window.__cut = null
+            window.__taken = (await window.__realFetch(input, init)).status
+            await new Promise((go) => { window.__lose = go })
+            throw new TypeError('Failed to fetch')
+          }
+        }
+        window.__taken = null
+        window.__cut = letter
+      }, taken)
+      await type(taken)
+      await waitFor('the letter taken', () => page.evaluate(() => window.__taken !== null), 10_000, 5)
+    }
     if (out) { holdService(true); await type(out); await page.waitForTimeout(1_200) }
     await type(waiting)
-    await serviceDies(async () => { await type(gone); await page.waitForTimeout(300) })
+    if (taken && !soon) await page.waitForTimeout(1_200)
+    await serviceDies(async () => { if (taken) await page.evaluate(() => window.__lose()); await type(gone); await page.waitForTimeout(300) })
     if (back) { await page.waitForTimeout(back.length > 1 ? 50 : 3_000); await type(back) }
     let now = null
     await waitFor('the edits made', async () => { now = await state(); return now?.editorIdle === true && !now.editorPendingInputs && !now.unacknowledgedDraws }, 60_000)

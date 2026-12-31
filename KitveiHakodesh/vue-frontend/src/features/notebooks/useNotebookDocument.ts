@@ -99,8 +99,11 @@ interface NotebookView {
   /** Sends typing the view drew and did not send yet, so a redraw does not wipe it. */
   beforeRedraw: () => void
   opensAgain?: (opened: Promise<ParagraphsNow>) => ParagraphBefore[]
-  /** The file was opened again, the one before being the `from`th opening: where the paragraphs the view asked for are (`shift`: how far on the text put in there goes, by the first), and how many more there are. */
-  again?: { from: number; paragraphs: Map<number, { was: ParagraphBefore; now: ParagraphNow | null; shift?: number }>; added: number }
+  /**
+   * The file was opened again, the one before being the `from`th opening: where the paragraphs the view asked for are, and how many more there are. `ours`, `file`: such a paragraph as the view's next edit
+   * there takes it to be, and as the file has it, both with the edits made since. `isSameFile`: no other program wrote it (the service was started anew: its journal holds the edits it had taken).
+   */
+  again?: { from: number; paragraphs: Map<number, { now: ParagraphNow | null; ours: string; file: string }>; added: number; isSameFile: boolean }
   /** Everything typed sent, also what waits its turn in the view's editor. */
   flush: () => Promise<void>
   /** Inputs wait in the view's editor (FastDocViewEditorHooks.isBusy). */
@@ -545,7 +548,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * the caret goes there, and so do the letters on their way (`placeNow`). VS Code: a file read again comes as edits, the cursors go through them (modelService.ts updateModel, _computeEdits).
    */
   async function openAgain(filePath: string): Promise<void> {
-    const from = opens, countBefore = copy?.summary.blockCount ?? 0
+    const from = opens, countBefore = copy?.summary.blockCount ?? 0, stampBefore = fileStamp
     const asked = [...views].map((view) => {
       let tell!: (now: ParagraphsNow) => void
       const told = new Promise<ParagraphsNow>((resolve) => { tell = resolve })
@@ -560,8 +563,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       const textOf = (block: number) => fastDocViewParagraphText(id!, block).catch(() => fastDocViewParagraphText(id!, block, true)).catch(() => undefined)      // (one with a field in it: refused for typing)
       for (const { view, tell, paragraphs } of asked) {
         const found: NonNullable<NotebookView['again']>['paragraphs'] = new Map()
-        for (const was of paragraphs) if (!found.has(was.block)) found.set(was.block, { was, now: isOpen ? await paragraphNow(was, count, textOf) : null })
-        view.again = { from, paragraphs: found, added: count - countBefore }
+        for (const was of paragraphs) if (!found.has(was.block)) {
+          const now = isOpen ? await paragraphNow(was, count, textOf) : null
+          found.set(was.block, { now, ours: was.inFile, file: now?.text ?? '' })
+        }
+        view.again = { from, paragraphs: found, added: count - countBefore, isSameFile: isOpen && !!stampBefore && stampBefore === fileStamp }
         tell(new Map([...found].map(([block, { now }]) => [block, now])))
       }
     }
@@ -829,25 +835,44 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * disk again before a key can be typed on the old text, and moves the cursor by the difference (textFileEditorModelManager.ts onDidFilesChange, modelService.ts updateModel); here it is found
    * out by the edit. In the caret's paragraph: where the view was told it is. In another: at its old number or the one moved by as many paragraphs as there are more, whichever reads as it did,
    * one of them only; of an empty paragraph those beside it are compared too, as far as they are known. A text not known is no refusal where the same file was opened again.
+   * 'made': it is in the file already. Edits go out one at a time, so that can be only the one that was out (`isTried`) when the service ended, brought back by the journal: the whole paragraph is
+   * compared with what it was and with what the edit makes it; what neither tells (a note, a table) is not made again. Never twice.
    */
-  async function placeNow<T extends FastDocViewEditAction>(id: string, view: NotebookView, place: PlaceOfEdit, action: T): Promise<T> {
+  async function placeNow(id: string, view: NotebookView, place: PlaceOfEdit, action: FastDocViewEditAction, isTried: boolean): Promise<FastDocViewEditAction | 'made'> {
     const refused = () => new FastDocViewPlaceChanged('The paragraph the edit was made in is not known in the file opened again.')
     const { again } = view, own = again?.paragraphs.get(place.block)
     if (!again || again.from !== place.opens || !('offset' in action)) throw refused()
+    const count = copy?.summary.blockCount ?? 0, ours = own?.ours ?? place.text, { block, offset } = action
+    const reads = async (at: number, text: string) => at >= 0 && at < count && await fastDocViewParagraphText(id, at) === text
+    const made = ours === undefined || action.action !== 'text' ? undefined : ours.slice(0, offset) + action.text + ours.slice(offset)
+    if (isTried && again.isSameFile && hasUnsavedEdits.value) {
+      if (ours === undefined) throw refused()
+      const isMade = made !== undefined ? await reads(block, made)
+        : action.action === 'split' && await reads(block, ours.slice(0, offset)) && await reads(block + 1, ours.slice(offset))
+      if (isMade) {
+        if (own && made !== undefined) own.ours = own.file = made
+        else if (own) own.now = null      // (two paragraphs now: what was typed there after it is not told apart)
+        return 'made'
+      }
+      if ((action.action !== 'text' && action.action !== 'split') || !await reads(block, ours)) throw refused()
+    }
     if (own) {
       if (!own.now) throw refused()
-      own.shift ??= caretAfterTextChanges(action.offset, textChangesBetween(own.was.inFile, own.now.text)) - action.offset
-      return { ...action, block: own.now.block, offset: action.offset + own.shift }
+      const at = caretAfterTextChanges(offset, textChangesBetween(own.ours, own.file)), moved = { ...action, block: own.now.block, offset: at }
+      if (made !== undefined && action.action === 'text') {
+        own.ours = made
+        own.file = own.file.slice(0, at) + action.text + own.file.slice(at)
+      } else own.now = null
+      return moved
     }
     if (place.text === undefined) {
       if (place.otherTexts !== otherTexts) throw refused()
       return action
     }
-    const count = copy?.summary.blockCount ?? 0, found: number[] = []
+    const found: number[] = []
     for (const added of new Set([0, again.added])) {
       let isSame = true
-      for (const [block, text] of [[place.block, place.text] as const, ...place.beside])
-        isSame &&= block + added >= 0 && block + added < count && await fastDocViewParagraphText(id, block + added) === text
+      for (const [at, text] of [[place.block, place.text] as const, ...place.beside]) isSame &&= await reads(at + added, text)
       if (isSame) found.push(place.block + added)
     }
     if (found.length !== 1) throw refused()
@@ -1003,10 +1028,12 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     let isTried = false, given = action
     const lastGiven = last
     const { value: result, reopened } = await onOpenCopy(async (id) => {
+      const wasTried = isTried
       if (atTurn && isTried) given = action = editAtTurn(atTurn)
       isTried = true
       if (place && place.opens !== opens) {
-        const moved = await placeNow(id, view, place, given)
+        const moved = await placeNow(id, view, place, given, wasTried)
+        if (moved === 'made') return fastDocViewEdit(id, { action: 'flush' })
         if ('block' in moved && 'block' in given) last = lastGiven + moved.block - given.block
         action = moved
       }
