@@ -1,5 +1,7 @@
 /** What the editor's parts (useFastDocViewEditor.ts) share of types and of a few plain values. */
-import type { FastDocViewEditAction, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import type { Ref } from 'vue'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditingSession } from './fastDocViewEditing'
 import type { ClipboardWriting } from './fastDocViewClipboardWriting'
 import type { CaretFormat, Place, VirtualSelection } from './fastDocViewCaretState'
 import { GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS } from './fastDocViewEditableParts'
@@ -8,6 +10,36 @@ import type { useFastDocViewDocument } from './useFastDocViewDocument'
 /** What the editor asks of the document's drawing (useFastDocViewDocument.ts). */
 export type EditorDocument = Pick<ReturnType<typeof useFastDocViewDocument>,
   'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'drawFormatLocally' | 'redrawFromFile' | 'takeBackDrawn' | 'drawingAgainFailed' | 'refetchBlocks' | 'refetchRange' | 'shownRange' | 'onSpliced' | 'onWholeChange' | 'readBlocks' | 'origin' | 'summary'>
+
+export interface EditorOptions {
+  session: FastDocViewEditingSession
+  fastDocument: EditorDocument
+  /** The view's scrolling element: the editing host (the continuous view's scroller, or the Pages view's). */
+  host: Ref<HTMLElement | null>
+  /** Block `index`'s text root to work in, when the view draws a block more than once (the Pages view); undefined: the one drawn. */
+  blockElement?: (index: number) => HTMLElement | null | undefined
+  /** The Pages view: the copy of table `index` whose page shows the text at `offset` (null: no page drawn now); undefined in the continuous view. */
+  copyShowing?: (index: number, offset: number) => HTMLElement | null | undefined
+  /** The Pages view: settles once the pages that show block `index` carry its number again after an edit (their layout is in); null: they do. */
+  renumbered?: (index: number) => Promise<void> | null
+  /** Whether the caret put at (node, offset) is seen (the Pages view: false in what a page holds hidden). `endsLine`: at a wrapped line's end is on that line. */
+  isShownAt?: (node: Node, offset: number, endsLine?: boolean) => boolean
+  /** The Pages view's blocks [first, end) drawn now (useFastDocViewPagedEditing `drawnRange`); null in the continuous view, whose own are `shownRange`. */
+  pagesRange?: () => readonly [number, number] | null
+  /**
+   * Brings a row into view (the caret's after an edit). The Pages view: the page showing the text at `offset`; one the scroller has already
+   * stays where it is (it may be just beside the view), the caret's own line is shown once drawn (revealCaretLine).
+   */
+  revealIndex: (index: number, offset?: number) => Promise<unknown> | void
+  /** Lands on a row anywhere in the document (Ctrl+Home / End). */
+  scrollToIndex: (index: number, align: 'start' | 'end') => void
+  /** How often the view was sent elsewhere (a jump asked for, the wheel): an edit made before that does not bring its caret into view. */
+  viewSent?: () => number
+  /** A note being typed in: its text not sent yet goes as an edit now (a close or save comes next); resolves once all of it is sent. */
+  beforeFlush?: () => Promise<void> | undefined
+  /** An undo or redo of which headers are shown, or of a header's text: the text's caret stays (FastDocViewEditResult.keepsCaret). */
+  headersUndone?: (result: FastDocViewEditResult) => void
+}
 
 /**
  * Fields of a one-paragraph "text" edit besides its place and text: a caret format, a continued typing step. `ofSelection` (a "replace"

@@ -1,8 +1,10 @@
 import type { FastDocViewEditingSession, FastDocViewBeforeEdit } from './fastDocViewEditing'
-import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat, TypedTextFields, CapturedSelection } from './fastDocViewEditorParts'
+import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat, TypedTextFields, CapturedSelection, EditorOptions, FastDocViewReplayedInput } from './fastDocViewEditorParts'
 import type { HostWindow } from '@/composables/detachedWindow/hostWindow'
 import type { Place, CaretState, VirtualSelection, TypingKind, CaretFormat } from './fastDocViewCaretState'
 import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewEditPlaces, FastDocViewPastedParagraph } from '@/webview-host/notebooksApi'
+import type { Ref, ShallowRef } from 'vue'
+import type { FastDocViewInputReplay } from './fastDocViewInputReplay'
 
 /**
  * What the editor's parts take of it and of each other (useFastDocViewEditor.ts makes them and hands each what it names): by the names they have where they are made, where they are described
@@ -54,4 +56,26 @@ export interface EditorFunctions {
   formatPlaces: (start: Place, end: Place) => FastDocViewEditPlaces & { block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean }
   caretFormatAt: (at: Place | null | undefined) => CaretFormat | null
   caretFormatFields: (pending: CaretFormat) => TypedTextFields
+  options: EditorOptions
+  host: Ref<HTMLElement | null>
+  elementShowing: (place: Place) => HTMLElement | null
+  selectionPlaces: (keepsDrawing?: boolean) => [Place, Place] | null
+  placeInFile: (place: Place, takesLook?: boolean) => Promise<Place>
+  isDrawnAsFetched: (block: number, drawn: string) => boolean
+  pendingInputs: () => number
+  replay: FastDocViewInputReplay<FastDocViewReplayedInput>
+  revealCaretLine: () => void
+  caretPlace: ShallowRef<Place | null, Place | null>
+  selectionMade: ShallowRef<[Place, Place] | null, [Place, Place] | null>
+  commandRange: (places: [Place, Place]) => [Place, Place]
+  modelCaretFor: (moves: number) => Place | null
+  selectionActs: () => number
+  captureFormatTarget: (keepsDrawing?: boolean) => CapturedSelection | null
+  selectPlaces: (start: Place, end: Place) => boolean
+  movesPressed: () => number
+  placeCaret: (root: HTMLElement, offset: number, places?: number) => number
+  placesNow: (keepsDrawing?: boolean) => [Place, Place] | null
+  inputs: () => Promise<void>
+  readInTurn: (work: (asked: () => void) => Promise<void>, at?: WaitingRange, over?: () => void) => void
+  rangeInTurn: () => [Place, Place] | null
 }
