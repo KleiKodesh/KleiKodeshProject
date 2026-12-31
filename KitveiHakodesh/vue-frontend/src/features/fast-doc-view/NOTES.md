@@ -105,6 +105,9 @@ selection, once the row shows the edit.
 Known, a piece of its own: strikethrough, super / subscript, grow / shrink and change case read the browser's own selection (useFastDocViewFormatting.ts `runLooksNow`, `growFont`, `changeCase`,
 `cycleCase`). With a note opened while they waited that selection is the note's: the format goes to the text, but the toggle's direction, the size counted from or the word at a caret can be wrong.
 
+Seen while this was made, not mended (2026-12-29 to 31): a letter typed over several paragraphs and the letters after it are two undo steps, one in VS Code (LibreOffice not read); the styles gallery keeps the old name of a
+style renamed, until the document is read again (useFastDocViewStyles.ts refreshes on a whole change only); behind an undo over five paragraphs a table's cells are marked for some 8 ms.
+
 Work: a command that waits is one queued input; a step over a picture reads the caret's one paragraph (`thingsAt`), what changed in it since it was drawn worked out once (`MovedInText`). Nothing follows the document's size.
 Tests: live `keys-in-turn` (each case slowly, held back and 0-30 ms apart, both views), `file-changed`, `service-dies` (Linux rig alone).
 
