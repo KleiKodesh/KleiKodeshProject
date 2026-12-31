@@ -108,6 +108,9 @@ Known, a piece of its own: strikethrough, super / subscript, grow / shrink and c
 Open bug, older than this (the reviewer's probe, 2 of 9 rounds, on master too): an undo's caret is put twice, as the page is drawn (`keepCaret`) and again some milliseconds later (`placeCaretWhenDrawn`). A caret put
 between the two with no press or key (as in the table's row above) is lost, and a paste goes to the undo's. VS Code sets the undo's caret in the undo's own call (cursor.ts `onModelContentChanged`, `resultingSelection`).
 
+Open: Ctrl+S (`save`) and Save As (`saveAs`, useNotebookDocument.ts) do not wait for a letter that waits in ANOTHER window of the same document; the file menu's Save does (`sendTyped`). Nothing is lost: the letter stays an
+unsaved edit there. VS Code has one model for all its windows' editors.
+
 Seen while this was made, not mended (2026-12-29 to 31): a letter typed over several paragraphs and the letters after it are two undo steps, one in VS Code (LibreOffice not read); the styles gallery keeps the old name of a
 style renamed, until the document is read again (useFastDocViewStyles.ts refreshes on a whole change only); behind an undo over five paragraphs a table's cells are marked for some 8 ms.
 
