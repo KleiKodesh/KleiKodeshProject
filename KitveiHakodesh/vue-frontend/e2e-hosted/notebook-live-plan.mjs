@@ -51,7 +51,7 @@ const SCENARIOS = {
   // words beside an object: whole in a column of 160 pt or more, broken in a narrower one, whatever makes it narrow
   'file-watch': { rig: '--file-watch', minutes: 12 },
   // the service ended while the user types, and started again by the app itself: every edit made once
-  'service-dies': { rig: '--service-dies', minutes: 12 },
+  'service-dies': { rig: '--service-dies', minutes: 25 },
   'narrow-column': { rig: '--narrow-column', minutes: 12 },
   // headers and footers typed on the page, what each page shows; timing: a letter typed in one, beside a letter in Monaco
   'header-footer': { before: 'monaco-held-enter.mjs $monaco "$env:RUNNER_TEMP/monaco-typed.json" typed', rig: '--header-footer --monaco "$env:RUNNER_TEMP/monaco-typed.json"', minutes: 15 },

@@ -353,6 +353,7 @@ onMounted(async () => {
       onLayoutProgress: percent => {
         layoutPercent.value = percent
         reportPage()
+        tellLaidOut()
         // the whole document is laid out: save it (once per view) for the next opening
         if (percent === null && !layoutSaved && view.value) { layoutSaved = true; void saveLayout(view.value.snapshot()).catch(logged('PagedViewHost: save layout')) }
       },
@@ -548,7 +549,13 @@ function dropThumbnails(changed: { fromPage: number; toPage: number } | null | u
 }
 
 /** Pages over changed blocks laid out again (shown, or an idle step): their thumbnails dropped, the page count told again. */
-const dirtyMeasured = (changed: Promise<{ fromPage: number; toPage: number } | null>) => { void changed.then((result) => { dropThumbnails(result); reportPage() }) }
+const dirtyMeasured = (changed: Promise<{ fromPage: number; toPage: number } | null>) => { void changed.then((result) => { dropThumbnails(result); reportPage(); tellLaidOut() }) }
+
+/** Who waits for every page to be laid out by the text as it is now. */
+let layoutWaiters: (() => void)[] = []
+function tellLaidOut() {
+  if (layoutWaiters.length > 0 && view.value?.pageInfo().isExact) for (const tell of layoutWaiters.splice(0)) tell()
+}
 
 defineExpose({
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */
@@ -561,6 +568,10 @@ defineExpose({
   /** A search step: the current match shown, its mark centred. */
   revealCurrentMatch,
   goToPage: (page: number) => view.value?.goToPage(page).catch(logged('PagedViewHost: goToPage')),
+  /** Resolves once no page is left to be laid out again (those not shown are when the app is idle). */
+  laidOutAnew: () => new Promise<void>((resolve) => { layoutWaiters.push(resolve); tellLaidOut() }),
+  /** The pages as they are laid out now, kept for the next opening. */
+  saveLayout: async () => { if (view.value) await saveLayout(view.value.snapshot()).catch(logged('PagedViewHost: save layout')) },
   /** The thumbnails panel's source (drawing, page sizes, labels, the drawn-thumbnail cache). */
   thumbnailSource: () => thumbnailSource,
   // until the view has opened at the reading position (the layout still on its way there) that position is its initial block, not 0

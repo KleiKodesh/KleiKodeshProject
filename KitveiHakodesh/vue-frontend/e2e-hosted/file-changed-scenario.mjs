@@ -295,6 +295,45 @@ export async function runFileChanged({ page, check: checkNamed, waitFor, root, l
     return `60 times, ${refused} refused and told, ${late} of them at 40 or 60 ms`
   }, 280_000)
 
+  await check('file changed: a paragraph put in above or the first one gone, a letter, Ctrl+Y with nothing to redo or Ctrl+Z, a letter: in their paragraph, or in none and told', async () => {
+    const wrong = [], was = ['alfa', 'beta', 'gama', 'delta', 'epsil', 'zeta', 'eta']
+    let refused = 0
+    for (const keys of ['Q Control+y R', 'Q Control+z R', 'Control+y R']) for (const now of [['new', ...was], was.slice(1)]) for (const gap of [0, 8, 30]) for (const before of [0, 30, 60]) {
+      const file = path.join(root, `file-redo-${Date.now()}.docx`), typed = (letters) => JSON.stringify(now.map((line) => line === 'delta' ? line + letters : line))
+      write(file, was)
+      await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
+      await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000)
+      await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+      await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
+      await isDrawn()
+      await page.evaluate(() => {
+        window.__fastDocViewTest.setPagesView(false)
+        window.__toldRefusedBy ??= new MutationObserver(() => { for (const one of document.querySelectorAll('.toast-text')) window.__toldRefused.push(one.textContent.trim()) })
+        window.__toldRefusedBy.observe(document.body, { childList: true, subtree: true, characterData: true })
+      })
+      await waitFor('the messages before gone', () => page.evaluate(() => { document.querySelector('.toast-text')?.click(); window.__toldRefused = []; return !document.querySelector('.toast-text') }), 15_000)
+      await waitFor('the rows', async () => (await page.locator('[data-index]:visible [data-fast-doc-view-text-root]').count()) >= was.length, 30_000)
+      await page.locator('[data-index="3"]:visible [data-fast-doc-view-text-root]').first().click({ position: { x: 3, y: 5 } })
+      await page.keyboard.press('End')
+      await page.waitForTimeout(250)
+      write(file, now)
+      if (before) await page.waitForTimeout(before)
+      for (const one of keys.split(' ')) { await page.keyboard.press(one); if (gap) await page.waitForTimeout(gap) }
+      await waitFor('the edits made', async () => { const one = await state(); return one?.editorIdle === true && !one.editorPendingInputs && !one.unacknowledgedDraws }, 60_000)
+      await page.waitForTimeout(250)
+      const told = await page.evaluate(() => window.__toldRefused)
+      await page.keyboard.press('Control+s')
+      await waitFor('the save', async () => (await state())?.isSaved === true, 20_000).catch(() => {})
+      await page.waitForTimeout(200)
+      const inFile = JSON.stringify(readDocx(file).paragraphs)
+      if (inFile === typed(keys === 'Q Control+y R' ? 'QR' : 'R')) continue
+      if (told.some((one) => NOT_MADE.includes(one)) && ['', 'Q'].map(typed).includes(inFile)) refused++
+      else wrong.push(`${now.length > was.length ? 'one above' : 'the first gone'}, ${keys}, ${before} ms after it, ${gap} ms: ${inFile}, told ${JSON.stringify([...new Set(told)])}`)
+    }
+    if (wrong.length) throw new Error(`${wrong.length} of 54 wrong, ${refused} refused and told:\n      ${wrong.join('\n      ')}`)
+    return `54 times, ${refused} refused and told`
+  }, 280_000)
+
   // as many paragraphs as before, all moved by one: the caret's is not found, so the letter and the Enter are refused, and with them what is pressed behind them
   await check('file changed: a paragraph above and one less below, an Enter refused, and the Backspace behind it too: no two paragraphs joined', async () => {
     const wrong = [], texts = ['alfa', 'beta', 'gama', 'delta', 'epsil', 'zeta', 'eta']

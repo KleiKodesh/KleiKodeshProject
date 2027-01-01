@@ -722,6 +722,9 @@ export async function spellCheckTexts(texts: string[], language = 'he'): Promise
   return (result?.paragraphs ?? []).map((paragraph) => paragraph.errors ?? [])
 }
 
+/** Settles once the service answers; fails when it is not there (ServiceUnavailableError). */
+export const serviceIsThere = (): Promise<unknown> => serviceCall('ping')
+
 /** Up to `max` spelling suggestions for the word, best first. */
 export async function spellSuggest(word: string, max = 5, language = 'he'): Promise<string[]> {
   return (await serviceCall<string[]>('spellSuggest', { language, word, max })) ?? []

@@ -34,7 +34,8 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
     'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${texts.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`,
   })
   write(file, CASES.map((_, i) => textOf(i)))
-  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
+  // (it goes by itself once a call is answered, and may come back: neither is waited for)
+  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click({ timeout: 2000 }).catch(() => {}), { noWaitAfter: true })
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const shown = (block) => page.evaluate((block) => document.querySelector(`[data-index="${block}"] [data-fast-doc-view-text-root]`)?.textContent ?? '', block)
   const saved = () => readDocx(file).paragraphs
@@ -156,6 +157,140 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
     if (isBold && !/<w:b\/>/.test(documentXml)) throw new Error('not bold')
     return 'made once'
   }, 120_000)
+  // longer than the app waits for it (20 s)
+  const rows = () => page.locator('[data-index]:visible [data-fast-doc-view-text-root]').allTextContents()
+  const caretInTwo = async (name) => {
+    const file = path.join(root, name)
+    write(file, ['one', 'two', 'three'])
+    await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+    await waitFor('its text to edit', async () => { const now = await state(); return now?.isIndexComplete && now.editorIdle === true }, 60_000)
+    await page.evaluate(() => { window.__fastDocViewTest.setPagesView(false); window.__told = [] })
+    await waitFor('the rows', async () => (await rows()).length >= 3, 30_000)
+    await page.locator('[data-index="1"]:visible [data-fast-doc-view-text-root]').first().click({ position: { x: 3, y: 5 } })
+    await page.keyboard.press('End')
+    await page.waitForTimeout(300)
+    return file
+  }
+  const typeFive = async () => { for (const key of ['Q', 'R', 'Enter', 'S', 'T']) { await page.keyboard.press(key); await page.waitForTimeout(40) } }
+  await check('service dies: away for 25 s: what was typed meanwhile stays, and is made once it is back', async () => {
+    const file = await caretInTwo('service-dies-long.docx')
+    const right = JSON.stringify(['one', 'twoQR', 'ST', 'three'])
+    let during = ''
+    await serviceDies(async () => {
+      await typeFive()
+      await page.waitForTimeout(25_000)
+      during = JSON.stringify(await rows())
+    }, true)
+    await waitFor('the edits made', async () => { const now = await state(); return now?.editorIdle === true && !now.editorPendingInputs && !now.unacknowledgedDraws }, 60_000)
+    const after = JSON.stringify(await rows()), told = await page.evaluate(() => window.__told)
+    await page.keyboard.press('Control+s')
+    await waitFor('the save', async () => (await state())?.isSaved === true, 20_000)
+    const inFile = JSON.stringify(readDocx(file).paragraphs)
+    if (during !== right || after !== right || inFile !== right || told.length) throw new Error(`wanted ${right}, while it was away ${during}, after ${after}, the file ${inFile}, told ${JSON.stringify(told)}`)
+    return 'made once'
+  }, 120_000)
+  for (const at of ['fastDocViewOpen', 'fastDocViewEdit']) await check(`service dies: ended again as the file is opened again, at its ${at}: what was typed is made once, nothing told`, async () => {
+    const file = await caretInTwo(`service-dies-again-${at}.docx`), right = JSON.stringify(['one', 'twoQR', 'ST', 'three'])
+    // (from the first end on: the app has it back within 60 ms, and the page may open the file again before all five keys are pressed)
+    let again = null, isOpened = false
+    const endAgain = (request) => {
+      if (again) return
+      if (request.url().includes('op=fastDocViewOpen')) isOpened = true
+      if (isOpened && request.url().includes(`op=${at}`)) again = serviceDies()
+    }
+    page.on('request', endAgain)
+    try {
+      await serviceDies(typeFive)
+      await waitFor('the service ended again', async () => again !== null, 20_000, 5)
+      await again
+    } finally { page.off('request', endAgain) }
+    await waitFor('the edits made', async () => { const now = await state(); return now?.editorIdle === true && !now.editorPendingInputs && !now.unacknowledgedDraws }, 60_000)
+    await page.waitForTimeout(500)
+    await page.keyboard.press('Control+s')
+    await waitFor('the save', async () => (await state())?.isSaved === true, 20_000)
+    const seen = JSON.stringify(await rows()), inFile = JSON.stringify(readDocx(file).paragraphs), told = await page.evaluate(() => window.__told)
+    if (seen !== right || inFile !== right || told.length) throw new Error(`wanted ${right}, the page ${seen}, the file ${inFile}, told ${JSON.stringify(told)}`)
+    return 'made once'
+  }, 120_000)
+  // a close does not wait for a service that may never come: what could not be put in the document is told, the tab stays open
+  await check('service dies: a tab closed while it is away for long tells what is lost, and does not hang', async () => {
+    await caretInTwo('service-dies-close.docx')
+    let toldAfter = 0
+    await serviceDies(async () => {
+      await typeFive()
+      await page.waitForTimeout(22_000)
+      if ((await page.evaluate(() => window.__told)).length) throw new Error('told before the close')
+      const from = Date.now()
+      await page.evaluate(() => { const { tabStore } = window.__khTest; tabStore.closeTab(tabStore.activeTabId) })
+      await waitFor('the lost edits told', () => page.evaluate(() => window.__told.length > 0), 8_000)
+      toldAfter = Date.now() - from
+    }, true)
+    return `told after ${toldAfter} ms: ${JSON.stringify(await page.evaluate(() => window.__told))}, open: ${await page.evaluate(() => window.__khTest.tabStore.tabs.some((tab) => tab.title === 'service-dies-close.docx'))}`
+  }, 120_000)
+  // 26 keys, letters, Enters and Backspaces by chance, the service ended at a random moment among them and away for a while: all of it stands, and undo and redo go back and forth over it
+  const ROUNDS = Number(process.env.SERVICE_DIES_ROUNDS || 20), FROM = Number(process.env.SERVICE_DIES_FROM || 0)
+  await check('service dies: at a random moment while the user types: every key made once, in its place, undone and made again', async () => {
+    const wrong = []
+    for (let round = FROM; round < FROM + ROUNDS; round++) {
+      let seed = (round + 1) * 7919 + 13
+      const next = () => (seed = seed * 16807 % 2147483647) / 2147483647, oneOf = (all) => all[Math.floor(next() * all.length)]
+      const file = path.join(root, `service-dies-keys-${round}.docx`), was = ['one', 'alfa beta', 'three', 'four', 'five'], isPaged = round % 2 === 1
+      write(file, was)
+      await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
+      await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+      await waitFor('its text to edit', async () => { const now = await state(); return now?.isIndexComplete && now.editorIdle === true }, 60_000)
+      await waitFor('its text drawn', () => page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root]')].some((one) => one.offsetParent !== null)), 30_000)
+      await page.evaluate((isPaged) => { window.__fastDocViewTest.setPagesView(isPaged); window.__told = [] }, isPaged)
+      const row = page.locator(isPaged ? '.paged-page:not([data-retiring]) .paged-block[data-block="1"]:visible' : '[data-index="1"]:visible [data-fast-doc-view-text-root]').first()
+      await row.waitFor({ timeout: 15_000 })
+      await page.waitForTimeout(300)
+      await row.click({ position: { x: 3, y: 5 } })
+      await page.keyboard.press('Home')
+      for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight')
+      await page.waitForTimeout(300)
+      const text = was.slice(), states = [JSON.stringify(text)], keys = []
+      for (let block = 1, offset = 5; keys.length < 26;) {
+        const chance = keys.length > 2 ? next() : 1
+        if (chance < 0.1) { keys.push('Enter'); text.splice(block, 1, text[block].slice(0, offset), text[block].slice(offset)); block++; offset = 0 }
+        else if (chance < 0.24) {
+          keys.push('Backspace')
+          if (offset > 0) { text[block] = text[block].slice(0, offset - 1) + text[block].slice(offset); offset-- }
+          else { offset = text[block - 1].length; text.splice(block - 1, 2, text[block - 1] + text[block]); block-- }
+        } else { const key = oneOf([...'QWERTYUIOPASDFGHJKL']); keys.push(key); text[block] = text[block].slice(0, offset) + key + text[block].slice(offset); offset++ }
+        states.push(JSON.stringify(text))
+      }
+      const gap = [0, 15, 30, 60][round % 4], endsAt = Math.floor(next() * Math.max(60, 23 * gap)), away = oneOf([0, 100, 400, 900, 1_500, 3_000])
+      const typing = (async () => { for (const key of keys) { await page.keyboard.press(key); if (gap) await page.waitForTimeout(gap) } })()
+      await page.waitForTimeout(endsAt)
+      await serviceDies(async () => { await page.waitForTimeout(away) })
+      await typing
+      const rest = async () => { await waitFor('the edits made', async () => { const now = await state(); return now?.editorIdle === true && !now.editorPendingInputs && !now.unacknowledgedDraws }, 60_000); await page.waitForTimeout(500) }
+      const seen = () => page.evaluate((isPaged) => JSON.stringify([...document.querySelectorAll(isPaged ? '.paged-page:not([data-retiring]) .paged-block[data-block]' : '[data-index] [data-fast-doc-view-text-root]')]
+        .filter((one) => one.offsetParent !== null).map((one) => one.textContent.replace(/\u200b/g, ''))), isPaged)
+      const press = async (key, times) => { for (let i = 0; i < times; i++) { await page.keyboard.press(key); await page.waitForTimeout(30) } await rest() }
+      await rest()
+      const right = states.at(-1), typed = await seen(), told = await page.evaluate(() => window.__told.slice()), bad = []
+      await press('Control+z', 1)
+      const undone = await seen()
+      await press('Control+z', 30)
+      const allUndone = await seen()
+      await press('Control+y', 31)
+      const redone = await seen()
+      await page.keyboard.press('Control+s')
+      await waitFor('the save', async () => (await state())?.isSaved === true, 20_000).catch(() => {})
+      await page.waitForTimeout(300)
+      const inFile = JSON.stringify(readDocx(file).paragraphs)
+      if (typed !== right) bad.push(`shown ${typed}`)
+      if (!states.includes(undone) || undone === right) bad.push(`one undo ${undone}`)
+      if (allUndone !== states[0]) bad.push(`all undone ${allUndone}`)
+      if (redone !== right) bad.push(`made again ${redone}`)
+      if (inFile !== right) bad.push(`the file ${inFile}`)
+      if (bad.length) wrong.push(`${round}, ${isPaged ? 'Pages' : 'continuous'} view, ${gap} ms apart, ended at ${endsAt}, away ${away}: ${keys.join(' ')}: wanted ${right}, ${bad.join(', ')}, told ${JSON.stringify(told)}`)
+    }
+    if (wrong.length) throw new Error(`${wrong.length} of ${ROUNDS} wrong:\n      ${wrong.join('\n      ')}`)
+    return `${ROUNDS} times`
+  }, 560_000)
   await check('service dies: a window that only reads the file finds it first: both go on, and a letter over two selected is made', async () => {
     const name = 'service-dies-read', file = path.join(root, `${name}.docx`)
     write(file, [...WAS, ...Array.from({ length: 900 }, (_, i) => `line ${i}`)])

@@ -23,6 +23,8 @@
  * the user chooses: keep this version (saved over the file) or take the file's (the edits dropped). A save while Word
  * holds the file without sharing is tried again every few seconds; undo goes on across saves.
  */
+import { ServiceUnavailableError } from '@/webview-host/serviceAvailability'
+import { editsWaitForService } from './editsWaitForService'
 import { computed, ref, shallowReactive, shallowRef, type Ref } from 'vue'
 import type { PagedEditReach } from '@fast-doc-view-paged'
 import { useDebounceFn } from '@vueuse/core'
@@ -39,7 +41,7 @@ import { deleteNotebookFile } from '@/webview-host/bridge'
 import { fastDocViewApi, isFastDocViewNotOpenError, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
-  fastDocViewEdit, fastDocViewKeptVersions, type FastDocViewSelectionSides, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewCellPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionCopy, type FastDocViewSelectionCopy, fastDocViewSaveEdits, notebookFile,
+  fastDocViewEdit, fastDocViewKeptVersions, type FastDocViewSelectionSides, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewCellPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionCopy, type FastDocViewSelectionCopy, fastDocViewSaveEdits, notebookFile, serviceIsThere,
   type FastDocViewBlocksChange, type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewPlainFindMore, type FastDocViewNoteText, type FastDocViewSaveResult,
   fastDocViewHeaderFooterState, fastDocViewHeaderFooterText, NO_HEADERS_FOOTERS, NO_HEADER_FOOTER_TEXT, type FastDocViewHeaderFooterState, type FastDocViewHeaderFooterText,
   type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, NO_NOTE_TEXT,
@@ -320,7 +322,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (!isHeldUnsaved.value) {
       isHeldUnsaved.value = true
       const key = keyOf(location)
-      useBookViewStore().registerDocumentGuard(`notebook\n${key}`, { key, title: location.title, hasUnsavedChanges: () => isHeldUnsaved.value, pendingSave: afterPendingSave, savesByItself, save: async () => await saveHeld() !== false, discard, revert: takeBack })
+      useBookViewStore().registerDocumentGuard(`notebook\n${key}`, { key, title: location.title, hasUnsavedChanges: () => isHeldUnsaved.value, pendingSave: afterPendingSave, savesByItself, save: () => withoutWaiting(async () => await saveHeld() !== false), discard, revert: takeBack })
     }
     saveAgainLater()
   }
@@ -380,11 +382,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   }
   /** For a close: the save running now over, and what waits in the editors in the document too, so `hasUnsaved` is exact. Null: no save runs and nothing waits. */
   function afterPendingSave(): Promise<void> | null {
-    if (!pendingSave && ![...views].some((view) => view.isBusy?.())) return null
     const lost = editsLost
-    return Promise.resolve(pendingSave).then(sendTyped)
+    if (!pendingSave && editsWaiting.value === 0 && ![...views].some((view) => view.isBusy?.())) return null
+    return withoutWaiting(() => Promise.resolve(pendingSave).then(sendTyped)
       .catch((error) => console.error('[notebooks] sending the typing before a close failed', error))
-      .then(() => enqueue(async () => { if (editsLost !== lost) throw new Error('What was typed could not be put in the document.') }))
+      .then(() => enqueue(async () => { if (editsLost !== lost) throw new Error('What was typed could not be put in the document.') })))
   }
 
   /** The last save asked for, until it is over, however it ends (the edit queue runs them one after the other): closing its tab waits for it before it asks. */
@@ -655,7 +657,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * unsaved) is opened again, and drawn whole unless it is the text it was (`goOnAsItWas`) - the journal brings back what was not saved - and `call` runs on it;
    * Word saving the file while edits are held asks the user first (`resolveChangedOutside`). `reopened` says it happened.
    */
-  async function onOpenCopy<T>(call: (documentId: string) => Promise<T>): Promise<{ value: T; reopened: boolean }> {
+  async function onOpenCopy<T>(call: (documentId: string) => Promise<T>, tries = 0): Promise<{ value: T; reopened: boolean }> {
     try {
       return { value: await call(summary.value!.documentId), reopened: false }
     } catch (error) {
@@ -663,7 +665,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       else if (isFastDocViewSourceChangedError(error) && path) {
         // VS Code keeps the undo: the new text goes in as an edit (modelService.ts updateModel). Here the steps are of the old file's bytes
         const hadSteps = hasSteps
-        const isAsItWas = isFastDocViewNotOpenError(error) && await goOnAsItWas(path).catch(() => false)      // (opening it failed: the next opening does too, and is told)
+        const isAsItWas = isFastDocViewNotOpenError(error) && await goOnAsItWas(path).catch((again) => {
+          if (again instanceof ServiceUnavailableError) throw again      // (ended again meanwhile, and not there: it is that text still, for who waits for it)
+          return isFastDocViewNotOpenError(again) && tries < 3 ? null : false      // (ended again and started again; else opening it failed: the next opening does too, and is told)
+        })
+        if (isAsItWas === null) return onOpenCopy(call, tries + 1)
         if (!isAsItWas) await openAgain(path)
         if (hadSteps && !hasSteps) firstView()?.notify('undoDroppedReopened')
         if (isAsItWas) return { value: await call(summary.value!.documentId), reopened: false }
@@ -671,6 +677,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       return { value: await call(summary.value!.documentId), reopened: true }
     }
   }
+
+  const { whenServiceIsBack, withoutWaiting } = editsWaitForService(serviceIsThere)
 
   /**
    * Word saved the file while this copy holds unsaved edits: the user keeps this version (written over the file) or
@@ -995,7 +1003,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const place = waited?.place, lastBehind = 'block' in action ? last - action.block : 0
     /** Its place found in a file opened since it was given; the edit as it was to be made on the file before. */
     let givenBefore: FastDocViewEditAction | null = null
-    const { value: result, reopened } = await onOpenCopy(async (id) => {
+    const { value: result, reopened } = await whenServiceIsBack(() => onOpenCopy(async (id) => {
       if (atTurn && isTried) given = action = editAtTurn(atTurn)
       isTried = true
       if (waited && place && place.opens !== opens) {
@@ -1008,7 +1016,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       // drawn here already, or with more drawn after it (its numbers are not the file's): nothing to bring
       const shown = drawn || view.ahead > 0 ? null : view.shownRange?.()
       return shown ? fastDocViewEdit(id, action, shown) : fastDocViewEdit(id, action)
-    }).catch(async (error: unknown) => {
+    })).catch(async (error: unknown) => {
       if (error instanceof FastDocViewPlaceChanged) view.placeLost?.()
       if (EDIT_TRAIL_ON && 'block' in action) {
         const { block } = action
