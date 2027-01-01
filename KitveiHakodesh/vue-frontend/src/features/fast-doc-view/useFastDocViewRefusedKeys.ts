@@ -14,6 +14,7 @@ export interface FastDocViewRefusedKeysFunctions {
   deselect: () => void
   placeLost: (moves: number) => void
   isPlaceLost: (moves: number) => boolean
+  placeFound: () => void
 }
 
 export function useFastDocViewRefusedKeys({
@@ -67,5 +68,5 @@ export function useFastDocViewRefusedKeys({
     noCaret()
   }
 
-  return { placeLost, isPlaceLost: (moves: number) => moves <= lostAt, refusals: () => refusals, noteRefused, deselect, noteKeyLost, unlessRefused }
+  return { placeLost, placeFound: () => { lostAt = -1 }, isPlaceLost: (moves: number) => moves <= lostAt, refusals: () => refusals, noteRefused, deselect, noteKeyLost, unlessRefused }
 }

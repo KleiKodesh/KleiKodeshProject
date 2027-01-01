@@ -50,7 +50,7 @@ export function useFastDocViewInputReplay({
   }
   function typeReplayedAt(input: FastDocViewReplayedInput): void {
     if (input.action) { input.action(); return }
-    if (input.type === 'historyUndo' || input.type === 'historyRedo') { undoOrRedo(input.type === 'historyRedo', 1, input.sent); return }
+    if (input.type === 'historyUndo' || input.type === 'historyRedo') { undoOrRedo(input.type === 'historyRedo', 1, input.sent, null, false); return }
     const left = leftPlaces()
     if (left) { typeReplayedIntoModel(input, left); return }
     // select all (or Ctrl+Shift+Home / End) made while keys waited: the key replaces all of it, as onBeforeInput does, not
