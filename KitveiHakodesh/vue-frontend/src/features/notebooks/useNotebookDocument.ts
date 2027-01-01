@@ -99,6 +99,7 @@ interface NotebookView {
   /** Sends typing the view drew and did not send yet, so a redraw does not wipe it. */
   beforeRedraw: () => void
   opensAgain?: (opened: Promise<ParagraphsNow>) => ViewBefore
+  placeLost?: () => void
   /** The file was opened again: where what the view's edits go into is now (placeNow). */
   again?: OpenedAgain
   /** Everything typed sent, also what waits its turn in the view's editor. */
@@ -1008,6 +1009,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       const shown = drawn || view.ahead > 0 ? null : view.shownRange?.()
       return shown ? fastDocViewEdit(id, action, shown) : fastDocViewEdit(id, action)
     }).catch(async (error: unknown) => {
+      if (error instanceof FastDocViewPlaceChanged) view.placeLost?.()
       if (EDIT_TRAIL_ON && 'block' in action) {
         const { block } = action
         const fileText = await onOpenCopy((id) => fastDocViewParagraphText(id, block)).then((r) => r.value, () => null)
@@ -1526,11 +1528,12 @@ export function useNotebookDocument() {
     cellPlaces: (block: number, cells: number[], isCell: boolean) => shared.value?.cellPlaces(block, cells, isCell) ?? Promise.resolve(cells),
     findTexts: (fromBlock: number, maxBlocks: number, containing?: string) => shared.value?.findTexts(fromBlock, maxBlocks, containing) ?? Promise.resolve({ texts: [], marks: [], edges: [], nextBlock: -1, reachedEnd: true }),
     /** A view drawing no blocks (FastDocViewPage's editor): how it counts its edits' shapes, and its redraw from the file. */
-    attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; shownRange?: NotebookView['shownRange']; beforeRedraw: () => void; opensAgain?: NotebookView['opensAgain']; redrawn: () => void; flush: () => Promise<void>; isBusy?: () => boolean }) => {
+    attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; shownRange?: NotebookView['shownRange']; beforeRedraw: () => void; opensAgain?: NotebookView['opensAgain']; placeLost?: NotebookView['placeLost']; redrawn: () => void; flush: () => Promise<void>; isBusy?: () => boolean }) => {
       view.shapeOf = hooks.shapeOf
       view.shownRange = hooks.shownRange
       view.beforeRedraw = hooks.beforeRedraw
       view.opensAgain = hooks.opensAgain
+      view.placeLost = hooks.placeLost
       view.flush = hooks.flush
       view.isBusy = hooks.isBusy
       view.redrawn = hooks.redrawn

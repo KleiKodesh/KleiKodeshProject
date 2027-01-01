@@ -2085,6 +2085,11 @@ export async function waitForServiceRestart(timeoutMs = 30_000): Promise<void> {
   }
 }
 
+/** The service is about to restart by itself: waitForServiceRestart then waits for another one than the one answering now. */
+export async function expectServiceRestart(): Promise<void> {
+  switchedFromInstanceId = (await getDbPathInfo())?.instanceId ?? null
+}
+
 /** Current seforim DB path (+ whether user-set and whether the file exists). */
 export function getDbPathInfo(): Promise<DbPathInfo | null> {
   // Callers that ask at the same moment (at startup: probeDbReady and the service banner's

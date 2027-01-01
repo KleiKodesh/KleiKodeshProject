@@ -9,6 +9,7 @@ pub mod apps;
 pub mod calendar;
 pub mod edge_app;
 pub mod kitvei;
+pub mod library_download;
 pub mod pdf_shell;
 pub mod prereqs;
 pub mod seforim_db;
@@ -23,6 +24,7 @@ use crate::layout::{Layout, CALENDAR_DIR, CALENDAR_DLL, LOG_FILE, SETUP_EXE, TUT
 use crate::payload::{self, Payload, Selection};
 use crate::products::Product;
 use apps::RunningApp;
+use prereqs::Component;
 
 /// Every program of ours an install may have to close.
 const ALL_APPS: [RunningApp; 3] = [RunningApp::Word, RunningApp::Kitvei, RunningApp::Calendar];
@@ -33,6 +35,8 @@ pub enum Action {
     Apply,
     /// Re-apply what is installed: files from the payload if we have one, all registrations.
     Repair,
+    /// Save only the options: they are chosen after a first install, and set when its last page is done.
+    SaveOptions,
     Uninstall,
 }
 
@@ -48,6 +52,11 @@ pub struct Options {
 }
 
 impl Options {
+    /// Nothing extra: what a first install from the window starts with, until the user has chosen.
+    pub fn none(english: bool) -> Self {
+        Self { desktop_shortcut: false, open_with: false, pdf_preview: false, seforim_db: String::new(), english }
+    }
+
     /// What a fresh install offers, or, when already installed, what is set now - so an
     /// update keeps the user's choices.
     pub fn current(layout: &Layout, english: bool) -> Self {
@@ -59,7 +68,11 @@ impl Options {
             return Self { desktop_shortcut: false, open_with: true, pdf_preview: true, seforim_db, english };
         }
         Self {
-            desktop_shortcut: kitvei::has_desktop_shortcut(layout),
+            desktop_shortcut: match () {
+                _ if installed.contains(&Product::KitveiApp) => kitvei::has_desktop_shortcut(layout),
+                _ if installed.contains(&Product::TypingTutor) => tutor::has_desktop_shortcut(layout),
+                _ => calendar::has_desktop_shortcut(layout),
+            },
             open_with: kitvei::has_open_with(layout),
             pdf_preview: pdf_shell::is_registered(layout),
             seforim_db,
@@ -99,6 +112,11 @@ pub trait Reporter: Send {
     fn confirm_end_hidden_word(&self) -> bool {
         false
     }
+    /// Something of Microsoft's is missing that only the user can install. True = look again; false = stop.
+    /// Nothing was changed yet. Silent mode says no.
+    fn confirm_component(&self, _: Component) -> bool {
+        false
+    }
     /// May the service steps show the admin (UAC) prompt? Silent mode says no: nobody may be
     /// there to answer it (first sign-in, a user without the admin password), and the prompt
     /// waits forever. Without the registration the app offers it once at first launch (one
@@ -115,15 +133,21 @@ pub struct Failure {
     pub detail: String,
     /// Stopped because Word or the app stayed open (silent mode exits with 2).
     pub apps_open: bool,
+    /// The user chose to stop, when asked.
+    pub cancelled: bool,
 }
 
 impl Failure {
     fn new(text: Text, detail: impl Into<String>) -> Self {
-        Self { text, detail: detail.into(), apps_open: false }
+        Self { text, detail: detail.into(), apps_open: false, cancelled: false }
     }
 
     fn apps_open(text: Text, detail: impl Into<String>) -> Self {
         Self { apps_open: true, ..Self::new(text, detail) }
+    }
+
+    fn cancelled(self) -> Self {
+        Self { cancelled: true, ..self }
     }
 }
 
@@ -141,6 +165,7 @@ pub fn run(layout: &Layout, payload: Option<&Payload>, request: &Request, report
             uninstall(layout, &outside, reporter)
         }
         Action::Apply | Action::Repair => apply(layout, payload, request, reporter),
+        Action::SaveOptions => register_products(layout, &request.products, request),
     };
     match &result {
         Ok(()) => crate::log::line("done"),
@@ -157,6 +182,8 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
     if prereqs::older_than_windows10(layout) {
         return Err(windows_too_old());
     }
+    reporter.step(Text::new("בודק רכיבים נדרשים", "Checking requirements"));
+    check_prerequisites(layout, wanted, reporter)?;
     // A cleanup an earlier uninstall left for the next sign-in must not touch this install.
     // Cancelled first: the clean step and the leftover sweep below schedule their own.
     crate::system::cleanup::cancel(layout);
@@ -179,9 +206,6 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
     let kitvei_before = before.contains(&Product::KitveiApp);
     let repair = request.action == Action::Repair;
 
-    reporter.step(Text::new("בודק רכיבים נדרשים", "Checking requirements"));
-    check_prerequisites(layout, wanted, reporter)?;
-
     // The calendar program is written or removed: it must be closed too.
     let calendar = wanted.contains(&Product::CalendarApp) || before.contains(&Product::CalendarApp);
     if calendar && !(core || core_before) {
@@ -201,13 +225,7 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
     reporter.progress(0.75);
 
     reporter.step(Text::new("רושם את הרכיבים", "Registering"));
-    register_products(layout, wanted, &request.options)?;
-    if wanted.contains(&Product::WordAddin) {
-        addin_settings::migrate_sites_file(layout); // also on silent updates, which carry no settings
-    }
-    if let (true, Some(settings)) = (wanted.contains(&Product::WordAddin), &request.addin_settings) {
-        settings.save(layout).map_err(|e| Failure::new(Text::new("שמירת אפשרויות התוסף נכשלה.", "Saving the add-in options failed."), e.to_string()))?;
-    }
+    register_products(layout, wanted, request)?;
     if core_before && !core {
         pdf_shell::move_aside(layout); // Explorer may hold the PDF DLL; gone at next sign-in then
         remove_core_files(layout);
@@ -225,6 +243,7 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
         // Also when the add-in goes too (no core files left): the service must not stay registered to deleted files.
         reporter.step(Text::new("מסיר את כתבי הקודש", "Removing Kitvei Hakodesh"));
         remove_service(layout, reporter);
+        library_download::forget(layout);
         if core && request.delete_kitvei_files {
             pdf_shell::move_aside(layout); // Explorer may hold the PDF DLL; gone at next sign-in then
             payload::delete_kitvei_files(&layout.install_dir);
@@ -244,7 +263,8 @@ pub fn windows_too_old() -> Failure {
 
 /// Clean install, first half: everything the previous install left goes - registrations,
 /// settings, files, caches and the library index. The folder indexes (HebrewBooks, the user's own
-/// folders) stay unless the user ticked them, beside the app and in a chosen folder alike. The service registration stays; it is pointed at
+/// folders) stay unless the user ticked them, beside the app and in a chosen folder alike; so do the library
+/// the app downloaded and the buttons the user took off Word's ribbon. The service registration stays; it is pointed at
 /// the fresh files again right after.
 fn remove_previous_install(layout: &Layout, request: &Request, reporter: &dyn Reporter) -> Result<(), Failure> {
     close_apps(layout, &ALL_APPS, reporter)?;
@@ -258,13 +278,19 @@ fn remove_previous_install(layout: &Layout, request: &Request, reporter: &dyn Re
     let (delete, keep): (Vec<_>, Vec<_>) = state::folder_indexes(layout).into_iter().partition(|k| request.clean_deletes.contains(&k.section));
     // Without Kitvei Hakodesh nothing reads them: its own "also delete its indexes" tick decides.
     let keep_inside = request.products.contains(&Product::KitveiApp) || !request.delete_kitvei_files;
-    let keep: Vec<_> = if keep_inside { keep.into_iter().flat_map(|k| k.inside).collect() } else { Vec::new() };
+    let mut keep: Vec<_> = if keep_inside { keep.into_iter().flat_map(|k| k.inside).collect() } else { Vec::new() };
+    let library = layout.install_dir.join(DOWNLOADED_LIBRARY_DIR);
+    if keep_inside && library.is_dir() {
+        keep.push(library);
+    }
     for dir in &keep {
-        crate::log::line(&format!("clean: kept the index {}", dir.display()));
+        crate::log::line(&format!("clean: kept {}", dir.display()));
     }
     let mut outside: Vec<_> = state::external_data(layout).into_iter().filter(|d| d.section == "FtsIndex").flat_map(|d| d.delete).collect();
     outside.extend(delete.into_iter().flat_map(|k| k.outside));
+    let ribbon = addin_settings::ribbon_choices(layout);
     state::forget_everything(layout, &outside, &keep);
+    addin_settings::restore_ribbon_choices(layout, &ribbon);
     // Never stop here: something still holding a file (our own program that did not exit, a
     // folder in use) is ended or waited out, and what is still locked after that is left for
     // the fresh files to overwrite (extraction keeps a locked file as it is).
@@ -305,6 +331,9 @@ fn clear_install_folder(layout: &Layout, keep: &[std::path::PathBuf]) -> usize {
     }
     left
 }
+
+/// The library the app downloaded, gigabytes of it, with the user's notes (Core SeforimLibraryDownloadLocations.Folder).
+const DOWNLOADED_LIBRARY_DIR: &str = "books";
 
 /// Locked files a clean install moved aside.
 const ASIDE_DIR: &str = ".removed";
@@ -408,25 +437,11 @@ fn remove_service(layout: &Layout, reporter: &dyn Reporter) {
 
 fn check_prerequisites(layout: &Layout, wanted: &HashSet<Product>, reporter: &dyn Reporter) -> Result<(), Failure> {
     let core = wanted.iter().any(|p| p.needs_core_files());
-    if core && !prereqs::dotnet48_installed() {
-        prereqs::open_page(prereqs::DOTNET_PAGE);
-        return Err(Failure::new(
-            Text::new(
-                "נדרש ‎.NET Framework 4.8. דף ההורדה נפתח; התקינו ונסו שוב.",
-                ".NET Framework 4.8 is required. The download page is open; install it and try again.",
-            ),
-            "dotnet48 missing",
-        ));
-    }
-    if wanted.contains(&Product::WordAddin) && !prereqs::vsto_runtime_installed() {
-        prereqs::open_page(prereqs::VSTO_PAGE);
-        return Err(Failure::new(
-            Text::new(
-                "נדרש רכיב VSTO של Office. דף ההורדה נפתח; התקינו ונסו שוב.",
-                "The Office VSTO runtime is required. The download page is open; install it and try again.",
-            ),
-            "vsto runtime missing",
-        ));
+    while let Some(component) = prereqs::missing_component(core, wanted.contains(&Product::WordAddin)) {
+        if !reporter.confirm_component(component) {
+            let text = Text::new("חסר במחשב רכיב של מיקרוסופט.", "A Microsoft component is missing.");
+            return Err(Failure::new(text, format!("{} missing", component.name())).cancelled());
+        }
     }
     // Missing or too old. Without internet this can't work: the install goes on, and the last screen (and the app,
     // each time it opens) tells the user how to update it.
@@ -459,13 +474,13 @@ fn close_apps(layout: &Layout, candidates: &[RunningApp], reporter: &dyn Reporte
         apps::log_word("open");
     }
     if !reporter.confirm_close(&open) {
-        return Err(Failure::apps_open(Text::new("ההתקנה בוטלה.", "Setup was cancelled."), "user kept apps open"));
+        return Err(Failure::apps_open(Text::new("ההתקנה בוטלה.", "Setup was cancelled."), "user kept apps open").cancelled());
     }
     reporter.step(Text::new("סוגר תוכנות פתוחות", "Closing open programs"));
     let mut stuck = apps::close(&open);
     if !stuck.hidden_word.is_empty() {
         if !reporter.confirm_end_hidden_word() {
-            return Err(Failure::apps_open(Text::new("ההתקנה בוטלה.", "Setup was cancelled."), "Word runs with no window and was not ended"));
+            return Err(Failure::apps_open(Text::new("ההתקנה בוטלה.", "Setup was cancelled."), "Word runs with no window and was not ended").cancelled());
         }
         if apps::end_hidden_word(&stuck.hidden_word) {
             stuck.apps.retain(|app| *app != RunningApp::Word);
@@ -515,7 +530,9 @@ fn copy_files(layout: &Layout, payload: Option<&Payload>, selection: Selection, 
     Ok(())
 }
 
-fn register_products(layout: &Layout, wanted: &HashSet<Product>, options: &Options) -> Result<(), Failure> {
+/// Registers what is wanted, with its options, and unregisters the rest. The files are in place.
+fn register_products(layout: &Layout, wanted: &HashSet<Product>, request: &Request) -> Result<(), Failure> {
+    let options = &request.options;
     let failed = |e: std::io::Error| Failure::new(Text::new("הרישום נכשל.", "Registration failed."), e.to_string());
     if wanted.contains(&Product::WordAddin) {
         addin::register(layout, options.english).map_err(failed)?;
@@ -539,6 +556,12 @@ fn register_products(layout: &Layout, wanted: &HashSet<Product>, options: &Optio
         calendar::register(layout, options.desktop_shortcut, options.english).map_err(failed)?;
     } else {
         calendar::unregister(layout);
+    }
+    if wanted.contains(&Product::WordAddin) {
+        addin_settings::migrate_sites_file(layout); // also on silent updates, which carry no settings
+        if let Some(settings) = &request.addin_settings {
+            settings.save(layout).map_err(|e| Failure::new(Text::new("שמירת אפשרויות התוסף נכשלה.", "Saving the add-in options failed."), e.to_string()))?;
+        }
     }
     Ok(())
 }
@@ -692,7 +715,18 @@ mod tests {
             delete_kitvei_files,
             delete_outside: None,
         };
+        let library = layout.install_dir.join(DOWNLOADED_LIBRARY_DIR).join("seforim.db");
+        std::fs::create_dir_all(library.parent().unwrap()).unwrap();
+        std::fs::write(&library, "x").unwrap();
+        let ribbon = r"Software\VB and VBA Program Settings\KleiKodesh\Ribbon";
+        Hkcu::new(&layout).set_str(ribbon, "Nakdan_Visible", "False").unwrap();
+        Hkcu::new(&layout).set_str(ribbon, "Other", "1").unwrap();
         remove_previous_install(&layout, &request, &Quiet).unwrap();
+        // The downloaded library stays as long as something can read it; the hidden ribbon buttons stay hidden.
+        assert_eq!(library.exists(), products.contains(&Product::KitveiApp) || !delete_kitvei_files);
+        assert_eq!(Hkcu::new(&layout).get_str(ribbon, "Nakdan_Visible").as_deref(), Some("False"));
+        assert_eq!(Hkcu::new(&layout).get_str(ribbon, "Other"), None);
+        Hkcu::new(&layout).delete_tree(r"Software\VB and VBA Program Settings\KleiKodesh");
         let left = [0, 1, 2, 3].map(|i: usize| dirs[i].join("folder-index.json").exists());
         let saved = Hkcu::new(&layout).get_str(&format!(r"{settings}\HebrewBooksIndex"), "Folder").is_some_and(|f| !f.is_empty());
         Hkcu::new(&layout).delete_tree(settings);

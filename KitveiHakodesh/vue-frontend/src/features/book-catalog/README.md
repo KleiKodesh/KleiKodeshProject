@@ -16,6 +16,8 @@ The views also render a third row kind, `file` (a computer file - `fsItemFileIco
 
 **BookCatalogSearch.vue** - renders book matches and TOC entry matches, in a list or as tiles to match the active view.
 
+**CatalogLibraryDownload.vue** - in place of the content while there is no library and one is being downloaded (`isLibraryOnTheWay` in `useSeforimLibraryDownload.ts`): the service's progress, or why it stopped and a retry. Its `strip` form stands above the books when the library comes in place of the one in use (`isReplacementOnTheWay`).
+
 **BookCatalogBreadcrumb.vue** - breadcrumb trail for the current folder path.
 
 **useBookCatalog.ts** - navigation state and folder traversal. Use this for any logic that moves through the folder hierarchy.

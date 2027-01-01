@@ -11,14 +11,15 @@ using KitveiHakodesh.Core.TalmudPdf;
 namespace KitveiHakodesh.Core.SeforimLibraryDownload
 {
     /// <summary>
-    /// Gets Otzaria's library onto this machine when none is installed, and keeps the copy it
+    /// Gets Otzaria's library onto this machine when the user asks for it, and keeps the copy it
     /// downloaded up to date. The entry point every host uses; the jobs themselves are
     /// <see cref="SeforimLibraryFullDownload"/> and <see cref="SeforimLibraryPatchUpdate"/>.
     ///
     /// INSTALL. <see cref="StartAsync"/> when the user asks. The request is persisted in
     /// <see cref="SeforimLibraryDownloadPendingFlag"/>, so a download cut short by a shutdown
     /// carries on from its bytes on disk the next time any host runs
-    /// (<see cref="WatchPendingFlagAsync"/>).
+    /// (<see cref="WatchPendingFlagAsync"/>). Another library in use (Otzaria's, Zayit's, a picked
+    /// file) stays in use until the download is whole; then ours becomes the user's choice.
     ///
     /// UPDATE. <see cref="UpdateIfDueAsync"/>, at most once a day, and only for the library
     /// this app downloaded and is using — never Otzaria's or Zayit's own copy, which their apps
@@ -63,6 +64,9 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         /// </summary>
         public event Action? Completed;
 
+        /// <summary>Raised when the user's notes could not be copied into the downloaded library. The switch goes on; the old file keeps them.</summary>
+        public event Action<Exception>? CarryOverFailed;
+
         /// <summary>A copy of the current state.</summary>
         public SeforimLibraryDownloadProgress Progress
         {
@@ -83,15 +87,15 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         /// <summary>Records the user's request and runs it. Returns at once when a run is already going.</summary>
         public Task StartAsync(CancellationToken hostStopping)
         {
-            // A library already resolves (ours finished, or Otzaria/Zayit appeared): nothing to
-            // download, and downloading would end by moving a file over one that is open.
-            if (SeforimDbPathResolver.Resolve().Found)
+            // Ours is already the one in use: it has its own updates, and downloading it again would
+            // end by moving a file over one that is open.
+            if (IsOwnLibraryInUse)
             {
                 SeforimLibraryDownloadPendingFlag.Clear();
                 return Task.CompletedTask;
             }
             SeforimLibraryDownloadPendingFlag.Set();
-            return RunExclusiveAsync(InstallAsync, hostStopping);
+            return RunExclusiveAsync(InstallAsync, hostStopping, isInstall: true);
         }
 
         /// <summary>
@@ -113,22 +117,39 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         private Task ResumeIfPendingAsync(CancellationToken hostStopping)
         {
             if (!SeforimLibraryDownloadPendingFlag.IsSet) return Task.CompletedTask;
-            if (SeforimDbPathResolver.Resolve().Found)
+            if (IsOwnLibraryInUse)
             {
-                // Finished last time but stopped before clearing the flag, or another library
-                // was installed since it was set.
+                // Finished last time but stopped before clearing the flag.
                 SeforimLibraryDownloadPendingFlag.Clear();
                 return Task.CompletedTask;
             }
-            return RunExclusiveAsync(InstallAsync, hostStopping);
+            return RunExclusiveAsync(InstallAsync, hostStopping, isInstall: true);
         }
+
+        /// <summary>How long the apps have to hear that the library is there before the switch to it restarts the service.</summary>
+        private static readonly TimeSpan SwitchNotice = TimeSpan.FromSeconds(1);
 
         private async Task InstallAsync(CancellationToken cancellationToken)
         {
-            if (await _fullDownload.RunAsync(SeforimLibraryDownloadLocations.DatabasePath, _progress, cancellationToken).ConfigureAwait(false))
+            string ours = SeforimLibraryDownloadLocations.DatabasePath;
+            _progress.SetReplacedPath(SeforimDbPathResolver.Resolve().Path ?? "");
+            // Ours can be on disk already while another library is in use (downloaded earlier, or the service stopped
+            // just before the switch): only whole files get that name, and its daily update brings it up to date.
+            if (File.Exists(ours) || await _fullDownload.RunAsync(ours, _progress, cancellationToken).ConfigureAwait(false))
             {
-                SeforimLibraryDownloadPendingFlag.Clear();
+                // Asked again: another library can have come, or gone, during the download.
+                bool replaces = !IsOwnLibraryInUse;
+                _progress.SetReplacedPath(replaces ? SeforimDbPathResolver.Resolve().Path ?? "" : "");
                 _progress.Phase(SeforimLibraryDownloadPhase.Completed);
+                if (replaces)
+                {
+                    // Saving the choice restarts the service at once (the registry watcher): the apps hear of it first.
+                    // Another library chosen meanwhile cancels this run, and then it stays the choice.
+                    await Task.Delay(SwitchNotice, cancellationToken).ConfigureAwait(false);
+                    SeforimDbLibrarySwitcher.SwitchTo(ours, onCarryOverFailed: ex => CarryOverFailed?.Invoke(ex));
+                }
+                // After the switch: a stop before it leaves the request, and the next start finishes it.
+                SeforimLibraryDownloadPendingFlag.Clear();
                 Completed?.Invoke();
                 return;
             }
@@ -324,7 +345,8 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
 
         // ── One run at a time ───────────────────────────────────────────────────────
 
-        private async Task RunExclusiveAsync(Func<CancellationToken, Task> run, CancellationToken hostStopping)
+        /// <summary>Any other run than an install looks, when it ends, whether the library was asked for meanwhile.</summary>
+        private async Task RunExclusiveAsync(Func<CancellationToken, Task> run, CancellationToken hostStopping, bool isInstall = false)
         {
             CancellationTokenSource cancellation;
             lock (_gate)
@@ -333,6 +355,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                 cancellation = _running = CancellationTokenSource.CreateLinkedTokenSource(hostStopping);
             }
 
+            _progress.SetReplacedPath(""); // an earlier install's: this run may be another kind
             try
             {
                 await run(cancellation.Token).ConfigureAwait(false);
@@ -370,6 +393,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                 cancellation.Dispose();
                 _progress.Notify();
             }
+            if (!isInstall && !hostStopping.IsCancellationRequested) _ = ResumeIfPendingAsync(hostStopping);
         }
 
         public void Dispose() => _pendingFlagWatcher?.Dispose();

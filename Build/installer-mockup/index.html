@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Installer mockup</title>
+  <link rel="icon" href="/installer/assets/kleikodesh.ico">
+  <link rel="stylesheet" href="workbench.css">
+  <link rel="stylesheet" href="fluent.css">
+</head>
+<body>
+  <!-- The strip above is the workbench, not part of the installer. -->
+  <header id="bar">
+    <label>Screen <select id="scene"></select></label>
+    <label>Language <select id="lang"><option value="he">Hebrew</option><option value="en">English</option></select></label>
+    <label>Theme <select id="theme"><option value="system">As Windows</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    <label>Size <select id="zoom"><option>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label>
+    <label>When it runs <select id="outcome"></select></label>
+    <button id="restart">Restart screen</button>
+    <span id="live">live</span>
+  </header>
+  <main id="stage"></main>
+  <script src="downloads.js"></script>
+  <script src="screens.js"></script>
+  <script src="workbench.js"></script>
+</body>
+</html>

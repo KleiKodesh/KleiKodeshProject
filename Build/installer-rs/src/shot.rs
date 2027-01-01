@@ -73,23 +73,32 @@ pub fn capture(hwnd: isize, path: &Path) {
 }
 
 /// The screens shot, in order, each in Hebrew and English, light and dark.
-pub const SCENES: [&str; 16] = [
+pub const SCENES: [&str; 25] = [
     "welcome",
-    "welcome-update",
-    "welcome-major",
-    "clean-indexes",
-    "options",
-    "addin-options",
-    "whats-new",
+    "no-word",
     "progress",
     "progress-close",
     "progress-hidden-word",
+    "progress-dotnet",
+    "progress-vsto",
+    "library",
+    "library-found",
+    "library-started",
+    "library-offline",
+    "options",
+    "sites",
     "done",
-    "done-failed",
     "done-webview2",
+    "done-failed",
+    "update-minor",
+    "update-major",
+    "whats-new",
+    "clean-indexes",
     "manage",
-    "manage-remove",
-    "manage-old-windows",
+    "parts",
+    "remove",
+    "remove-data",
+    "remove-old-windows",
 ];
 
 /// The look of shot `i`: (scene, english, dark).

@@ -60,6 +60,39 @@ pub fn ensure_registered(layout: &Layout, force: bool) -> bool {
     matches!(launch::run_elevated(&exe, "--install"), Ok(Some(0)))
 }
 
+/// Starts the service if it is not running (users may start it: its registration allows that). Without a
+/// registration - the admin prompt was declined - a copy runs for this user, as the app itself does
+/// (KitveiHakodeshServiceLauncher.SpawnAsync); it stops by itself once setup is closed and its work is done.
+pub fn start(layout: &Layout) {
+    if layout.sandboxed {
+        return;
+    }
+    let sc = std::path::Path::new(r"C:\Windows\System32\sc.exe");
+    // 1056: already running.
+    if matches!(launch::run_hidden(sc, &["start", SERVICE_NAME]), Ok(0 | 1056)) {
+        return;
+    }
+    let exe = layout.service_exe();
+    let owner = std::process::id().to_string();
+    if let Err(e) = launch::spawn_hidden(&exe, &layout.install_dir.join(crate::layout::SERVICE_DIR), &[("KHS_OWNER_PID", &owner)]) {
+        crate::log::line(&format!("could not start {}: {e}", exe.display()));
+    }
+}
+
+/// Stops a library download the service is running, and forgets that it was asked for.
+pub fn cancel_library_download(layout: &Layout) {
+    if layout.sandboxed {
+        return;
+    }
+    // Setup waits for this before it exits: a service that does not answer must not hold it.
+    let (done, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        send_op("cancelSeforimLibraryDownload");
+        let _ = done.send(());
+    });
+    let _ = answered.recv_timeout(std::time::Duration::from_secs(5));
+}
+
 /// Stops and deletes both services (ours and the legacy one), one prompt for both.
 pub fn remove(layout: &Layout) {
     if layout.sandboxed {

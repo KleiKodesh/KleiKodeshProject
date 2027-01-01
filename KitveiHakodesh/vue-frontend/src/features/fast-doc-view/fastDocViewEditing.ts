@@ -111,6 +111,8 @@ export interface FastDocViewEditorHooks {
   beforeRedraw: () => void
   /** The file is about to be opened again (another program wrote it, the service was started anew): the rows still show it as it was. `opened`: where those it answers with are, once it is open (the rows follow later). */
   opensAgain?: (opened: Promise<ParagraphsNow>) => ViewBefore
+  /** The edit whose turn it is has no known place in the file opened again: it is not made. Told before the next one's turn. */
+  placeLost?: () => void
   redrawn: () => void
   /** Sends typing not sent yet (an IME still composing too): the owner calls it before it closes or saves on leaving. */
   flush: () => Promise<void>
