@@ -30,8 +30,8 @@ export const caretOverCells = (made: FastDocViewEditResult | null): Place | null
 /** A place in a "replace": the document's own edge is told as such (its offset does not tell what stands there without a length, a contents link). */
 export const replacedOffset = (place: Place) => place.isDocumentEdge ? FAST_DOC_VIEW_DOCUMENT_EDGE : place.offset
 /** `place` alone (which text it counts, and that the selection it starts is a cell), not how it was come by. */
-export const placeOnly = ({ block, offset, places, within, fields, inModel, isCell }: Place): Place =>
-  ({ block, offset, fields, ...(places !== undefined && { places }), ...(within !== undefined && { within }), ...(inModel && { inModel }), ...(isCell && { isCell }) })
+export const placeOnly = ({ block, offset, places, within, fields, inModel, isCell, opens }: Place): Place =>
+  ({ block, offset, fields, ...(opens !== undefined && { opens }), ...(places !== undefined && { places }), ...(within !== undefined && { within }), ...(inModel && { inModel }), ...(isCell && { isCell }) })
 
 /** What `read` tells of the paragraph `place` is in: read again when another view's Enter or join gave that paragraph another number meanwhile. */
 export async function whereItIs<T>(place: Place, read: (block: number) => Promise<T>): Promise<T> {

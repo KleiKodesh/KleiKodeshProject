@@ -2,6 +2,7 @@ import type { FastDocViewEditPlaces, FastDocViewRunFormat } from '@/webview-host
 import type { ModelComposition } from './fastDocViewEditorParts'
 import type { DrawnText } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewSplice } from './fastDocViewTextChange'
+import type { ParagraphBefore } from './fastDocViewReopened'
 
 /**
  * `fields`: a drawn place's fieldPartsBefore (a page number counts no text in the drawing, its saved result does in the file).
@@ -20,7 +21,7 @@ import type { FastDocViewSplice } from './fastDocViewTextChange'
  * `isEmptied`: an end of a selection whose letters an edit before took out: a caret for what is put in, nothing for a delete or a cut to take.
  * `isBefore`: the caret moves counted of what waits and was put behind it, at the same offset since another view took out the letters between: that goes in behind it still.
  */
-export interface Place { /** Of a caret an input left: the selection stands as it was, nothing is put anywhere. */ isStanding?: true; places?: number; within?: number; /** A selection's start, its caret there: it was moved backwards. */ isPoint?: true; /** A selection's start: it is one cell of a table, selected as a cell. */ isCell?: true; isEmptied?: true; told?: { change: UntoldChange; block: number; offset: number }; sides?: CaretSides; block: number; offset: number; fields?: number; drawn?: DrawnText; isDocumentEdge?: true; inModel?: true; shown?: string; isLost?: true | 'unlessSame'; isKept?: true; from?: Place; isBefore?: ReadonlySet<number> }
+export interface Place { /** With 'unlessSame': its paragraph in the file as it was before it was opened again, by which it is found once what the page drew before it is made. */ was?: ParagraphBefore; /** Of a caret an input left: the selection stands as it was, nothing is put anywhere. */ isStanding?: true; /** session.opens of the row it was read from, which showed the file as it was before it was opened again. */ opens?: number; places?: number; within?: number; /** A selection's start, its caret there: it was moved backwards. */ isPoint?: true; /** A selection's start: it is one cell of a table, selected as a cell. */ isCell?: true; isEmptied?: true; told?: { change: UntoldChange; block: number; offset: number }; sides?: CaretSides; block: number; offset: number; fields?: number; drawn?: DrawnText; isDocumentEdge?: true; inModel?: true; shown?: string; isLost?: true | 'unlessSame'; isKept?: true; from?: Place; isBefore?: ReadonlySet<number> }
 export interface CaretSides { backward?: [Place, Place]; forward: [Place, Place] }
 /** Paragraphs an undo changed: `splice` gets its `replaced` once it is read; `was`: their texts before it (null: not known); `others`: the other views' edits till then. */
 export interface UntoldChange { splice: FastDocViewSplice; was: string[] | null; others: number }

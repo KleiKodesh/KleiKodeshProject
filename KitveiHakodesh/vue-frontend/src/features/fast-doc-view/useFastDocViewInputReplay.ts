@@ -25,12 +25,12 @@ export function useFastDocViewInputReplay({
   host, hostWindow, caretState, selectionPlaces, opensNow, opensOf, isKeyRepeat, refusals, noteKeyLost, unlessRefused, isNothing, rangeOf, pendingInputs, movingInputs,
   tellInputsWait, landingPlace, waiting, enterAt, listFromMarker, isListItemKey, replace, replaceLines, insertLines, deleteBackward, deleteForward, follow, structureInPage,
   lostTypingCaret, placesNow, modelCaretFor, modelRangeFor, caretMoves, leftPlaces, movesPressed, selectionRests, noteUntoldMove, run, readFromDrawing, continuingTyping,
-  typedInModel, tellKeysDropped, editsOver, keptSelected, caretFormatAt, caretFormatFields, undoOrRedo, deleteWordAt, startPending,
+  typedInModel, tellKeysDropped, editsOver, running, keptSelected, caretFormatAt, caretFormatFields, undoOrRedo, deleteWordAt, startPending,
 }: Pick<EditorFunctions,
   'host' | 'hostWindow' | 'caretState' | 'selectionPlaces' | 'opensNow' | 'opensOf' | 'isKeyRepeat' | 'refusals' | 'noteKeyLost' | 'unlessRefused' | 'isNothing' | 'rangeOf' |
   'pendingInputs' | 'movingInputs' | 'tellInputsWait' | 'landingPlace' | 'waiting' | 'enterAt' | 'listFromMarker' | 'isListItemKey' | 'replace' | 'replaceLines' |
   'insertLines' | 'deleteBackward' | 'deleteForward' | 'follow' | 'structureInPage' | 'lostTypingCaret' | 'placesNow' | 'modelCaretFor' | 'modelRangeFor' | 'caretMoves' |
-  'leftPlaces' | 'movesPressed' | 'selectionRests' | 'noteUntoldMove' | 'run' | 'readFromDrawing' | 'continuingTyping' | 'typedInModel' | 'tellKeysDropped' | 'editsOver' |
+  'leftPlaces' | 'movesPressed' | 'selectionRests' | 'noteUntoldMove' | 'run' | 'readFromDrawing' | 'continuingTyping' | 'typedInModel' | 'running' | 'tellKeysDropped' | 'editsOver' |
   'keptSelected' | 'caretFormatAt' | 'caretFormatFields' | 'undoOrRedo' | 'deleteWordAt' | 'startPending'>) {
   /** Types one replayed input at the caret (it goes through beforeinput again; a paste as lines). */
   function typeReplayed(input: FastDocViewReplayedInput): void {
@@ -124,6 +124,8 @@ export function useFastDocViewInputReplay({
         return null
       }
       follow(start, end)
+      const now = running()
+      if (now) now.opens ??= start.opens
       editsOver(start, end)
       const collapsed = isNothing(start, end)
       if (type.startsWith('delete') && isEmptiedAt(start)) return caretOf(start)

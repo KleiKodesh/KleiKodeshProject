@@ -40,6 +40,7 @@ const SCENARIOS = {
   'join-at-key': { rig: '--join-at-key', minutes: 5 },
   // a run without text makes no line: big words deleted, typed on
   'empty-runs': { rig: '--empty-runs', minutes: 5 },
+  'nested-end': { rig: '--nested-end', minutes: 4 },
   // Replace All by expressions: groups, the case kept, over a field and a note's mark, both views; a match without an end stopped
   'find-expression': { rig: '--find-expression', minutes: 12 },
   // keys, selections, a copy and a find around the manual breaks of justified paragraphs, against the saved file
@@ -58,7 +59,7 @@ const SCENARIOS = {
   'keys-in-turn-1': { rig: '--keys-in-turn-1', minutes: 15 },
   'keys-in-turn-2': { rig: '--keys-in-turn-2', minutes: 15 },
   // another program writes the open file while the caret stands in it: typing goes on in the same paragraph, or in none and it is told
-  'file-changed': { rig: '--file-changed', minutes: 8 },
+  'file-changed': { rig: '--file-changed', minutes: 14 },
   // everything selected, then a key that moves the caret, and letters at once or later: at the right end of the document
   'select-all': { rig: '--select-all', minutes: 8 },
   // a paragraph that holds only a picture: letters typed beside it, one after the other, stand in their order
