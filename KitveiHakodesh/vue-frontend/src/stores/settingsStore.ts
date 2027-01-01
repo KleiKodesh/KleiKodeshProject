@@ -131,7 +131,6 @@ const KEYS = {
   SETTINGS_FILE_PICKER_VIEW: 'fileExplorer.view',
   SETTINGS_FILE_PICKER_PREVIEW_OPEN: 'fileExplorer.previewOpen',
   SETTINGS_FILE_PICKER_AS_PAGE: 'fileExplorer.asPage',
-  SETTINGS_FILE_PICKER_PLACE: 'fileExplorer.place',
   SETTINGS_FILE_PICKER_COLUMNS: 'fileExplorer.columns',
   SETTINGS_FILE_PICKER_SORT: 'fileExplorer.sort',
   SETTINGS_FILE_PICKER_SEARCH_FOLDER: 'fileExplorer.searchFolder',
@@ -637,10 +636,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const filePickerTreeOpen = ref(true)
   const filePickerView = ref<FilePickerView>(DEFAULTS.filePickerView)
   const filePickerPreviewOpen = ref(false)
-  /** Choosing a file to open: in a page of its own, not in a dialog over the open one. */
+  /** Choosing a file to open: in a page, not in a dialog in its own window. */
   const filePickerAsPage = ref(false)
-  /** The open-file dialog's place and size as the reader left it; null = the middle, at its first size. */
-  const filePickerPlace = shallowRef<{ left: number; top: number; width: number; height: number } | null>(null)
   /** The widths the reader gave the columns of its list. */
   const filePickerColumns = shallowRef<{ modified?: number; type?: number; size?: number }>({})
   const filePickerSort = shallowRef<{ by: 'name' | 'modified' | 'created' | 'type' | 'size'; descending: boolean }>({ by: 'name', descending: false })
@@ -961,7 +958,6 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_VIEW), filePickerView)
     loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_PREVIEW_OPEN), filePickerPreviewOpen)
     loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_AS_PAGE), filePickerAsPage)
-    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_PLACE), filePickerPlace)
     loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_COLUMNS), filePickerColumns)
     loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_SORT), filePickerSort)
     loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_SEARCH_FOLDER), filePickerSearchFolder)
@@ -1094,7 +1090,6 @@ export const useSettingsStore = defineStore('settings', () => {
   persistInWorkspace(filePickerView, KEYS.SETTINGS_FILE_PICKER_VIEW)
   persistInWorkspace(filePickerPreviewOpen, KEYS.SETTINGS_FILE_PICKER_PREVIEW_OPEN)
   persistInWorkspace(filePickerAsPage, KEYS.SETTINGS_FILE_PICKER_AS_PAGE)
-  persistInWorkspace(filePickerPlace, KEYS.SETTINGS_FILE_PICKER_PLACE)
   persistInWorkspace(filePickerColumns, KEYS.SETTINGS_FILE_PICKER_COLUMNS)
   persistInWorkspace(filePickerSort, KEYS.SETTINGS_FILE_PICKER_SORT)
   persistInWorkspace(filePickerSearchFolder, KEYS.SETTINGS_FILE_PICKER_SEARCH_FOLDER)
@@ -1338,7 +1333,6 @@ export const useSettingsStore = defineStore('settings', () => {
     filePickerView.value = DEFAULTS.filePickerView
     filePickerPreviewOpen.value = false
     filePickerAsPage.value = false
-    filePickerPlace.value = null
     filePickerColumns.value = {}
     filePickerSort.value = { by: 'name', descending: false }
     filePickerSearchFolder.value = false
@@ -1410,7 +1404,6 @@ export const useSettingsStore = defineStore('settings', () => {
     filePickerView,
     filePickerPreviewOpen,
     filePickerAsPage,
-    filePickerPlace,
     filePickerColumns,
     filePickerSort,
     filePickerSearchFolder,

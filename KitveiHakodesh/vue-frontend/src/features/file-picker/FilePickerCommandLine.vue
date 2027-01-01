@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { IconArrowSort20Regular, IconChevronDown12Regular, IconFilter20Regular, IconFullScreenMinimize20Regular, IconPanelLeft20Regular, IconPanelRight20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconArrowSort20Regular, IconChevronDown12Regular, IconFilter20Regular, IconPanelLeft20Regular, IconPanelRight20Regular } from '@iconify-prerendered/vue-fluent'
+import PaneWindowGlyph from '@/components/PaneWindowGlyph.vue'
 import type { FilePickerView } from '@/stores/settingsStore'
 import type { FileKind } from './fileTypes'
 import { VIEW_ICONS } from './viewIcons'
 
-/** The row of buttons over the list. Narrow in the side panel: without the tree, the preview and the new folder. */
+/** The row of buttons over the list. Narrow in the side panel: without the tree, the preview and the new folder. The last one moves the dialog out to its own window and back in, with the icons of Word's panes. */
 defineProps<{ page?: boolean; inPanel: boolean; kind: FileKind; view: FilePickerView; canAddFolder: boolean }>()
 const emit = defineEmits<{ organize: [MouseEvent]; newFolder: []; kindMenu: [MouseEvent]; sortMenu: [MouseEvent]; viewMenu: [MouseEvent]; switchPlace: [] }>()
 const treeOpen = defineModel<boolean>('treeOpen', { required: true })
@@ -21,7 +22,7 @@ const previewOpen = defineModel<boolean>('previewOpen', { required: true })
     <button class="tool" data-testid="sort-menu" @click="emit('sortMenu', $event)"><IconArrowSort20Regular />{{ $t('filePicker.sort') }}<IconChevronDown12Regular /></button>
     <button class="tool" :title="$t('filePicker.view')" @click="emit('viewMenu', $event)"><component :is="VIEW_ICONS[view]" /><IconChevronDown12Regular /></button>
     <button v-if="!inPanel" class="tool" :class="{ on: previewOpen }" :title="$t('filePicker.preview')" @click="previewOpen = !previewOpen"><IconPanelLeft20Regular class="dir-icon" /></button>
-    <button v-if="page" class="tool" data-testid="place-toggle" :title="$t('filePicker.dialog.asDialog')" @click="emit('switchPlace')"><IconFullScreenMinimize20Regular /></button>
+    <button class="tool" data-testid="place-toggle" :title="page ? $t('filePicker.dialog.asDialog') : $t('filePicker.dialog.asPage')" @click="emit('switchPlace')"><PaneWindowGlyph :kind="page ? 'pop-out' : 'pop-in'" /></button>
   </div>
 </template>
 

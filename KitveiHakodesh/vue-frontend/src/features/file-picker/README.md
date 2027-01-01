@@ -12,7 +12,8 @@ The app's own open-file dialog, in place of Windows' (in dev only until the user
 | what the menus hold | `useFileMenus.ts` |
 | the keys | `usePickerKeys.ts` |
 | the file name and the names offered | `useFileNameField.ts`, drawn by `FilePickerNameField.vue` |
-| dialog's place and size, the tree's width | `usePickerFrame.ts`, `FilePickerTitleRow.vue`, `FilePickerEdges.vue` |
+| the dialog's own window, as the widgets' | `FilePickerWindow.vue` |
+| the tree's width | `useTreeWidth.ts` |
 | dialog to page and back | `usePlaceSwitch.ts` |
 | rows of the window, which only draw | `FilePickerCommandLine.vue`, `FilePickerBottomBar.vue`, `FilePickerSearchField.vue`, `FilePickerSearchScope.vue` |
 | the frame of every field | `FilePickerField.vue` |
@@ -23,7 +24,7 @@ The app's own open-file dialog, in place of Windows' (in dev only until the user
 
 **FilePickerItems.vue** - Windows' eight views, all on one `WindowedScroller` whose row is a line of items; renaming in place, dragging. **useExplorerItems.ts** - sorting, and what is selected (by path, so it holds when the folder is read again). **useFoundItems.ts** - the search's results in the same views: size and type are read only for the rows drawn. **useCutItems.ts** - the cut files, shown dim: the clipboard itself is asked.
 
-**FilePicker.vue**, **openFilePicker.ts** - Windows' rows and bottom bar over the list and the tree, with Organize's commands on a right-click too. It opens in the search field, and is sized by all its edges. A button turns it into a page and back (**FilePickerPage.vue**, **openFilePage.ts**: in the side panel while that is on screen, without the tree and the preview and with the path in the search field, as the catalog's bar: **FilePickerPanelBar.vue**, and with quick access under the drives of This PC; else in a tab; no bottom bar there, and one click opens a file, as in the catalog; `settingsStore.filePickerAsPage`). One file at a time; a click chooses, a double click or Open opens; a folder opens at one click (Ctrl+click only chooses it); a name may be typed (without its extension too), or a path. `useAppNavigation` asks for it, AppShell draws it in the window that asked. It is not dimmed and moves over the whole window; only the page under it is held.
+**FilePicker.vue**, **openFilePicker.ts** - Windows' rows and bottom bar over the list and the tree, with Organize's commands on a right-click too. It opens in the search field, in a window of its own (**FilePickerWindow.vue** on `DetachedWindow`, as the widgets: title bar, edges, size and place are that window's), and the app stays in use beside it; asked for again, it comes to the front. The last button of its command line (the pop-in / pop-out icon of Word's panes) turns it into a page and back (**FilePickerPage.vue**, **openFilePage.ts**: in the side panel while that is on screen, without the tree and the preview and with the path in the search field, as the catalog's bar: **FilePickerPanelBar.vue**, and with quick access under the drives of This PC; else in a tab; no bottom bar there, and one click opens a file, as in the catalog; `settingsStore.filePickerAsPage`). One file at a time; a click chooses, a double click or Open opens; a folder opens at one click (Ctrl+click only chooses it); a name may be typed (without its extension too), or a path. `useAppNavigation` asks for it, AppShell of the window that asked opens it, one at a time (`askOpenFile`).
 
 **FilePickerAddressBar.vue** - the top row. **FilePickerPreview.vue** - the preview pane: a PDF's first page, or a document's pages (**FilePickerDocument.vue**: FastDocView's Pages view, fitted to the pane's width, to look at only).
 

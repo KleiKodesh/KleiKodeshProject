@@ -19,8 +19,6 @@ const props = defineProps<{
   /** The folders been in, and which of them is open. */
   history: string[]
   at: number
-  /** The dialog's frame: the menu keeps inside it. */
-  within?: HTMLElement | null
 }>()
 const emit = defineEmits<{ back: []; forward: []; up: []; goTo: [number]; refresh: []; open: [string]; done: [] }>()
 
@@ -89,7 +87,7 @@ function showPlaces(event: MouseEvent) {
         <button class="in-address" :title="$t('filePicker.refresh')" @click="emit('refresh')"><IconArrowClockwise20Regular /></button>
       </template>
     </div>
-    <ContextMenu :within="within" ref="menu" :items="places" />
+    <ContextMenu ref="menu" :items="places" />
   </div>
 </template>
 

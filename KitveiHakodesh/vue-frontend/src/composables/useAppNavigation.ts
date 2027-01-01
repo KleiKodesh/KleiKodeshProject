@@ -1,4 +1,4 @@
-import { openFileRequest } from '@/features/file-picker/openFilePicker'
+import { askOpenFile } from '@/features/file-picker/openFilePicker'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useOpenFilePage } from '@/features/file-picker/openFilePage'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -59,7 +59,7 @@ export function useAppNavigation() {
     // The app's own dialog: dev only until the user says otherwise; else the Windows one.
     if (import.meta.env.DEV) {
       if (settings.filePickerAsPage) showOpenFilePage(pane, initialDir || undefined, newTab)
-      else openFileRequest.value = { pane, newTab, folder: initialDir, hostWindow }
+      else void askOpenFile({ pane, newTab, folder: initialDir, hostWindow })
       return
     }
     const result = await pickLocalFile(newTab, initialDir)

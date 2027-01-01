@@ -7,13 +7,13 @@ import { navSidePanelTab } from '@/stores/navSidePanelTabs'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { openFilePageAsked } from './openFilePicker'
 
-/** Shows the open-file page: in the rail's side panel while that is on screen, else in a tab. `folder` undefined = where it was last. */
+/** Shows the open-file page: in the rail's side panel while that is on screen, else in a tab. `folder` undefined = where it was last; `hostWindow`: the app window it shows in, when that is not the caller's own. */
 export function useOpenFilePage() {
   const settings = useSettingsStore()
   const sidePanel = useNavSidePanel()
   const windowKey = useAppWindowKey()
-  const hostWindow = useHostWindow()
-  return (pane: PaneNavigation, folder: string | undefined, newTab: boolean) => {
+  const ownWindow = useHostWindow()
+  return (pane: PaneNavigation, folder: string | undefined, newTab: boolean, hostWindow = ownWindow) => {
     if (settings.getNavSidebarVisible() && sidePanel.tryShow('פתח קובץ')) {
       if (folder !== undefined) navSidePanelTab(windowKey, '/file-explorer').explorerPath = folder
       openFilePageAsked.value = { hostWindow }

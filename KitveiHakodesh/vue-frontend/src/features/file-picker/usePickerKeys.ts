@@ -15,6 +15,9 @@ export interface DrawnList {
   reveal: (index: number) => void
 }
 
+/** The browser's own (a new window, print, a new tab, the page's source, tabs by number): nothing to do in the dialog's window, as in Windows' dialog. */
+const isBrowserKey = (event: KeyboardEvent) => event.ctrlKey && !event.altKey && /^(Key[NPTU]|Digit[1-9]|Tab)$/.test(event.code)
+
 /** The keys: in the list, in the search field, and the explorer's own (explorerKeys.ts). */
 export function usePickerKeys(o: {
   items: PickerItems
@@ -70,6 +73,7 @@ export function usePickerKeys(o: {
     // A message over the dialog has the keys.
     if (event.defaultPrevented || problem.value || deleting.value) return
     if (event.code === 'Escape' && o.close) { event.preventDefault(); event.stopPropagation(); o.close(); return }
+    if (o.close && isBrowserKey(event)) { event.preventDefault(); return }
     const target = event.target as Element
     const inField = !!target.closest('input')
     if (explorerKey(event) ? !wayKey(event) : event.altKey || inField || target.closest('.preview, .folder-tree') || (target.closest('button') && ['Enter', 'Space'].includes(event.code)) || !listKey(event)) return

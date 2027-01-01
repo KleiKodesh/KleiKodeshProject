@@ -3,9 +3,9 @@ import { IconChevronDown12Regular, IconChevronDown16Regular } from '@iconify-pre
 import FilePickerField from './FilePickerField.vue'
 import { patternsOf, type FileKind } from './fileTypes'
 
-/** The dialog's bottom rows, as in Windows: the file name (the slot), the kind of files, Open and Cancel, and the corner to size it by. */
+/** The dialog's bottom rows, as in Windows: the file name (the slot), the kind of files, Open and Cancel. */
 defineProps<{ nameId: string; kind: FileKind }>()
-const emit = defineEmits<{ kindMenu: [MouseEvent]; open: []; openMenu: [MouseEvent]; cancel: []; grab: [PointerEvent] }>()
+const emit = defineEmits<{ kindMenu: [MouseEvent]; open: []; openMenu: [MouseEvent]; cancel: [] }>()
 </script>
 
 <template>
@@ -20,7 +20,6 @@ const emit = defineEmits<{ kindMenu: [MouseEvent]; open: []; openMenu: [MouseEve
       </div>
       <button class="cancel" @click="emit('cancel')">{{ $t('components.cancel') }}</button>
     </div>
-    <span class="grip" @pointerdown.prevent="emit('grab', $event)" />
   </div>
 </template>
 
@@ -98,20 +97,5 @@ const emit = defineEmits<{ kindMenu: [MouseEvent]; open: []; openMenu: [MouseEve
   padding: 0 10px;
   border: 1px solid var(--border-color);
   border-radius: 4px;
-}
-.grip {
-  position: absolute;
-  inset-block-end: 0;
-  inset-inline-end: 0;
-  width: 14px;
-  height: 14px;
-  cursor: nwse-resize;
-  background: radial-gradient(circle, var(--text-secondary) 1px, transparent 1.2px) 0 0 / 4px 4px;
-  clip-path: polygon(100% 0, 100% 100%, 0 100%);
-  opacity: 0.7;
-}
-:root[dir='rtl'] .grip {
-  cursor: nesw-resize;
-  clip-path: polygon(0 0, 100% 100%, 0 100%);
 }
 </style>

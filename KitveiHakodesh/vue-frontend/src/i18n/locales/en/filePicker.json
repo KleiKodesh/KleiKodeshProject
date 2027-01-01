@@ -94,7 +94,7 @@
     "layout": "Layout",
     "asPage": "Full view",
     "asDialog": "Dialog view",
-    "close": "Close",
+    "blocked": "The window could not be opened",
     "fileName": "File name:",
     "recentFiles": "Files opened recently",
     "recentPlaces": "Folders you were in",

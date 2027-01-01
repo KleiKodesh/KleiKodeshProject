@@ -110,8 +110,6 @@ const props = defineProps<{
   pinButtons?: boolean
   /** At least this wide, in px, where short labels would make a narrow strip of it (without it: the CSS minimum). */
   minWidth?: number
-  /** The menu keeps inside this element (a dialog's frame) where it has room there; else, and without it, inside the window. */
-  within?: HTMLElement | null
 }>()
 
 const PINNED_BUTTON_PITCH_PX = 25 // SelectionBarButton's 24px + the row's 1px gap
@@ -231,15 +229,9 @@ function placeAlong(forwardFrom: number, backFrom: number, size: number, [start,
   return chosen ?? Math.max(min, Math.min(preferBack ? backFrom - size : forwardFrom, max))
 }
 
-/** From where to where a menu of this size may lie, on each axis. */
-function roomX(width: number): [number, number] {
-  const box = props.within?.getBoundingClientRect()
-  return box && width + 2 * VIEWPORT_MARGIN <= box.width ? [Math.max(0, box.left), Math.min(hostWindow.innerWidth, box.right)] : [0, hostWindow.innerWidth]
-}
-function roomY(height: number): [number, number] {
-  const box = props.within?.getBoundingClientRect()
-  return box && height + 2 * VIEWPORT_MARGIN <= box.height ? [Math.max(0, box.top), Math.min(hostWindow.innerHeight, box.bottom)] : [0, hostWindow.innerHeight]
-}
+/** From where to where a menu may lie, on each axis: the window. */
+const roomX = (): [number, number] => [0, hostWindow.innerWidth]
+const roomY = (): [number, number] => [0, hostWindow.innerHeight]
 
 // The submenu opens toward inline-start: the left in Hebrew, the right in English.
 function isRtl(): boolean {
@@ -262,7 +254,7 @@ let anchorRightEdge: number | undefined
 function leftEdgeFor(width: number): number {
   const rtl = anchorRightEdge !== undefined && menuRef.value != null && hostWindow.getComputedStyle(menuRef.value).direction === 'rtl'
   // clamped, so a button at the window edge does not make placeAlong flip the menu a whole width away
-  const [start, end] = roomX(width)
+  const [start, end] = roomX()
   return rtl ? Math.max(start + VIEWPORT_MARGIN, Math.min(anchorRightEdge! - width, end - VIEWPORT_MARGIN - width)) : anchorX
 }
 async function refit(): Promise<void> {
@@ -270,8 +262,8 @@ async function refit(): Promise<void> {
   if (!menuRef.value) return
   const rect = menuRef.value.getBoundingClientRect()
   const left = leftEdgeFor(rect.width)
-  x.value = placeAlong(left, left, rect.width, roomX(rect.width))
-  y.value = placeAlong(anchorY, anchorY, rect.height, roomY(rect.height))
+  x.value = placeAlong(left, left, rect.width, roomX())
+  y.value = placeAlong(anchorY, anchorY, rect.height, roomY())
 }
 function drillInto(index: number): void {
   const item = rows.value[index] as ContextMenuSubmenuItem
@@ -313,9 +305,9 @@ async function openSubmenu(item: ContextMenuSubmenuItem | ContextMenuComponentIt
   const rowRect = row.getBoundingClientRect()
   const { width, height } = panel.getBoundingClientRect()
   // RTL: prefer the left of the menu, else its right; neither fits → clamped, overlapping the menu.
-  const left = placeAlong(menuRect.right, menuRect.left, width, roomX(width), isRtl())
+  const left = placeAlong(menuRect.right, menuRect.left, width, roomX(), isRtl())
   // Downward from the row; no room → upward, its bottom on the row's bottom; else clamped.
-  const top = placeAlong(rowRect.top + SUBMENU_TOP_OFFSET, rowRect.bottom - SUBMENU_TOP_OFFSET, height, roomY(height))
+  const top = placeAlong(rowRect.top + SUBMENU_TOP_OFFSET, rowRect.bottom - SUBMENU_TOP_OFFSET, height, roomY())
 
   submenuLeftPx.value = left
   submenuTopPx.value = top
@@ -363,8 +355,8 @@ async function showAtPosition(clientX: number, clientY: number, anchorRight?: nu
     // scrolls only when it is taller than the whole window).
     const rect = menuRef.value.getBoundingClientRect()
     const left = leftEdgeFor(rect.width)
-    x.value = placeAlong(left, dot ? anchorRight! : left, rect.width, roomX(rect.width))
-    y.value = placeAlong(clientY, dot?.bottom ?? clientY, rect.height, roomY(rect.height))
+    x.value = placeAlong(left, dot ? anchorRight! : left, rect.width, roomX())
+    y.value = placeAlong(clientY, dot?.bottom ?? clientY, rect.height, roomY())
   }
 }
 

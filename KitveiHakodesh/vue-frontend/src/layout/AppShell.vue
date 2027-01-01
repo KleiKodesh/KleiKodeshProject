@@ -23,7 +23,7 @@ import TabSplitPane from './TabSplitPane.vue'
 import { watchFullTextSearchIndexStatus } from '@/features/full-text-search/useFullTextSearchIndexingStatus'
 
 
-const FilePicker = defineAsyncComponent(() => import('@/features/file-picker/FilePicker.vue'))
+const FilePickerWindow = defineAsyncComponent(() => import('@/features/file-picker/FilePickerWindow.vue'))
 const hostWindow = useHostWindow()
 const pane = useAppShellPane()
 // App-wide: a failed full-text-search index build must toast even with its page closed.
@@ -120,7 +120,7 @@ function onFirstPaneEnter() {
         </SplitPane>
       </main>
     </div>
-    <FilePicker v-if="openFileRequest?.hostWindow === hostWindow" :request="openFileRequest" @close="openFileRequest = null" />
+    <FilePickerWindow v-if="openFileRequest?.hostWindow === hostWindow" :request="openFileRequest" @close="openFileRequest = null" />
   </div>
 </template>
 
