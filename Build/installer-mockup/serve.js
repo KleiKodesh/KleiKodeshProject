@@ -39,6 +39,7 @@ http.createServer((req, res) => {
   let url;
   try {
     url = decodeURIComponent(req.url.split('?')[0]);
+    if (url.includes('\0')) throw new Error('bad path');
   } catch {
     res.writeHead(400).end();
     return;

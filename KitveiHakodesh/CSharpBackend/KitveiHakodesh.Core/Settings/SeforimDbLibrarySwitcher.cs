@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Threading;
+using KitveiHakodesh.Core.SeforimLibraryDownload;
 using KitveiHakodesh.Core.UserAnnotations;
 
 namespace KitveiHakodesh.Core.Settings;
@@ -32,12 +34,13 @@ public static class SeforimDbLibrarySwitcher
     /// Validates <paramref name="path"/>, carries annotations over from the current library and
     /// saves the choice. <paramref name="onCarryOverFailed"/> receives an annotation-copy failure,
     /// which never blocks the switch (the user keeps the old file in place);
-    /// <paramref name="onCarriedOver"/> reports the merge counts per table.
+    /// <paramref name="onCarriedOver"/> reports the merge counts per table. Cancelled = not switched (throws).
     /// </summary>
     public static SwitchOutcome SwitchTo(
         string path,
         Action<UserAnnotationDbCarryOver.Result>? onCarriedOver = null,
-        Action<Exception>? onCarryOverFailed = null)
+        Action<Exception>? onCarryOverFailed = null,
+        CancellationToken cancel = default)
     {
         if (string.IsNullOrWhiteSpace(path)) return SwitchOutcome.EmptyPath;
         if (!File.Exists(path)) return SwitchOutcome.FileNotFound;
@@ -52,6 +55,8 @@ public static class SeforimDbLibrarySwitcher
             onCarryOverFailed?.Invoke(ex);
         }
 
+        cancel.ThrowIfCancellationRequested(); // the copying takes time: another library may have been chosen meanwhile
+        OwnSeforimLibrary.RememberReplaced(path);
         SeforimDbPathResolver.SavePath(path);
         return SwitchOutcome.Switched;
     }

@@ -21,7 +21,8 @@ export async function startCleanOnAnotherLibrary(library: { path: string; isOwn?
   // Our own copy moves with the app's folder (a portable one on a stick): still the same library.
   const path = library.isOwn ? 'own' : library.path
   const known = lsGetRaw(KNOWN_LIBRARY_LS_KEY)
-  if (known === null) { lsSetRaw(KNOWN_LIBRARY_LS_KEY, path); return }
+  // The same file, noted by its path (by a service that did not say it is ours).
+  if (known === null || (library.isOwn && isSameLibrary(known, library.path))) { lsSetRaw(KNOWN_LIBRARY_LS_KEY, path); return }
   if (isSameLibrary(known, path)) return
   isSwitching = true
   await holdDbSwitch()

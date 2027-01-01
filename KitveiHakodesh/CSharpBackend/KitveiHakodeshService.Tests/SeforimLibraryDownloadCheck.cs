@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using KitveiHakodesh.Core.SeforimLibraryDownload;
 using KitveiHakodesh.Core.Settings;
+using KitveiHakodesh.Core.UserAnnotations;
 using Microsoft.Data.Sqlite;
 using ZstdSharp;
 
@@ -349,13 +350,32 @@ internal static class SeforimLibraryDownloadCheck
             SqliteConnection.ClearAllPools();
             OwnSeforimLibrary.DeleteIfAsked();
             Check(File.Exists(ours), "a start without the request deletes nothing");
+            SeforimDbPathResolver.SavePath(theirs);
+            OwnSeforimLibrary.RememberReplaced(ours);
             SeforimDbPathResolver.SavePath(ours);
-            Check(OwnSeforimLibrary.AskDeleteAtStart() is null or { Length: > 0 }, "the request is taken");
+            OwnSeforimLibrary.RememberReplaced(ours); // chosen again: what it replaced stays known
+            string ourNotes = UserAnnotationStore.DeriveDatabasePath(ours);
+            new UserAnnotationStore(ourNotes).EnsureCreated();
+            new UserAnnotationStore(ourNotes).ApplyBookmarkEdits("pdf:c:/a.pdf", [], [new UserBookmark { BookmarkId = 5, Label = "kept" }]);
+            SqliteConnection.ClearAllPools(); // no open connection goes on reading the file as it was
+            byte[] theirBytes = File.ReadAllBytes(theirs);
+            File.WriteAllText(theirs, "not a database");
+            bool refused = false;
+            try { OwnSeforimLibrary.AskDeleteAtStart(); } catch (Exception) { refused = true; }
+            SqliteConnection.ClearAllPools();
+            OwnSeforimLibrary.DeleteIfAsked();
+            Check(refused && File.Exists(ours), "the other library cannot be read, so the notes cannot move: nothing is deleted");
+            File.WriteAllBytes(theirs, theirBytes);
+            Check(OwnSeforimLibrary.Describe().HasOther && OwnSeforimLibrary.AskDeleteAtStart() == theirs, "the request is taken; next is the library ours replaced");
+            Check(new UserAnnotationStore(UserAnnotationStore.DeriveDatabasePath(theirs)).GetBookmarks("pdf:c:/a.pdf").Bookmarks.Count == 1, "the bookmarks are in it");
             Check(File.Exists(ours), "the library in use stays until the restart");
             SqliteConnection.ClearAllPools();
             OwnSeforimLibrary.DeleteIfAsked();
-            Check(!File.Exists(ours) && !File.Exists(ours + ".next") && File.Exists(notes), "deleted at the start, with what stood beside it; the notes stay");
-            Check(SeforimDbPathResolver.GetSavedPath() is null, "it is no longer the user's choice");
+            Check(!File.Exists(ours) && !File.Exists(ours + ".next") && File.Exists(notes) && File.Exists(ourNotes), "deleted at the start, with what stood beside it; the notes stay");
+            Check(SeforimDbPathResolver.GetSavedPath() == theirs, "the library it replaced is the user's choice again");
+            SeforimDbPathResolver.SavePath(ours);
+            OwnSeforimLibrary.ForgetMissingChoice();
+            Check(SeforimDbPathResolver.GetSavedPath() is null, "a saved choice of ours with no file is dropped before a download");
             MakeSqlite(ours, 5);
             SqliteConnection.ClearAllPools();
             OwnSeforimLibrary.DeleteIfAsked();

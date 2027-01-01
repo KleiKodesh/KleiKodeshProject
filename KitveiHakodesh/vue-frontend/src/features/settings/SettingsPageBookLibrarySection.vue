@@ -133,15 +133,15 @@ async function askToDelete() {
 async function deleteLibrary() {
   deletion.value = null
   isDeleting.value = true
-  let isDeleted = false
+  let result: Awaited<ReturnType<typeof deleteOwnLibrary>> = 'inUse'
   try {
-    isDeleted = await deleteOwnLibrary()
+    result = await deleteOwnLibrary()
   } catch (e) {
     logError('settings: delete the library', e)
   } finally {
     isDeleting.value = false
   }
-  if (!isDeleted) showToast(t('settings.advanced.libraryDeleteFailed'), { variant: 'error' })
+  if (result !== 'deleted') showToast(t(result === 'notes' ? 'settings.advanced.libraryDeleteFailedNotes' : 'settings.advanced.libraryDeleteFailed'), { variant: 'error' })
 }
 
 // ── More book libraries ───────────────────────────────────────────────────────

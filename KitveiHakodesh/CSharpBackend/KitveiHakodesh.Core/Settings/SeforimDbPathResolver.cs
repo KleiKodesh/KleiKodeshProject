@@ -146,9 +146,9 @@ namespace KitveiHakodesh.Core.Settings
         /// The install locations worth probing, in order. Otzaria first, then Zayit, then Pardes
         /// (<see cref="PardesDbLocation"/>, its own order) —
         /// Otzaria is the primary supported source, so it wins when both are installed.
-        /// Last, the copy this app downloads when neither is installed
-        /// (<see cref="SeforimLibraryDownload.SeforimLibraryDownloadLocations"/>) — last because
-        /// it exists only for a machine that had neither app.
+        /// Last, the copy this app downloads
+        /// (<see cref="SeforimLibraryDownload.SeforimLibraryDownloadLocations"/>) — last, so that
+        /// it is read beside another library only when the user chose it.
         /// This is the order the hosted app (AppSettings.ResolveDefaultDbPath) and the
         /// service (SeforimDbLocator.ResolveDefaultDbPath) already probe in; Core had it
         /// reversed, which made a settings reset settle on Zayit when both were present.

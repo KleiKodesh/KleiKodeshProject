@@ -33,8 +33,8 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
     /// Frees the disk space of the library this app downloaded, once the user has moved to
     /// Otzaria's or Zayit's copy (or any other file) and no longer needs it.
     ///
-    /// Only OUR folder is ever touched. Refuses while that library is the one in use, because
-    /// the service holds it open and deleting it would take the whole app down with it.
+    /// Only OUR folder is ever touched. While that library is the one in use the service holds it open: <see cref="TryDelete"/>
+    /// refuses, and the user's own request (settings page) is carried out at the next start (<see cref="DeleteIfAsked"/>).
     /// </summary>
     public static class OwnSeforimLibrary
     {
@@ -51,7 +51,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                 SizeBytes = SizeOnDisk(),
                 InUse = inUse,
                 Declined = Declined,
-                HasOther = SeforimDbPathResolver.ResolveOtherThan(database) != null,
+                HasOther = Next(database) != null,
             };
         }
 
@@ -63,6 +63,34 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         private const string RegistrySection = "OwnLibrary";
         private const string RegistryDeclinedName = "KeepChosen";
         private const string RegistryDeleteName = "DeleteAtStart";
+        private const string RegistryReplacedName = "Replaced";
+
+        /// <summary>Call before a choice is saved: when ours takes the place of the one the user had chosen (or of none), that one
+        /// is what the app goes back to when ours is deleted.</summary>
+        internal static void RememberReplaced(string newChoice)
+        {
+            string ours = SeforimLibraryDownloadLocations.DatabasePath;
+            string? before = SeforimDbPathResolver.GetSavedPath();
+            if (!IsSame(newChoice, ours) || IsSame(before, ours)) return;
+            AppSettingsRegistry.Set(RegistryApp, RegistrySection, RegistryReplacedName, before ?? "");
+        }
+
+        private static string? Replaced()
+        {
+            string path = AppSettingsRegistry.Get(RegistryApp, RegistrySection, RegistryReplacedName, "");
+            return path.Length > 0 && File.Exists(path) && !IsSame(path, SeforimLibraryDownloadLocations.DatabasePath) ? path : null;
+        }
+
+        /// <summary>The library read when ours is gone.</summary>
+        private static string? Next(string ours) => Replaced() ?? SeforimDbPathResolver.ResolveOtherThan(ours);
+
+        /// <summary>Ours is the saved choice but its file is gone (deleted by hand): no longer the choice, so that the new one comes
+        /// as a change of library, which brings the notes along.</summary>
+        internal static void ForgetMissingChoice()
+        {
+            string ours = SeforimLibraryDownloadLocations.DatabasePath;
+            if (!File.Exists(ours) && IsSame(SeforimDbPathResolver.GetSavedPath(), ours)) SeforimDbPathResolver.ClearSavedPath();
+        }
 
         private static bool Declined
         {
@@ -92,14 +120,16 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         /// The user deletes the library in use (settings page). It is open now, so the files go at the host's next start
         /// (<see cref="DeleteIfAsked"/>); the host restarts right after this. The user's notes stay: they are copied into
         /// the library read from then on, when there is one, and their own file in our folder is never deleted.
-        /// Returns that library, or null when none is left. Throws, with nothing asked, when the notes could not be
-        /// copied: that needs this library's file, so it cannot be done later.
+        /// Returns that library, or null when none is left. What is on books that are not in it stays in our file, and is there
+        /// again with the next download. Throws, with nothing asked, when the notes could not be copied: that needs this
+        /// library's file, so it cannot be done later.
         /// </summary>
         public static string? AskDeleteAtStart()
         {
             string ours = SeforimLibraryDownloadLocations.DatabasePath;
-            string? next = SeforimDbPathResolver.ResolveOtherThan(ours);
-            if (next != null) UserAnnotations.UserAnnotationDbCarryOver.MergeInto(ours, next);
+            string? next = Next(ours);
+            if (next != null && UserAnnotations.UserAnnotationDbCarryOver.MergeInto(ours, next) is { LibrariesRead: false })
+                throw new IOException("One of the libraries could not be read, so the notes could not be matched to " + next);
             // By its path: another copy of the app on this computer (a portable one) has a library of its own.
             AppSettingsRegistry.Set(RegistryApp, RegistrySection, RegistryDeleteName, ours);
             return next;
@@ -113,19 +143,24 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         {
             string database = SeforimLibraryDownloadLocations.DatabasePath;
             if (!IsSame(AppSettingsRegistry.Get(RegistryApp, RegistrySection, RegistryDeleteName, ""), database)) return;
-            AppSettingsRegistry.Set(RegistryApp, RegistrySection, RegistryDeleteName, "");
             for (int attempt = 0; File.Exists(database); attempt++)
             {
                 try { File.Delete(database); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    if (attempt == 20) return;
+                    if (attempt == 20) { AppSettingsRegistry.Set(RegistryApp, RegistrySection, RegistryDeleteName, ""); return; }
                     System.Threading.Thread.Sleep(200); // the stopped host lets go of it
                 }
             }
             TryDelete(); // what stood beside it
             // No longer the choice: a later download must come as a change of library, which brings the notes along.
-            if (IsSame(SeforimDbPathResolver.GetSavedPath(), database)) SeforimDbPathResolver.ClearSavedPath();
+            if (IsSame(SeforimDbPathResolver.GetSavedPath(), database))
+            {
+                if (Replaced() is { } before) SeforimDbPathResolver.SavePath(before);
+                else SeforimDbPathResolver.ClearSavedPath();
+            }
+            // Last: a start cut short before this does the rest at the next one.
+            AppSettingsRegistry.Set(RegistryApp, RegistrySection, RegistryDeleteName, "");
         }
 
         private static bool IsSame(string? path, string database) =>

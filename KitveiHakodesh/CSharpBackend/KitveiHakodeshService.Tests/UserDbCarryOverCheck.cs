@@ -66,6 +66,60 @@ internal static class UserDbCarryOverCheck
             var f = UserAnnotationDbCarryOver.MergeInto(oldLib, fresh)!;
             Check(f.Tables.First(t => t.Table == "user_highlights").Merged == 2, "missing destination created and merged");
             Check(UserAnnotationDbCarryOver.MergeInto(Path.Combine(dir, "none", "seforim.db"), newLib) is null, "no source file -> null");
+
+            // An extra library's books keep their ids under any main library.
+            Sql(oldUser,
+                "INSERT INTO user_highlights (bookId,lineId,startOffset,endOffset,colorArgb,createdAt) VALUES (50000003,1099511627781,0,5,1,1);" +
+                "INSERT INTO user_notes (bookId,lineId,startOffset,endOffset,note,quote,createdAt,updatedAt) VALUES (50000003,1099511627781,0,2,'extra','q',1,1);" +
+                "INSERT INTO user_bookmarks (owner,bookmarkId,lineId,lineIndex,label) VALUES ('50000003',8,1099511627781,4,'x');");
+            var extra = UserAnnotationDbCarryOver.MergeInto(oldLib, newLib)!;
+            Check(extra.LibrariesRead && extra.Tables.Where(t => t.Table != "user_editions").All(t => t.Merged == 1), "an extra library's rows are copied");
+            Check(Scalar(newUser, "SELECT count(*) FROM user_notes WHERE bookId=50000003 AND lineId=1099511627781") == 1
+                && Scalar(newUser, "SELECT lineId FROM user_bookmarks WHERE owner='50000003'") == 1099511627781, "with their ids as they are");
+
+            // Notes kept in Otzaria's own file beside the previous library.
+            string otzariaFile = Path.Combine(dir, "databases", OtzariaPersonalNotes.FileName);
+            Directory.CreateDirectory(Path.GetDirectoryName(otzariaFile)!);
+            Sql(otzariaFile, OtzariaNotesCheck.OtzariaSchema +
+                "INSERT INTO personal_notes (id,book_id,line_number,display_title,anchor_text,status,content,content_plain,created_at,updated_at) VALUES " +
+                "('pn_1','A',3,'w','w','located','from otzaria','from otzaria','2026-12-10T10:00:00.000000','2026-12-10T10:00:00.000000')," +
+                "('pn_2','Gone',1,'w','w','located','no such book','no such book','2026-12-10T10:00:00.000000','2026-12-10T10:00:00.000000');");
+            OtzariaPersonalNotes? BesideOld(string library) => library == oldLib ? new OtzariaPersonalNotes(otzariaFile, oldLib) : null;
+            var n = UserAnnotationDbCarryOver.MergeInto(oldLib, newLib, BesideOld)!.Tables.First(t => t.Table == "user_notes");
+            Check(n.Merged == 1 && n.Unmatched == 1 && Scalar(newUser, "SELECT count(*) FROM user_notes WHERE bookId=21 AND lineId=21002 AND note='from otzaria' AND quote='w'") == 1,
+                "a note in Otzaria's file comes along, by title and line; one on a missing book is counted");
+            UserAnnotationDbCarryOver.MergeInto(newLib, oldLib, BesideOld);
+            Check(Scalar(oldUser, "SELECT count(*) FROM user_notes WHERE note='from otzaria'") == 0, "going back: not copied beside Otzaria's own");
+
+            // Ours deleted, its note moved into Otzaria's file (which keeps no offsets), ours downloaded again: still one note.
+            string ownLib = Library(Path.Combine(dir, "own"), (40, "A"));
+            string ownUser = UserAnnotationStore.DeriveDatabasePath(ownLib);
+            new UserAnnotationStore(ownUser).EnsureCreated();
+            const string NoteColumns = "INSERT INTO user_notes (bookId,lineId,startOffset,endOffset,note,quote,createdAt,updatedAt) VALUES ";
+            Sql(ownUser, NoteColumns + "(40,40002,5,9,'from otzaria','וְ־w',1,1),(40,40002,12,15,'from otzaria','other',1,1);");
+            Sql(otzariaFile, "UPDATE personal_notes SET anchor_text='ו w', display_title='ו w' WHERE id='pn_1';");
+            UserAnnotationDbCarryOver.MergeInto(oldLib, ownLib, BesideOld);
+            Check(Scalar(ownUser, "SELECT count(*) FROM user_notes WHERE note='from otzaria'") == 2, "a note that went to Otzaria's file and back is not doubled");
+            UserAnnotationDbCarryOver.MergeInto(ownLib, oldLib, BesideOld);
+            Check(Scalar(oldUser, "SELECT count(*) FROM user_notes WHERE note='from otzaria' AND quote='other'") == 1
+                && Scalar(oldUser, "SELECT count(*) FROM user_notes WHERE note='from otzaria'") == 1, "the same text on other words of the line is another note");
+
+            // Nothing of ours beside Otzaria's library yet: its notes come all the same.
+            string bare = Library(Path.Combine(dir, "bare"), (10, "A"));
+            string target = Library(Path.Combine(dir, "target"), (50, "A"));
+            UserAnnotationDbCarryOver.MergeInto(bare, target, library => library == bare ? new OtzariaPersonalNotes(otzariaFile, bare) : null);
+            Check(Scalar(UserAnnotationStore.DeriveDatabasePath(target), "SELECT count(*) FROM user_notes WHERE bookId=50") == 1, "Otzaria's notes come without a file of ours there");
+
+            // Otzaria's file cannot be read: told, and our own rows are copied.
+            string damaged = Path.Combine(dir, "damaged.db");
+            File.WriteAllText(damaged, "not a database");
+            string rest = Library(Path.Combine(dir, "rest"), (60, "A"));
+            bool told = false;
+            try { UserAnnotationDbCarryOver.MergeInto(oldLib, rest, library => library == oldLib ? new OtzariaPersonalNotes(damaged, oldLib) : null); }
+            catch (IOException) { told = true; }
+            Check(told && Scalar(UserAnnotationStore.DeriveDatabasePath(rest), "SELECT count(*) FROM user_highlights WHERE bookId=60") == 1, "Otzaria's notes unreadable: told, the rest is copied");
+
+            Check(UserAnnotationDbCarryOver.MergeInto(oldLib, Path.Combine(dir, "gone", "seforim.db")) is { LibrariesRead: false }, "a library that is not there is told");
         }
         finally
         {

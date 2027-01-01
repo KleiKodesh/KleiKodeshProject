@@ -1202,11 +1202,11 @@ public sealed class Dispatcher(
                 // and deletes it before anything opens it) or still on its way.
                 case "removeOwnSeforimLibrary":
                 {
-                    var (ok, needsRestart) = await libraryDownload.RemoveOwnLibraryAsync(ct);
+                    var (error, needsRestart) = await libraryDownload.RemoveOwnLibraryAsync(ct);
                     if (needsRestart) RestartSoon();
                     return RpcResponse.Ok(MsgPack.Ser(new DbPathResult
                     {
-                        InstanceId = InstanceId, Restarting = needsRestart, Error = ok ? null : "in use",
+                        InstanceId = InstanceId, Restarting = needsRestart, Error = error,
                     }));
                 }
 
@@ -2652,15 +2652,15 @@ public sealed class Dispatcher(
     /// carry-over outcome logged.</summary>
     private SeforimDbLibrarySwitcher.SwitchOutcome SwitchLibrary(string path)
     {
-        var outcome = SeforimDbLibrarySwitcher.SwitchTo(
+        // The user chose this one: a download asked for earlier must not take its place when it ends. Before the
+        // choice is saved, so that one ending right now cannot save its own over it.
+        if (File.Exists(path)) libraryDownload.Cancel();
+        return SeforimDbLibrarySwitcher.SwitchTo(
             path,
             onCarriedOver: result =>
                 logger.LogInformation("Merged user settings {Source} -> {Destination}: {Counts}", result.Source, result.Destination, result.ToString()),
             onCarryOverFailed: ex =>
                 logger.LogWarning(ex, "Could not carry user settings over to the new library"));
-        // The user chose this one: a download asked for earlier must not take its place when it ends.
-        if (outcome == SeforimDbLibrarySwitcher.SwitchOutcome.Switched) libraryDownload.Cancel();
-        return outcome;
     }
 
     private static FtsIndexFolderResult DescribeFtsIndexFolder(bool restarting)

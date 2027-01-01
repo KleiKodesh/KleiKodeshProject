@@ -70,7 +70,7 @@ function watchSeforimLibraryDownload(): void {
           if (f.phase === SeforimLibraryDownloadPhase.Completed) {
             // In place of another library: what was kept of its books goes, and the reload waits for the service to change over.
             if (f.replacedPath) await (await import('@/webview-host/bridge')).expectServiceRestart()
-            await onDbPathChanged(f.replacedPath, 'downloaded')
+            await onDbPathChanged(f.replacedPath, 'downloaded', true)
             return
           }
         }

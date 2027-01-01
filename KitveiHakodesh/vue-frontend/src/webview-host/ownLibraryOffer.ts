@@ -83,21 +83,21 @@ export function ownLibraryInfo(): Promise<OwnLibraryInfo> {
 /**
  * The user deletes our copy from the settings page: a download or update of it stops, and the files go. While it is the
  * library in use the service restarts to let go of it, and the page then starts clean on the library that is left, or on
- * none. False = it was not deleted (another program holds the file, or the notes could not be copied) and everything is as before.
+ * none. 'inUse' (another program holds the file) and 'notes' (they could not be copied) = not deleted, everything is as before.
  */
-export async function deleteOwnLibrary(): Promise<boolean> {
+export async function deleteOwnLibrary(): Promise<'deleted' | 'inUse' | 'notes'> {
   const before = (await getDbPathInfo())?.path ?? ''
   await expectServiceRestart()
   const reply = await serviceCall<{ restarting?: boolean; error?: string }>('removeOwnSeforimLibrary', {})
-  if (reply.error) return false
-  if (!reply.restarting) return true
+  if (reply.error) return reply.error === 'notes' ? 'notes' : 'inUse'
+  if (!reply.restarting) return 'deleted'
   libraryIsSwitching()
   await waitForServiceRestart()
   const info = await getDbPathInfo()
   // No answer: nothing is wiped on a guess. The page that loads finds out (knownLibrary.ts).
-  if (!info) { window.location.reload(); return true }
+  if (!info) { window.location.reload(); return 'deleted' }
   const now = info.path
-  if (isSameLibrary(before, now)) { libraryIsSwitching(false); return false }
+  if (isSameLibrary(before, now)) { libraryIsSwitching(false); return 'inUse' }
   await onDbPathChanged(before, now)
-  return true
+  return 'deleted'
 }

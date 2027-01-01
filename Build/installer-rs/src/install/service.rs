@@ -63,6 +63,7 @@ pub fn ensure_registered(layout: &Layout, force: bool) -> bool {
 /// Starts the service if it is not running (users may start it: its registration allows that). Without a
 /// registration - the admin prompt was declined - a copy runs for this user, as the app itself does
 /// (KitveiHakodeshServiceLauncher.SpawnAsync); it stops by itself once setup is closed and its work is done.
+/// Returns when the service answers, so that it is at work for this user.
 pub fn start(layout: &Layout) {
     if layout.sandboxed {
         return;
@@ -70,6 +71,11 @@ pub fn start(layout: &Layout) {
     let sc = std::path::Path::new(r"C:\Windows\System32\sc.exe");
     // 1056: already running.
     if matches!(launch::run_hidden(sc, &["start", SERVICE_NAME]), Ok(0 | 1056)) {
+        // It runs as SYSTEM, and looks at nothing until a first request tells it whose settings to read
+        // (UserSessionBinding): without one it would stop again with the download still waiting.
+        if !within(Duration::from_secs(60), || greet(Duration::from_secs(30))).unwrap_or(false) {
+            crate::log::line("the service started, but did not answer");
+        }
         return;
     }
     let exe = layout.service_exe();
@@ -84,13 +90,28 @@ pub fn cancel_library_download(layout: &Layout) {
     if layout.sandboxed {
         return;
     }
-    // Setup waits for this before it exits: a service that does not answer must not hold it.
+    within(Duration::from_secs(5), || send_op("cancelSeforimLibraryDownload"));
+}
+
+/// Setup waits for its requests before it exits: a service that does not answer must not hold it longer than this.
+fn within<T: Send + 'static>(limit: Duration, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (done, answered) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        send_op("cancelSeforimLibraryDownload");
-        let _ = done.send(());
+        let _ = done.send(work());
     });
-    let _ = answered.recv_timeout(std::time::Duration::from_secs(5));
+    answered.recv_timeout(limit).ok()
+}
+
+/// Asks the service whether it is there, until it is: its pipe opens a moment after Windows calls it started.
+fn greet(limit: Duration) -> bool {
+    let begun = std::time::Instant::now();
+    while begun.elapsed() < limit {
+        if send_op("ping") {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    false
 }
 
 /// Stops and deletes both services (ours and the legacy one), one prompt for both.
@@ -112,20 +133,19 @@ pub fn remove(layout: &Layout) {
 
 /// One request on the service pipe: `{Op: name}` in the service's MessagePack envelope,
 /// framed as [int32 LE length][payload]. Built by hand: a 1-entry map (0x81), fixstr "Op",
-/// fixstr value. Any failure means the service is not running - nothing to do.
-fn send_op(op: &str) {
+/// fixstr value. False = no answer: the service is not running, or it stopped (as "shutdown" asks).
+fn send_op(op: &str) -> bool {
     unsafe {
         if !WaitNamedPipeW(&HSTRING::from(PIPE), 1000).as_bool() {
-            return;
+            return false;
         }
     }
-    let Ok(mut pipe) = std::fs::OpenOptions::new().read(true).write(true).open(PIPE) else { return };
+    let Ok(mut pipe) = std::fs::OpenOptions::new().read(true).write(true).open(PIPE) else { return false };
     let mut message = vec![0x81, 0xA2, b'O', b'p', 0xA0 | op.len() as u8];
     message.extend_from_slice(op.as_bytes());
     let mut frame = (message.len() as i32).to_le_bytes().to_vec();
     frame.extend_from_slice(&message);
-    if pipe.write_all(&frame).is_ok() {
-        let mut reply = [0u8; 64];
-        let _ = pipe.read(&mut reply); // reply, or EOF once the service acted
-    }
+    let mut reply = [0u8; 64];
+    // The reply, or the end of the pipe once the service acted.
+    pipe.write_all(&frame).is_ok() && pipe.read(&mut reply).is_ok_and(|n| n > 0)
 }

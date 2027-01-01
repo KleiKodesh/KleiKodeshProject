@@ -113,29 +113,30 @@ public sealed class SeforimLibraryDownloadService(
     }
 
     /// <summary>The user deletes our library (settings page): a download or update of it stops first. When it is the one in
-    /// use the files go at the next start, and the caller restarts the service. False = something still holds its files.</summary>
-    public async Task<(bool Ok, bool NeedsRestart)> RemoveOwnLibraryAsync(CancellationToken ct)
+    /// use the files go at the next start, and the caller restarts the service. Error = why nothing was deleted: "in use"
+    /// (something still holds its files) or "notes" (they could not be copied to the library read next).</summary>
+    public async Task<(string? Error, bool NeedsRestart)> RemoveOwnLibraryAsync(CancellationToken ct)
     {
         // Also when nothing runs: a request waiting for the next start is dropped.
         _downloader.Cancel();
-        if (!await CancelAndWaitAsync(ct)) return (false, false);
+        if (!await CancelAndWaitAsync(ct)) return ("in use", false);
         if (SeforimLibraryDownloader.IsOwnLibraryInUse)
         {
             try
             {
                 string? next = OwnSeforimLibrary.AskDeleteAtStart();
                 logger.LogInformation("The downloaded library is deleted at the next start; then: {Next}", next ?? "none");
-                return (true, true);
+                return (null, true);
             }
             catch (Exception ex)
             {
                 logger.LogError(ex, "The user's notes could not be carried over, so the downloaded library was not deleted");
-                return (false, false);
+                return ("notes", false);
             }
         }
         bool deleted = OwnSeforimLibrary.TryDelete();
         if (deleted) _downloader.ForgetLastRun();
-        return (deleted, false);
+        return (deleted ? null : "in use", false);
     }
 
     /// <summary>A snapshot now and one per change, until the client disconnects.</summary>

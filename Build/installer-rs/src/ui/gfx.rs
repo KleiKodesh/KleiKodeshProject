@@ -144,17 +144,13 @@ pub fn ui_face() -> PCWSTR {
     FACES[*FACE.get_or_init(|| FACES.iter().position(|f| has_face(*f)).unwrap_or(0))]
 }
 
-/// The face for a weight: Segoe UI keeps its light, semibold and black weights as faces of their
-/// own (GDI finds them only by those names); without them the plain face at that weight.
+/// The face for a weight: Segoe UI keeps its semibold weight as a face of its
+/// own (GDI finds it only by that name); without it the plain face at that weight.
 fn face_for(weight: i32) -> PCWSTR {
-    static LIGHT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static SEMI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    static BLACK_FACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let segoe = ui_face() == w!("Segoe UI");
     match weight {
-        w if w <= 300 && segoe && *LIGHT.get_or_init(|| has_face(w!("Segoe UI Light"))) => w!("Segoe UI Light"),
         500 | 600 if segoe && *SEMI.get_or_init(|| has_face(w!("Segoe UI Semibold"))) => w!("Segoe UI Semibold"),
-        w if w >= 800 && segoe && *BLACK_FACE.get_or_init(|| has_face(w!("Segoe UI Black"))) => w!("Segoe UI Black"),
         _ => ui_face(),
     }
 }

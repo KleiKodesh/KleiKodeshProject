@@ -54,10 +54,25 @@ pub enum Owner {
 /// The libraries on this computer, one of each program (Core's SeforimDbFoundLibraries).
 pub fn found(layout: &Layout) -> Vec<(Owner, String)> {
     let roaming = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default();
-    let zayit = vec![roaming.join(r"io.github.kdroidfilter.seforimapp\databases\seforim.db")];
-    let places = [(Owner::Otzaria, otzaria_places()), (Owner::Zayit, zayit), (Owner::Pardes, pardes_places(&roaming)), (Owner::Own, vec![own_db(layout)])];
+    let places = [
+        (Owner::Otzaria, otzaria_places()),
+        (Owner::Zayit, vec![zayit_db(&roaming)]),
+        (Owner::Pardes, pardes_places(&roaming)),
+        (Owner::Own, vec![own_db(layout)]),
+    ];
     let first = |(owner, paths): (Owner, Vec<PathBuf>)| paths.into_iter().find(|p| p.is_file()).map(|p| (owner, p.display().to_string()));
     places.into_iter().filter_map(first).collect()
+}
+
+/// The library the app reads when none was chosen (Core's SeforimDbPathResolver.DefaultLocations, in its order).
+pub fn read_without_choice(layout: &Layout) -> Option<String> {
+    let roaming = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default();
+    let mut places = otzaria_db().into_iter().chain([zayit_db(&roaming)]).chain(pardes_places(&roaming)).chain([own_db(layout)]).chain(otzaria_places());
+    places.find(|p| p.is_file()).map(|p| p.display().to_string())
+}
+
+fn zayit_db(roaming: &Path) -> PathBuf {
+    roaming.join(r"io.github.kdroidfilter.seforimapp\databases\seforim.db")
 }
 
 /// Core's SeforimLibraryDownloadLocations.DatabasePath.
@@ -100,7 +115,14 @@ pub fn same_path(a: &str, b: &str) -> bool {
 }
 
 fn saved(layout: &Layout) -> Option<String> {
-    Hkcu::new(layout).get_str(KEY, VALUE).filter(|path| exists(path)).map(|path| path.trim().to_string())
+    Hkcu::new(layout).get_str(KEY, VALUE).filter(|path| exists(path) || is_away(path)).map(|path| path.trim().to_string())
+}
+
+/// The drive it is on is not connected now (Core's SeforimDbPathResolver.IsChoiceAway): still the user's choice,
+/// and not to be replaced by another library meanwhile.
+fn is_away(path: &str) -> bool {
+    let path = Path::new(path.trim());
+    path.is_absolute() && path.ancestors().last().is_some_and(|root| !root.is_dir())
 }
 
 /// For a new install: the saved choice, else Otzaria's library wherever it is. An update uses
@@ -112,7 +134,7 @@ pub fn for_new_install(layout: &Layout) -> String {
     otzaria_places().into_iter().find(|p| p.is_file()).map(|p| p.display().to_string()).unwrap_or_default()
 }
 
-/// What the options screen starts with: the saved choice while its file is still there,
+/// What the options screen starts with: the saved choice while its file is still there (or its drive is unplugged),
 /// else Otzaria's library when installed, else empty (the app finds or downloads one).
 pub fn current(layout: &Layout) -> String {
     if let Some(path) = saved(layout) {
@@ -121,9 +143,9 @@ pub fn current(layout: &Layout) -> String {
     otzaria_db().filter(|p| p.is_file()).map(|p| p.display().to_string()).unwrap_or_default()
 }
 
-/// Saves the choice. An empty or missing file leaves the setting as it is.
+/// Saves the choice. An empty path or a missing file leaves the setting as it is (one on an unplugged drive is saved).
 pub fn save(layout: &Layout, path: &str) -> std::io::Result<()> {
-    if !exists(path) {
+    if !exists(path) && !is_away(path) {
         return Ok(());
     }
     Hkcu::new(layout).set_str(KEY, VALUE, path.trim())
@@ -138,6 +160,16 @@ mod tests {
         assert_eq!(java_preference("/C:///Users///me///seforim.db"), r"C:\Users\me\seforim.db");
         assert_eq!(java_preference("/D:///u05d0/u05d1///x"), r"D:\אב\x");
         assert_eq!(java_preference("a/"), "a/");
+    }
+
+    #[test]
+    fn a_choice_on_an_unplugged_drive_stays() {
+        let free = (b'D'..=b'Z').rev().map(char::from).find(|d| !Path::new(&format!("{d}:\\")).is_dir());
+        if let Some(drive) = free {
+            assert!(is_away(&format!(r"{drive}:\books\seforim.db")));
+        }
+        assert!(!is_away(r"C:\no such folder\seforim.db"));
+        assert!(!is_away(""));
     }
 
     #[test]

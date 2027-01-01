@@ -79,8 +79,10 @@ let _schemaDetecting: Promise<void> | null = null
  * Leaving the library this app downloaded itself offers to delete it (it is gigabytes). The
  * question comes first, while the page is alive; the delete waits for the restart, because
  * until then the service still has that file open.
+ *
+ * `byItself`: nobody did it just now (a download ended): the reload waits for unsaved PDF and .docx edits.
  */
-export async function onDbPathChanged(previousPath: string, newPath: string) {
+export async function onDbPathChanged(previousPath: string, newPath: string, byItself = false) {
   dbReady.value = true
   const switched = !!previousPath && previousPath !== newPath
   ;(await import('./knownLibrary')).libraryIsSwitching()
@@ -98,7 +100,8 @@ export async function onDbPathChanged(previousPath: string, newPath: string) {
     if (switched) (await import('./dbSwitchCleanup')).finishDbSwitch(wiped)
   }
   if (freeOwnLibrary) await ownLibrary.freeOwnLibrary()
-  window.location.reload()
+  if (byItself) (await import('./wipesInOtherPages')).reloadWhenSafe()
+  else window.location.reload()
 }
 
 // ── Push event bus ────────────────────────────────────────────────────────────

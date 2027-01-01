@@ -98,6 +98,7 @@ fn run_silent(layout: &Layout, payload: Option<&Payload>, installed: &HashSet<Pr
         action: if uninstall { Action::Uninstall } else { Action::Apply },
         products,
         options: Options::current(layout, english),
+        stop_download: false,
         // --clean: the clean install the window offers (CI tests it without the window).
         clean: clean && !uninstall,
         clean_deletes: Vec::new(),

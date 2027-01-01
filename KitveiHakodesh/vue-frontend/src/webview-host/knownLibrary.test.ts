@@ -59,6 +59,13 @@ it('our own library in a folder that moved (a stick with another letter) is the 
   expect(reloadWhenSafe).toHaveBeenCalledOnce()
 })
 
+it('our own library noted by its path, then as our own, is the same one', async () => {
+  await start('C:\\app\\books\\seforim.db')
+  await start('C:\\app\\books\\seforim.db', { isOwn: true })
+  expect(reloadWhenSafe).not.toHaveBeenCalled()
+  expect(stored.get(KEY)).toBe('own')
+})
+
 it('the chosen library is on a drive that is not connected: nothing is wiped', async () => {
   stored.set(KEY, 'E:\\library\\seforim.db')
   await start('C:\\otzaria\\seforim.db', { choiceAway: true })
@@ -108,20 +115,27 @@ const remove = async () => { vi.resetModules(); return (await import('./ownLibra
 it('deleting the library in use: clean on the one that is left, or on none', async () => {
   serviceCall.mockResolvedValue({ restarting: true })
   paths.push('C:\\app\\books\\seforim.db', '')
-  expect(await remove()).toBe(true)
+  expect(await remove()).toBe('deleted')
   expect(onDbPathChanged).toHaveBeenCalledWith('C:\\app\\books\\seforim.db', '')
 })
 
 it('still there after the restart: says so and wipes nothing', async () => {
   serviceCall.mockResolvedValue({ restarting: true })
   paths.push('C:\\app\\books\\seforim.db', 'C:\\app\\books\\seforim.db')
-  expect(await remove()).toBe(false)
+  expect(await remove()).toBe('inUse')
   expect(onDbPathChanged).not.toHaveBeenCalled()
 })
 
 it('a download cancelled while another library is in use: that one stays, no reload', async () => {
   serviceCall.mockResolvedValue({ restarting: false })
   paths.push('C:\\otzaria\\seforim.db')
-  expect(await remove()).toBe(true)
+  expect(await remove()).toBe('deleted')
+  expect(onDbPathChanged).not.toHaveBeenCalled()
+})
+
+it('the notes could not be copied: not deleted, and told why', async () => {
+  serviceCall.mockResolvedValue({ restarting: false, error: 'notes' })
+  paths.push('C:\\app\\books\\seforim.db')
+  expect(await remove()).toBe('notes')
   expect(onDbPathChanged).not.toHaveBeenCalled()
 })

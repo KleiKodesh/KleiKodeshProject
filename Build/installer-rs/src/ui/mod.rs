@@ -211,7 +211,11 @@ pub struct App {
     /// Explorer's PDF preview, as it is set on this computer.
     pdf_preview: bool,
     pub libraries: Vec<(Owner, String)>,
+    /// The library the app reads although none was chosen.
+    pub library_read: Option<String>,
     pub download: Download,
+    /// Another library was picked while it was being downloaded: the download stops when the choices are saved.
+    stop_download: bool,
     pub download_size: DownloadSize,
     /// The engine is at work: no other request starts.
     running: bool,
@@ -307,7 +311,10 @@ impl App {
 
     /// Manage: something differs from what is installed.
     pub fn changed(&self) -> bool {
-        self.products.iter().any(|r| r.selected != r.installed) || self.choices != self.saved || self.download == Download::AfterInstall
+        self.products.iter().any(|r| r.selected != r.installed)
+            || self.choices != self.saved
+            || self.stop_download
+            || (self.download == Download::AfterInstall && self.selected(Product::KitveiApp))
     }
 
     fn show_notes(&mut self) {

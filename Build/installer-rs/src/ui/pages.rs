@@ -94,7 +94,10 @@ impl<'a> P<'a> {
     fn parts(&self) -> Node<'a> {
         let mut cards = self.part_cards();
         if self.app.installed(Product::KitveiApp) && !self.app.selected(Product::KitveiApp) {
-            let title = self.tr("מחק גם את הקבצים ואינדקסי החיפוש של כתבי הקודש", "Also delete the files and search indexes of Kitvei Hakodesh");
+            let title = self.tr(
+                "מחק גם את הקבצים ואינדקסי החיפוש של כתבי הקודש, ואת מאגר הספרים שהורד",
+                "Also delete the files and search indexes of Kitvei Hakodesh, and the downloaded library",
+            );
             cards.push(self.tick_card(Some(Act::DeleteKitveiFiles), self.app.delete_kitvei_files, Card::new(title)));
         }
         self.page(self.tr("סמן את הרכיבים הרצויים", "Select the parts you want"), vec![self.cards(cards)], self.ok())
@@ -163,7 +166,12 @@ impl<'a> P<'a> {
     /// Every row does its work as soon as it is pressed.
     fn library(&self) -> Node<'a> {
         let app = self.app;
-        let chosen = |path: &str| app.download == Download::No && same_path(path, &app.choices.seforim_db);
+        // None chosen: the one the app finds by itself. A first install marks none.
+        let in_use = match &app.library_read {
+            Some(read) if app.choices.seforim_db.is_empty() && !app.first => read,
+            _ => &app.choices.seforim_db,
+        };
+        let chosen = |path: &str| app.download == Download::No && same_path(path, in_use);
         let mut cards = Vec::new();
         for (i, (owner, path)) in app.libraries.iter().enumerate() {
             let name = match owner {
@@ -191,7 +199,10 @@ impl<'a> P<'a> {
             _ => (self.tr("בודק את גודל ההורדה...", "Checking the size of the download...").into(), false),
         };
         let download = Card::new(self.tr("הורדת מאגר הספרים", "Download the library")).caption(caption);
-        cards.push(if on { self.press_card(Act::DownloadLibrary, download) } else { self.off_card(download) });
+        // With our own copy here there is nothing to download: its row above reads it, and the app keeps it up to date.
+        if app.download != Download::No || !app.libraries.iter().any(|(owner, _)| *owner == Owner::Own) {
+            cards.push(if on { self.press_card(Act::DownloadLibrary, download) } else { self.off_card(download) });
+        }
         // The library in use, when it is none of those above.
         let db = &app.choices.seforim_db;
         let other = app.download == Download::No && !db.is_empty() && !app.libraries.iter().any(|(_, p)| same_path(p, db));
@@ -347,6 +358,12 @@ impl<'a> P<'a> {
             };
             self.press_card(Act::Launch(r.product), Card::new(title).icon(r.product))
         });
+        let mut cards: Vec<Node> = launch.collect();
+        // The setup kept with the program has no files of its own to copy.
+        if app.action == Action::Repair && app.ctx.payload.is_none() && app.shot.is_none() {
+            let text = self.tr("כדי לשחזר גם קבצים, הפעל את קובץ ההתקנה המלא של כלי קודש", "To restore files too, run the full Klei Kodesh setup file");
+            cards.insert(0, self.info_card(self.tr("הרכיבים נרשמו מחדש", "Everything was registered again"), text));
+        }
         let mut buttons = Vec::new();
         if app.from_manage && !removed {
             buttons.push(self.plain(self.tr("הקודם", "Back"), Act::ToManage));
@@ -354,7 +371,7 @@ impl<'a> P<'a> {
             buttons.push(self.plain(self.tr("מה חדש", "What's new"), Act::Open(Page::WhatsNew)));
         }
         buttons.push(self.primary(self.tr("סגור", "Close"), Act::Quit));
-        self.page(title, vec![self.cards(launch.collect())], buttons)
+        self.page(title, vec![self.cards(cards)], buttons)
     }
 
     /// Installed, but WebView2 is missing or too old and could not be updated.
@@ -434,7 +451,7 @@ pub fn paint(app: &App, c: &mut Canvas, frame: &mut Frame) {
     };
     let (mouse, dragging) = (app.mouse, app.drag.is_some());
     let bar = move |c: &mut Canvas, bar: R, st: &ScrollState| scroll_bar(c, bar, st, &t, dragging || bar.contains(mouse.0, mouse.1));
-    draw(&page, c, R::new(0.0, 0.0, SIZE.0, SIZE.1), &mut Ctx { frame, bars_left: !app.en, offsets: &app.scroll, scrollbar: &bar });
+    draw(&page, c, R::new(0.0, 0.0, SIZE.0, SIZE.1), &mut Ctx { frame, view: None, bars_left: !app.en, offsets: &app.scroll, scrollbar: &bar });
     // The line under the title bar.
     c.rrect(R::new(0.0, 0.0, c.clip.w.max(SIZE.0), 1.0), 0.0, Some(t.border), None);
     let bars = frame.scrolls.iter().enumerate().filter(|(_, s)| s.maximum > 0.0).map(|(i, s)| (s.bar(!app.en), Act::ScrollBar(i)));

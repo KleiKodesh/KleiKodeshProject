@@ -88,7 +88,7 @@ internal static class OtzariaNotesCheck
     }
 
     /// <summary>Otzaria's schema (lib/personal_notes/storage/personal_notes_database.dart).</summary>
-    private const string OtzariaSchema = @"
+    internal const string OtzariaSchema = @"
         PRAGMA journal_mode=WAL;
         CREATE TABLE personal_notes_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         INSERT INTO personal_notes_meta VALUES ('notes_search_revision','0');
