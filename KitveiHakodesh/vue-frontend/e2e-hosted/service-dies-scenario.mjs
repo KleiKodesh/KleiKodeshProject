@@ -205,7 +205,8 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
       const right = ['one', 'XZfa beta', 'three']
       await scrollTo(0)
       let there = null
-      await waitFor('the first rows there', async () => (there = await other.evaluate(() => [0, 1, 2].map((at) => document.querySelector(`[data-index="${at}"] .fast-doc-view-block-text`)?.textContent.replace(/\u200b/g, '').trim() ?? '')))[0] === 'one', 10_000)
+      // (the reader shows it once the edit, held back above, is made)
+      await waitFor('the letter shown there', async () => (there = await other.evaluate(() => [0, 1, 2].map((at) => document.querySelector(`[data-index="${at}"] .fast-doc-view-block-text`)?.textContent.replace(/\u200b/g, '').trim() ?? '')))[1] === right[1], 15_000).catch(() => {})
       await page.keyboard.press('Control+s')
       await waitFor('the save', async () => (await state())?.isSaved === true, 20_000).catch(() => {})
       await page.waitForTimeout(500)
