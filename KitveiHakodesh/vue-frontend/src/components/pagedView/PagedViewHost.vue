@@ -22,6 +22,7 @@ import { useHostResizeObserver } from '@/composables/useHostResizeObserver'
 import PagedViewRow from './PagedViewRow.vue'
 import { usePagedArrowKeys } from './usePagedArrowKeys'
 import type { PagedThumbnailSource } from './PagedThumbImage.vue'
+import { isOnPage } from './isOnPage'
 
 /** Where a document's finished page index is kept between openings (a compact binary, about 6 bytes a page). */
 export interface PagedLayoutStore {
@@ -425,8 +426,7 @@ function markCurrentMatch(page: HTMLElement) {
 function isOnShownPage(mark: HTMLElement, page: HTMLElement): boolean {
   const body = page.querySelector<HTMLElement>('.paged-page-body')
   if (!body) return false
-  const rect = mark.getBoundingClientRect(), bodyRect = body.getBoundingClientRect()
-  return rect.bottom > bodyRect.top && rect.top < bodyRect.bottom && rect.right > bodyRect.left && rect.left < bodyRect.right
+  return isOnPage(mark.getBoundingClientRect(), body.getBoundingClientRect())
 }
 // a new search or a new query: the pages are drawn again with the marks - once the typing and the search's growing word list
 // (each step may add words) settle, not on every keystroke and step
@@ -489,8 +489,7 @@ function shownRange(ranges: Range[]): Range | null {
     const page = (range.startContainer.parentElement)?.closest<HTMLElement>('.paged-page')
     const body = page?.querySelector<HTMLElement>('.paged-page-body')
     if (!body) return range
-    const r = range.getBoundingClientRect(), b = body.getBoundingClientRect()
-    if (r.bottom > b.top && r.top < b.bottom && r.right > b.left && r.left < b.right) return range
+    if (isOnPage(range.getBoundingClientRect(), body.getBoundingClientRect())) return range
   }
   return null
 }
