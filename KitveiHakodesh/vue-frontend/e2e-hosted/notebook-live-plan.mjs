@@ -40,6 +40,7 @@ const SCENARIOS = {
   'join-at-key': { rig: '--join-at-key', minutes: 5 },
   // a run without text makes no line: big words deleted, typed on
   'empty-runs': { rig: '--empty-runs', minutes: 5 },
+  'hidden-paragraphs': { rig: '--hidden-paragraphs', minutes: 3 },
   'nested-end': { rig: '--nested-end', minutes: 4 },
   // Replace All by expressions: groups, the case kept, over a field and a note's mark, both views; a match without an end stopped
   'find-expression': { rig: '--find-expression', minutes: 12 },
