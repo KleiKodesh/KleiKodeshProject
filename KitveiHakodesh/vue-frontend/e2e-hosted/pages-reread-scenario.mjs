@@ -3,20 +3,41 @@
  * out anew in place: with paragraphs put in above, another page size, another font, another header. And how long the page's own thread is busy with it in a document of 50,000 paragraphs.
  */
 import path from 'node:path'
+import { crc32, deflateSync } from 'node:zlib'
 import { writeDocxParts } from './docx-files.mjs'
 
 const PAGE = '.paged-page:not([data-retiring])', SIZES = { A4: [11906, 16838], A5: [8391, 11906] }
 
+/** A picture file of that size in which no two dots are alike, so that it takes its time to be read. */
+function pictureFile(width, height) {
+  const lines = Buffer.alloc((width * 3 + 1) * height)
+  for (let i = 0, seed = 1; i < lines.length; i++) lines[i] = i % (width * 3 + 1) === 0 ? 0 : (seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 16
+  const part = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]), out = Buffer.alloc(body.length + 8)
+    out.writeUInt32BE(data.length, 0)
+    body.copy(out, 4)
+    out.writeUInt32BE(crc32(body), body.length + 4)
+    return out
+  }
+  const size = Buffer.alloc(13)
+  size.writeUInt32BE(width, 0)
+  size.writeUInt32BE(height, 4)
+  size.set([8, 2, 0, 0, 0], 8)
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part('IHDR', size), part('IDAT', deflateSync(lines)), part('IEND', Buffer.alloc(0))])
+}
+
 export async function runPagesReread({ page, check, waitFor, root, log }) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', main = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
   const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml'
-  const write = (file, { texts, size = 'A4', letters = 24, header = 'header one' }) => writeDocxParts(file, {
-    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="${type}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${type}.styles+xml"/><Override PartName="/word/header1.xml" ContentType="${type}.header+xml"/></Types>`,
+  const DRAWN = `<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="2857500" cy="1905000"/><wp:docPr id="1" name="p"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="p"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId3"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2857500" cy="1905000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+  const write = (file, { texts, size = 'A4', letters = 24, header = 'header one', picture = null }) => writeDocxParts(file, {
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="${type}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${type}.styles+xml"/><Override PartName="/word/header1.xml" ContentType="${type}.header+xml"/></Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
-    'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${rel}/header" Target="header1.xml"/></Relationships>`,
+    'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${rel}/header" Target="header1.xml"/>${picture ? `<Relationship Id="rId3" Type="${rel}/image" Target="media/picture.png"/>` : ''}</Relationships>`,
+    ...(picture && { 'word/media/picture.png': picture }),
     'word/styles.xml': `${head}<w:styles ${main}><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="${letters}"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>`,
     'word/header1.xml': `${head}<w:hdr ${main}><w:p><w:r><w:t>${header}</w:t></w:r></w:p></w:hdr>`,
-    'word/document.xml': `${head}<w:document ${main} xmlns:r="${rel}"><w:body>${texts.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('')}<w:sectPr><w:headerReference w:type="default" r:id="rId2"/><w:pgSz w:w="${SIZES[size][0]}" w:h="${SIZES[size][1]}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    'word/document.xml': `${head}<w:document ${main} xmlns:r="${rel}"><w:body>${picture ? DRAWN : ''}${texts.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('')}<w:sectPr><w:headerReference w:type="default" r:id="rId2"/><w:pgSz w:w="${SIZES[size][0]}" w:h="${SIZES[size][1]}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
   })
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const idle = () => waitFor('the edits made', async () => { const now = await state(); return now?.editorIdle === true && !now.editorPendingInputs && !now.unacknowledgedDraws }, 60_000)
@@ -54,9 +75,9 @@ export async function runPagesReread({ page, check, waitFor, root, log }) {
     }, was.texts[at])
     return file
   }
-  const seen = () => page.evaluate(() => { const { fewest, focusLost, before, busy, host, watch } = window.__seen; watch?.disconnect(); window.__seen = null; return { fewest, focusLost, before, after: window.__heightOf(), busy, isSameHost: host.isConnected && host === document.activeElement } })
-  function mustStay({ fewest, focusLost, isSameHost }) {
-    if (fewest === 0 || focusLost > 0 || !isSameHost) throw new Error(`the pages did not stay: ${JSON.stringify({ fewest, focusLost, isSameHost })}`)
+  const seen = () => page.evaluate(() => { const { fewest, focusLost, before, busy, host, watch } = window.__seen; watch?.disconnect(); window.__seen = null; return { fewest, focusLost, before, after: window.__heightOf(), busy, isBelowHost: host.isConnected && host === document.activeElement } })
+  function mustStay({ fewest, focusLost, isBelowHost }) {
+    if (fewest === 0 || focusLost > 0 || !isBelowHost) throw new Error(`the pages did not stay: ${JSON.stringify({ fewest, focusLost, isBelowHost })}`)
   }
   const LINES = Array.from({ length: 300 }, (_, i) => `line ${i} of it`)
 
@@ -116,6 +137,40 @@ export async function runPagesReread({ page, check, waitFor, root, log }) {
       if (saves.length !== before + 1) throw new Error(`kept ${saves.length - before} times`)
       return 'once each'
     } finally { page.off('request', note) }
+  }, 120_000)
+
+  for (const isPages of [true, false]) for (const isBelow of [false, true]) await check(`pages reread: the pictures shown stay on the screen, ${isPages ? 'Pages' : 'continuous'} view, ${isBelow ? 'a word changed below' : 'a paragraph put in above'}`, async () => {
+    const file = path.join(root, `reread-picture-${isPages}-${isBelow}.docx`), texts = LINES.slice(0, 40), picture = pictureFile(900, 600)
+    write(file, { texts, picture })
+    await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
+    await waitFor('the index', async () => (await state())?.isIndexComplete, 120_000)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+    await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
+    await page.evaluate((isPages) => window.__fastDocViewTest.setPagesView(isPages), isPages)
+    const rows = isPages ? `${PAGE} .paged-block` : '[data-index]'
+    await waitFor('the picture', () => page.evaluate((rows) => [...document.querySelectorAll(`${rows} img`)].some((one) => one.offsetParent && one.complete && one.naturalWidth > 0), rows), 30_000)
+    await page.locator(`${rows}:visible`, { hasText: 'line 1 of it' }).first().click({ position: { x: 3, y: 5 } })
+    await page.waitForTimeout(800)
+    await page.evaluate((rows) => {
+      const seen = window.__pictures = { frames: 0, missing: 0, sources: new Set() }
+      const look = () => {
+        if (window.__pictures !== seen) return
+        const shown = [...document.querySelectorAll(`${rows} img`)].filter((one) => one.offsetParent)
+        seen.frames++
+        if (!shown.some((one) => one.complete && one.naturalWidth > 0)) seen.missing++
+        for (const one of shown) seen.sources.add(one.src)
+        requestAnimationFrame(look)
+      }
+      look()
+    }, rows)
+    write(file, { texts: isBelow ? texts.map((text, i) => i === 3 ? 'another line' : text) : ['new one', ...texts], picture })
+    await page.keyboard.press('Q')      // (on Linux the edit finds the change)
+    await page.waitForTimeout(3_000)
+    await idle()
+    const { frames, missing, sources } = await page.evaluate(() => { const { frames, missing, sources } = window.__pictures; window.__pictures = null; return { frames, missing, sources: sources.size } })
+    if (sources < 2) throw new Error(`the file was not read again: one source in ${frames} frames`)
+    if (missing > 0) throw new Error(`missing in ${missing} of ${frames} frames`)
+    return `${frames} frames, ${sources} sources`
   }, 120_000)
 
   await check('pages reread: 50,000 paragraphs, one put in at the start, the reader in the middle: the page stays, its thread free', async () => {

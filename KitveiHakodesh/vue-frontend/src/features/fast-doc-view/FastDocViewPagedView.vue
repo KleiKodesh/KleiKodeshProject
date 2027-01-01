@@ -10,6 +10,7 @@ import PagedViewHost, { type PagedLayoutStore } from '@/components/pagedView/Pag
 import type { FastDocViewApi, FastDocViewBlock, FastDocViewNote, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { logged } from '@/utils/errorLog'
 import { FAST_DOC_VIEW_PICTURE_ATTRIBUTE } from './useFastDocViewPictures'
+import { pictureReady } from './fastDocViewPictureReady'
 import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { layoutTabs } from './fastDocViewTabs'
@@ -127,6 +128,11 @@ const pictureSourceOf = (id: string) => reopenOnFailure(async () => {
   return picture
 })
 
+/** While the file is read again the page shows its old pictures: a new one is ready before its page is drawn. At an opening none waits for it. */
+async function shownInPlace(source: string | null): Promise<string | null> {
+  if (source && readings > 0) await pictureReady(source)
+  return source
+}
 /** The HTML with every picture's source in it, loaded first: a page is measured with its pictures at their size. */
 async function withPictures(raw: string): Promise<string> {
   // the clean-text options and divine-name settings first, as in the continuous view (the page remounts this view when they change)
@@ -134,7 +140,7 @@ async function withPictures(raw: string): Promise<string> {
   if (!html.includes(FAST_DOC_VIEW_PICTURE_ATTRIBUTE)) return html
   const ids = [...html.matchAll(PICTURE_PATTERN)].map(match => decodeAttribute(match[1]!))
   for (const id of ids) {
-    if (!pictureSources.has(id)) pictureSources.set(id, pictureSourceOf(id).catch(() => null))
+    if (!pictureSources.has(id)) pictureSources.set(id, pictureSourceOf(id).then(shownInPlace).catch(() => null))
   }
   const sources = new Map<string, string | null>()
   for (const id of ids) sources.set(id, await pictureSources.get(id)!)

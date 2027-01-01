@@ -27,9 +27,8 @@ export function stepOverTableEdge(root: Element, node: Node, offset: number, for
   const paragraph = elementOfNode(node)?.closest(PARAGRAPH_SELECTOR), table = paragraph?.closest('table')
   if (!paragraph || !table || !root.contains(table) || domOffset(paragraph, node, offset) !== (forward ? domText(paragraph).length : 0)) return null
   const beside = paragraphBeyond(root, paragraph, forward)
-  // (none beside it in the block: the table stands first in the first cell)
-  const isOver = beside ? beside.closest('table') !== table : root.contains(table.parentElement!.closest('table'))
-  return isOver ? { paragraph: beside, isEnd: !forward } : null
+  // (none beside it in the block: out of the whole table, where the browser stops beside it when a table or an empty paragraph stands there)
+  return !beside || beside.closest('table') !== table ? { paragraph: beside, isEnd: !forward } : null
 }
 
 /** The paragraph whose start a caret beside a table in a cell counts as (domOffset: the first after the place). Null: the caret is not beside one. */
