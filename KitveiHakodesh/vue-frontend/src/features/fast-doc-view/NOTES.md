@@ -433,6 +433,8 @@ Where the change is above all those rows its place is not known: it is put right
 (`holdsReader`), also with the focus here, where VS Code's moves: our choice. The pages wait for the file's whole index. Only a document opened anew makes a new view (`documentsOpened`). Live: `pages-reread`, `file-changed-pages`.
 Once every page is laid out by the new file (`laidOutAnew`, PagedViewHost.vue) a page that only reads keeps its page breaks for the next opening, unless the text was changed elsewhere meanwhile, and the pictures of the
 file before are let go (`takeAnew`; they were kept till the view closed). A block that reads as before is drawn with the new file's pictures too. Tests: FastDocViewPagedView.readAgain.test.ts, live `pages-reread` ("only read").
+Pictures (both views): each has a new source after a reread, so every picture on the screen was missing for 1 or 2 frames (measured on the Linux rig, a picture of 900 x 600). The old one is shown till the new one is read and
+decoded (`pictureReady`; `outdated`, useFastDocViewPictures.ts); at an opening nothing waits for it. Live: `pages-reread` ("pictures shown"). By what the page's images say of themselves in each frame, not by pictures of the screen.
 
 ## The caret in an empty paragraph (2027-01-01)
 
@@ -449,6 +451,8 @@ line of its own until the answer, and Backspace right after it did not take it. 
 
 A table that stands first in the first cell has no text beside it in its block: the step back from its first letter goes to the text before the whole table (`stepOverTableEdge` gives no paragraph, `stepBeside`), and the
 step into it, where the browser stops before the whole table, goes to its first letter. Before, in the continuous view, Left did not move the caret there.
+The same step from an empty paragraph that stands first, a table behind it: Chromium stops before the whole table, and a letter went into the empty paragraph. So a step back from a table's first place, or on from its last, is
+always made here. Live: `nested-end` ("behind an empty paragraph").
 
 ## The caret beside a picture and the like (2026-12-28)
 
