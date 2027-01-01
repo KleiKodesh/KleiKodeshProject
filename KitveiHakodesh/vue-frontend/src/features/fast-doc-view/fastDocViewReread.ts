@@ -9,12 +9,12 @@ export interface RereadSplice { first: number; oldLast: number; newLast: number 
 export function spliceOfReread(rows: ReadonlyMap<number, string>, now: (block: number) => string | undefined, countBefore: number, count: number): RereadSplice | null {
   const added = count - countBefore
   if (added === 0) return null
-  const start = Math.min(...rows.keys()), end = Math.max(...rows.keys())
   if (rows.size === 0) return { first: 0, oldLast: countBefore - 1, newLast: count - 1 }
+  const start = Math.min(...rows.keys()), end = Math.max(...rows.keys())
   let from = start, to = end
   while (from <= end && rows.get(from) === now(from)) from++
   while (to >= from && rows.get(to) === now(to + added)) to--
-  // (nothing above the rows is known to have changed but what was taken out there)
+  // (above them, where is not known: right above, so that the pages are laid out from there on and not from the document's start)
   const first = Math.min(count, to < start && added < 0 ? start + added : from)
   const oldLast = Math.min(countBefore - 1, Math.max(to < start ? start - 1 : to, first - 1 - Math.min(added, 0)))
   return { first, oldLast, newLast: oldLast + added }

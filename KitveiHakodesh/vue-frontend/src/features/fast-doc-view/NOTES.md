@@ -409,6 +409,14 @@ Headers and footers (requirement for the Insert tab's header work): a page break
 after it, and each takes its header anew from its own number: odd / even, first page, page number, also when it is laid out only
 later. Different odd and even is a command (`w:evenAndOddHeaders`), together with `w:titlePg`, number starts and sections.
 
+## The Pages view while the file is read again (2027-01-01)
+
+The pages stay, with the focus, the caret, the zoom and the scroll place (until then the whole view was taken out and made anew: the focus fell to the page's body, and keys pressed till the new pages stood went nowhere, untold).
+VS Code: modelService.ts `updateModel` changes the one model by `_computeEdits`, the editor stays. Here (`reopenCopy`, useFastDocViewDocument.ts): `spliceOfReread` tells what was put in or taken out from the rows near the
+reader, the same from the start first, then from the end; the held blocks and the pages move by it, and all else is read again in place: the pages shown now, the others when shown or idle, so the work goes by the screen.
+Where the change is above all those rows its place is not known: it is put right above them. Sections, headers, notes and pictures are read again too (`readAgain`, FastDocViewPagedView.vue). The text read stays at its height
+(`holdsReader`), also with the focus here, where VS Code's moves: our choice. The pages wait for the file's whole index. Only a document opened anew makes a new view (`documentsOpened`). Live: `pages-reread`, `file-changed-pages`.
+
 ## The caret in an empty paragraph (2027-01-01)
 
 It is put in the paragraph itself (`placeCaret`, notebookDomText.ts), as a click puts it. A text node without a letter, alone in a `<p>`, makes Chromium's up and down go over that

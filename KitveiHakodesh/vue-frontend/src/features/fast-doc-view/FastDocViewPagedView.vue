@@ -371,9 +371,12 @@ function headersChanged(stories: readonly number[] | null, othersShown: boolean)
   }).catch(logged('FastDocViewPagedView: headers changed'))
 }
 
+/** The text read stays at its height while the pages above it are laid out anew, from a file read again till the next edit here. */
+let holdsReader = false
 /** The file was read again: its sections, headers, notes and pictures may be others. (Its blocks are told by themselves: blocksChanged, blocksRefetched.) */
 async function readAgain(): Promise<void> {
   isChanged = true
+  holdsReader = true
   for (const request of pictureSources.values()) oldPictures.push(request)
   pictureSources.clear()
   if (!source) return
@@ -408,7 +411,10 @@ defineExpose({
   /** Blocks [first, last] read again, the count unchanged: the shown pages laid out again now, the others when shown. */
   blocksRefetched: (first: number, last: number) => host.value?.blocksRefetched(first, last) ?? Promise.resolve(),
   /** The browser changed the drawn block `node` is in (typing): it is drawn anew with its page. */
-  typedInto: (node: Node) => host.value?.typedInto(node),
+  typedInto: (node: Node) => {
+    holdsReader = false
+    host.value?.typedInto(node)
+  },
   /** Blocks changed in place, the count kept ([first, last] pairs): only those laid out again, the shown pages now, the rest when idle. */
   blocksChangedInPlace: (pairs: readonly number[], reach: PagedEditReach) => {
     isChanged = true
@@ -446,6 +452,7 @@ defineExpose({
     :read-aloud-word="readAloudWord"
     :editable="editable"
     :is-edited-elsewhere="isEditedElsewhere"
+    :holds-reader="() => holdsReader"
     :page-filled="pageFilled"
     :before-page-filled="beforePageFilled"
     :row-drawn="rowDrawn"

@@ -669,6 +669,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (countBefore !== blockCount.value) summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     cache.markStaleWhere(() => true)      // walks the cache (bounded), not the document
     refetchVersion.value++
+    if (reopening) return      // (the file is being read again: the pages are told once it is there, with what was put in or taken out)
     // the count unchanged: only read again (the Pages view lays out a page when it is shown); else renumbered from 0
     if (countBefore === blockCount.value) blocksChanged(0, countBefore - 1, countBefore - 1, { refetchOnly: true })
     else blocksChanged(0, countBefore - 1, blockCount.value - 1)

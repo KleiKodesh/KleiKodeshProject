@@ -387,7 +387,7 @@ watch(() => `${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`, (
   initialPagedAnchor.value = null
 }, { flush: 'pre' })
 /** A file read again: the pages stay, their blocks are told as an edit's are, and what else they are laid out by is read again. */
-watch(fastDocument.openedTimes, () => { pagedView.value?.readAgain() })
+watch(fastDocument.openedTimes, () => { pagedView.value?.readAgain() }, { flush: 'sync' })      // (before its blocks are told: the text read is held from then on)
 /** The place last told by the Pages view shown. */
 let pagedAnchor: { block: number; offset: number; delta: number } | null = null
 /** The pages' exact reading position is the tab's (its block is the continuous view's too: that view opens there). */
