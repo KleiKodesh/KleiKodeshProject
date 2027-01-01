@@ -158,6 +158,7 @@ const fastDocument = useFastDocViewDocument({
   api: fastDocViewApi,
   // editing mode: the copy's owner brings a lost copy back; a block with typing not sent, or a format not in the file yet, keeps its drawing
   recoverCopy: props.editing ? (documentId) => props.editing!.recoverCopy(documentId) : undefined,
+  needsWholeIndex: () => pagesView.value && !!pagedView.value,
   readerBlock: () => (pagesView.value ? pagedView.value?.topBlock() : renderedRange.value.end) ?? 0,
   hostWindow: () => hostWindow,
   isBlockHeld: (index) => !!editor && (editor.isBlockHeld(index) || editor.isFormatAhead(index)),
@@ -385,12 +386,8 @@ watch(() => `${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`, (
   initialIndex.value = pagedView.value?.topBlock() ?? initialIndex.value
   initialPagedAnchor.value = null
 }, { flush: 'pre' })
-/** The file opened again remounts it too: at the very place it was. */
-watch(fastDocument.openedTimes, () => {
-  if (!pagesView.value || !pagedView.value || !pagedAnchor) return
-  initialIndex.value = pagedAnchor.block
-  initialPagedAnchor.value = pagedAnchor
-}, { flush: 'sync' })
+/** A file read again: the pages stay, their blocks are told as an edit's are, and what else they are laid out by is read again. */
+watch(fastDocument.openedTimes, () => { pagedView.value?.readAgain() })
 /** The place last told by the Pages view shown. */
 let pagedAnchor: { block: number; offset: number; delta: number } | null = null
 /** The pages' exact reading position is the tab's (its block is the continuous view's too: that view opens there). */
@@ -2827,7 +2824,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
         <FastDocViewPagedView
           v-else-if="pagesView && fastDocument.summary.value"
           ref="pagedView"
-          :key="`${fastDocument.openedTimes.value}|${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`"
+          :key="`${fastDocument.documentsOpened.value}|${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`"
           :api="fastDocViewApi"
           :read-blocks="fastDocument.readBlocks"
           :read-notes="fastNotes.readNotes"

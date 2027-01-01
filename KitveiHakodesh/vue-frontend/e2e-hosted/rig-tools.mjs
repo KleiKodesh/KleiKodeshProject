@@ -56,6 +56,7 @@ export const EDITOR_SCENARIOS = {
   'keys-in-turn-1': (tools) => runKeysInTurn({ ...tools, half: 0 }),
   'keys-in-turn-2': (tools) => runKeysInTurn({ ...tools, half: 1 }),
   'file-changed': runFileChanged,
+  'file-changed-pages': (tools) => runFileChanged({ ...tools, isPaged: true }),
   'select-all': runSelectAll,
   'beside-picture': runBesidePicture,
 }

@@ -101,6 +101,8 @@ const layoutStore: PagedLayoutStore | undefined = !props.editable && props.api.p
 
 // ── Pictures: the pages keep their HTML (measured once), so each picture keeps its source while the view is open ──
 const pictureSources = new Map<string, Promise<string | null>>()
+/** Those of a file read again since: shown till their blocks are drawn anew. */
+const oldPictures: Promise<string | null>[] = []
 const PICTURE_PATTERN = new RegExp(`${FAST_DOC_VIEW_PICTURE_ATTRIBUTE}="([^"]*)"`, 'g')
 const decodeAttribute = (value: string) => value.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 const encodeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
@@ -326,7 +328,7 @@ watch(() => [props.summary.knownBlockCount, props.summary.isIndexComplete] as co
 onBeforeUnmount(() => {
   if (editRefresh !== null) clearTimeout(editRefresh)
   // the pictures' object URLs end with the view
-  for (const request of pictureSources.values()) void request.then(url => { if (url?.startsWith('blob:')) URL.revokeObjectURL(url) })
+  for (const request of [...oldPictures, ...pictureSources.values()]) void request.then(url => { if (url?.startsWith('blob:')) URL.revokeObjectURL(url) })
   pictureSources.clear()
 })
 
@@ -369,7 +371,21 @@ function headersChanged(stories: readonly number[] | null, othersShown: boolean)
   }).catch(logged('FastDocViewPagedView: headers changed'))
 }
 
+/** The file was read again: its sections, headers, notes and pictures may be others. (Its blocks are told by themselves: blocksChanged, blocksRefetched.) */
+async function readAgain(): Promise<void> {
+  isChanged = true
+  for (const request of pictureSources.values()) oldPictures.push(request)
+  pictureSources.clear()
+  if (!source) return
+  await source.refresh(true)
+  void headersChanged(null, true)
+  await afterNotes(() => notesChanged('list'))
+  // (laid out before the new sections were known)
+  await host.value?.blocksRefetched(0, source.knownBlockCount() - 1)
+}
+
 defineExpose({
+  readAgain: () => { readAgain().catch(logged('FastDocViewPagedView: the file read again')) },
   /** The headers and footers changed, no block did: those whose text did (null: any may have), and whether the sections may show others. */
   headersChanged,
   /** Resolves once the headers and footers changed until now are drawn. */
