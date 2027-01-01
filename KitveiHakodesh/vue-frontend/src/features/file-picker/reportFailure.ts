@@ -3,5 +3,5 @@ import { showToast } from '@/composables/useToast'
 
 export function reportFailure(err: unknown) {
   console.error('[file explorer]', err)
-  showToast(t('fileExplorer.failed'), { variant: 'error', duration: 6000 })
+  showToast(t('filePicker.failed'), { variant: 'error', duration: 6000 })
 }

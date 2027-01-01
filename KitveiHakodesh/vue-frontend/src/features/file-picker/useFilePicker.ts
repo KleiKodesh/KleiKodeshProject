@@ -1,5 +1,5 @@
 import { computed, ref, shallowRef } from 'vue'
-import { explorerList, explorerNearest, explorerPlaces, withoutFolders, type ExplorerChanged, type ExplorerEntry, type ExplorerListing } from '@/webview-host/fileExplorerApi'
+import { explorerList, explorerNearest, explorerPlaces, withoutFolders, type ExplorerChanged, type ExplorerEntry, type ExplorerListing } from '@/webview-host/filePickerApi'
 import { crumbsOf, joinPath, normalizePath, parentOf, QUICK_ACCESS, samePath } from './explorerPaths'
 
 const SLOW_MS = 200
@@ -13,7 +13,7 @@ export type ExplorerItem = ExplorerEntry & { path: string }
  * Where the file explorer page stands: the folder, what is in it, and the way back and forward. '' is This PC (the drives).
  * One folder is read at a time; an answer for a folder the user has already left is dropped.
  */
-export function useFileExplorer(o: {
+export function useFilePicker(o: {
   savedPath: string
   /** Each folder the page lands on (not one that could not be read): saved, to come back to. */
   onPath: (path: string) => void

@@ -1,7 +1,7 @@
 import { computed, reactive, ref, shallowRef, watch, type Ref } from 'vue'
 import type { LocalFileSearchResult, LocalFileSearchSortOrder } from '@/features/local-file-search/useLocalFileSearch'
-import { explorerEntries } from '@/webview-host/fileExplorerApi'
-import type { ExplorerItem } from './useFileExplorer'
+import { explorerEntries } from '@/webview-host/filePickerApi'
+import type { ExplorerItem } from './useFilePicker'
 import type { SortColumn, SortKey } from './useExplorerItems'
 
 /** A file the search found, as an item of the list. */

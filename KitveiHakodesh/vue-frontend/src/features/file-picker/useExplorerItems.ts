@@ -1,9 +1,9 @@
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
-import type { FileExplorerView } from '@/stores/settingsStore'
-import type { ExplorerItem } from './useFileExplorer'
+import type { FilePickerView } from '@/stores/settingsStore'
+import type { ExplorerItem } from './useFilePicker'
 
 /** Windows' views, in its menu's order. */
-export const EXPLORER_VIEWS: FileExplorerView[] = ['extraLarge', 'large', 'medium', 'small', 'list', 'details', 'tiles', 'content']
+export const EXPLORER_VIEWS: FilePickerView[] = ['extraLarge', 'large', 'medium', 'small', 'list', 'details', 'tiles', 'content']
 
 export type SortColumn = 'name' | 'modified' | 'type' | 'size'
 /** Every order there is: Explorer's, and the file search's own two (best match, full path). */

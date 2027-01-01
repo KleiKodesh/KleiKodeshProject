@@ -45,7 +45,7 @@ function go() {
 }
 defineExpose({ edit })
 
-const nameOf = (path: string) => (path === QUICK_ACCESS ? t('fileExplorer.quickAccess') : path ? path.replace(/\\$/, '').split('\\').pop()! : t('fileExplorer.thisPc'))
+const nameOf = (path: string) => (path === QUICK_ACCESS ? t('filePicker.quickAccess') : path ? path.replace(/\\$/, '').split('\\').pop()! : t('filePicker.thisPc'))
 const menu = ref<InstanceType<typeof ContextMenu> | null>(null)
 const places = computed<ContextMenuItem[]>(() => props.history.map((path, index) => ({ type: 'checkbox' as const, label: `\u2068${nameOf(path)}\u2069`, title: path, checked: index === props.at, onChange: () => { menu.value?.hide(); emit('goTo', index) } })).reverse())
 function showPlaces(event: MouseEvent) {
@@ -56,10 +56,10 @@ function showPlaces(event: MouseEvent) {
 
 <template>
   <div class="address-row">
-    <button class="nav-btn" :disabled="!canBack" :title="$t('fileExplorer.back')" @click="emit('back')"><IconArrowRight20Regular class="dir-icon" /></button>
-    <button class="nav-btn" :disabled="!canForward" :title="$t('fileExplorer.forward')" @click="emit('forward')"><IconArrowLeft20Regular class="dir-icon" /></button>
-    <button class="nav-btn places" :disabled="history.length < 2" :title="$t('fileExplorer.dialog.recentPlaces')" @click="showPlaces"><IconChevronDown12Regular /></button>
-    <button class="nav-btn" :disabled="!canUp" :title="$t('fileExplorer.up')" @click="emit('up')"><IconArrowUp20Regular /></button>
+    <button class="nav-btn" :disabled="!canBack" :title="$t('filePicker.back')" @click="emit('back')"><IconArrowRight20Regular class="dir-icon" /></button>
+    <button class="nav-btn" :disabled="!canForward" :title="$t('filePicker.forward')" @click="emit('forward')"><IconArrowLeft20Regular class="dir-icon" /></button>
+    <button class="nav-btn places" :disabled="history.length < 2" :title="$t('filePicker.dialog.recentPlaces')" @click="showPlaces"><IconChevronDown12Regular /></button>
+    <button class="nav-btn" :disabled="!canUp" :title="$t('filePicker.up')" @click="emit('up')"><IconArrowUp20Regular /></button>
 
     <div class="address" :class="{ editing }" @click.self="edit">
       <input
@@ -70,15 +70,15 @@ function showPlaces(event: MouseEvent) {
         dir="ltr"
         spellcheck="false"
         autocomplete="off"
-        :aria-label="$t('fileExplorer.address')"
+        :aria-label="$t('filePicker.address')"
         @keydown.enter.prevent.stop="go"
         @keydown.esc.prevent.stop="leave"
         @keydown="explorerKey($event) || $event.stopPropagation()"
         @blur="leave"
       />
       <template v-else>
-        <button class="crumb pc" :title="$t('fileExplorer.thisPc')" @click="emit('open', '')">
-          <IconDesktop20Regular /><span v-if="!crumbs.length">{{ $t('fileExplorer.thisPc') }}</span>
+        <button class="crumb pc" :title="$t('filePicker.thisPc')" @click="emit('open', '')">
+          <IconDesktop20Regular /><span v-if="!crumbs.length">{{ $t('filePicker.thisPc') }}</span>
         </button>
         <div class="crumbs" @click.self="edit">
           <template v-for="crumb in crumbs" :key="crumb.path">
@@ -86,7 +86,7 @@ function showPlaces(event: MouseEvent) {
             <button class="crumb" :title="crumb.path" @click="emit('open', crumb.path)"><bdi>{{ crumb.name }}</bdi></button>
           </template>
         </div>
-        <button class="in-address" :title="$t('fileExplorer.refresh')" @click="emit('refresh')"><IconArrowClockwise20Regular /></button>
+        <button class="in-address" :title="$t('filePicker.refresh')" @click="emit('refresh')"><IconArrowClockwise20Regular /></button>
       </template>
     </div>
     <ContextMenu :within="within" ref="menu" :items="places" />

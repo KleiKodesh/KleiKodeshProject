@@ -1,5 +1,5 @@
 import { onBeforeUnmount } from 'vue'
-import { explorerWatchDrives } from '@/webview-host/fileExplorerApi'
+import { explorerWatchDrives } from '@/webview-host/filePickerApi'
 import { clearFileIcons } from './useFileIcons'
 
 const listeners = new Set<() => void>()

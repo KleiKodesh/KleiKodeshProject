@@ -1,5 +1,5 @@
 import { shallowRef, watch, type Ref } from 'vue'
-import { explorerList, explorerPlaces } from '@/webview-host/fileExplorerApi'
+import { explorerList, explorerPlaces } from '@/webview-host/filePickerApi'
 import { crumbsOf, joinPath, QUICK_ACCESS, samePath } from './explorerPaths'
 import { useQuickFolders, type QuickFolder as Folder } from './useQuickFolders'
 

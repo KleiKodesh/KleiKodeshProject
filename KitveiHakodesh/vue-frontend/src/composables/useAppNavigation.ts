@@ -1,6 +1,6 @@
-import { openFileRequest } from '@/features/file-explorer/openFileDialog'
+import { openFileRequest } from '@/features/file-picker/openFilePicker'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { useOpenFilePage } from '@/features/file-explorer/openFilePage'
+import { useOpenFilePage } from '@/features/file-picker/openFilePage'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { pickLocalFile, pickDbPath, getDbPathInfo } from '@/webview-host/bridge'
@@ -58,7 +58,7 @@ export function useAppNavigation() {
   async function handleFilePicker(newTab: boolean, initialDir = ''): Promise<void> {
     // The app's own dialog: dev only until the user says otherwise; else the Windows one.
     if (import.meta.env.DEV) {
-      if (settings.fileExplorerAsPage) showOpenFilePage(pane, initialDir || undefined, newTab)
+      if (settings.filePickerAsPage) showOpenFilePage(pane, initialDir || undefined, newTab)
       else openFileRequest.value = { pane, newTab, folder: initialDir, hostWindow }
       return
     }

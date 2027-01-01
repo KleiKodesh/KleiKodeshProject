@@ -5,7 +5,7 @@ import { IconChevronDown16Regular, IconChevronLeft16Regular, IconDesktop20Regula
 import { t } from '@/i18n'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import CopiedIcon from './CopiedIcon.vue'
-import FileExplorerIcon from './FileExplorerIcon.vue'
+import FilePickerIcon from './FilePickerIcon.vue'
 import { samePath } from './explorerPaths'
 import { useDriveWatch } from './useDriveWatch'
 import { useFolderTree, type TreeRow } from './useFolderTree'
@@ -27,7 +27,7 @@ function drop(row: TreeRow, event: DragEvent) {
   emit('dropOn', row.path, event)
 }
 
-const { rows, toggle, togglePin, start, above, readDrives } = useFolderTree(toRef(props, 'path'), t('fileExplorer.thisPc'), t('fileExplorer.quickAccess'))
+const { rows, toggle, togglePin, start, above, readDrives } = useFolderTree(toRef(props, 'path'), t('filePicker.thisPc'), t('filePicker.quickAccess'))
 onMounted(start)
 useDriveWatch(() => void readDrives())
 
@@ -107,7 +107,7 @@ const hasArrow = (row: TreeRow) => !isTop(row) && !row.empty
 </script>
 
 <template>
-  <div ref="tree" class="folder-tree" role="tree" tabindex="0" :aria-label="$t('fileExplorer.tree')" :aria-activedescendant="isKeyboard ? 'explorer-tree-focused' : undefined" @focus="isKeyboard = true; focusedKey = null" @blur="isKeyboard = false" @keydown="onKeydown">
+  <div ref="tree" class="folder-tree" role="tree" tabindex="0" :aria-label="$t('filePicker.tree')" :aria-activedescendant="isKeyboard ? 'explorer-tree-focused' : undefined" @focus="isKeyboard = true; focusedKey = null" @blur="isKeyboard = false" @keydown="onKeydown">
     <div v-if="sticky.length" class="sticky" data-testid="tree-sticky">
       <div
         v-for="row in sticky"
@@ -127,7 +127,7 @@ const hasArrow = (row: TreeRow) => !isTop(row) && !row.empty
           <CopiedIcon v-if="hasArrow(row)" :class="{ 'dir-icon': !row.expanded }" :icon="row.expanded ? IconChevronDown16Regular : IconChevronLeft16Regular" />
         </span>
         <IconDesktop20Regular v-if="row.kind === 'pc'" class="pc-icon" />
-        <FileExplorerIcon v-else :path="row.path" is-folder />
+        <FilePickerIcon v-else :path="row.path" is-folder />
         <bdi class="tree-name">{{ row.name }}</bdi>
       </div>
     </div>
@@ -156,9 +156,9 @@ const hasArrow = (row: TreeRow) => !isTop(row) && !row.empty
         </span>
         <IconDesktop20Regular v-if="rows[index]!.kind === 'pc'" class="pc-icon" />
         <IconStar20Regular v-else-if="rows[index]!.kind === 'home'" class="pc-icon" />
-        <FileExplorerIcon v-else :path="rows[index]!.path" is-folder />
+        <FilePickerIcon v-else :path="rows[index]!.path" is-folder />
         <bdi class="tree-name">{{ rows[index]!.name }}</bdi>
-        <button v-if="rows[index]!.kind === 'frequent'" tabindex="-1" class="pin" :class="{ pinned: rows[index]!.pinned }" :title="$t(rows[index]!.pinned ? 'fileExplorer.unpin' : 'fileExplorer.pin')" @click.stop="togglePin(rows[index]!.path)"><IconPin16Regular /></button>
+        <button v-if="rows[index]!.kind === 'frequent'" tabindex="-1" class="pin" :class="{ pinned: rows[index]!.pinned }" :title="$t(rows[index]!.pinned ? 'filePicker.unpin' : 'filePicker.pin')" @click.stop="togglePin(rows[index]!.path)"><IconPin16Regular /></button>
       </div>
       </template>
     </WindowedScroller>

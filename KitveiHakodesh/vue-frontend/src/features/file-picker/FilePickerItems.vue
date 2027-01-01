@@ -5,14 +5,14 @@ import { WindowedScroller, type WindowedScrollerApi } from 'vue-windowed-scrolle
 import { IconChevronDown16Regular, IconChevronUp16Regular } from '@iconify-prerendered/vue-fluent'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
-import { useSettingsStore, type FileExplorerView } from '@/stores/settingsStore'
+import { useSettingsStore, type FilePickerView } from '@/stores/settingsStore'
 import { t } from '@/i18n'
 import { formatHebrewDay } from '@/utils/hebrewDateTime'
 import { layOutColumns, moveEdge, type SideWidths } from './columnWidths'
 import { explorerKey } from './explorerKeys'
 import { sizeParts } from './fileTypes'
-import FileExplorerIcon from './FileExplorerIcon.vue'
-import type { ExplorerItem } from './useFileExplorer'
+import FilePickerIcon from './FilePickerIcon.vue'
+import type { ExplorerItem } from './useFilePicker'
 import type { SortColumn } from './useExplorerItems'
 import type { FoundList } from './useFoundItems'
 
@@ -26,7 +26,7 @@ const props = defineProps<{
   found?: FoundList
   /** The items one group after another (they add up to all): each starts a line of its own, under its heading if it has one. */
   groups?: { count: number; label?: string }[]
-  view: FileExplorerView
+  view: FilePickerView
   selected: ReadonlySet<string>
   active: number
   /** Paths (in small letters) that were cut: dim until they are pasted. */
@@ -53,15 +53,15 @@ const emit = defineEmits<{
   dropOn: [string, DragEvent]
 }>()
 
-const CELLS: Record<Exclude<FileExplorerView, 'details' | 'content'>, { width: number; icon: number }> = {
+const CELLS: Record<Exclude<FilePickerView, 'details' | 'content'>, { width: number; icon: number }> = {
   extraLarge: { width: 284, icon: 256 }, large: { width: 156, icon: 96 }, medium: { width: 112, icon: 48 }, small: { width: 240, icon: 16 }, list: { width: 240, icon: 16 }, tiles: { width: 250, icon: 48 },
 }
 const ROW_PX = 24, CONTENT_PX = 46
 /** The widths the reader gave the columns, in every list. */
-const { fileExplorerColumns } = storeToRefs(useSettingsStore())
+const { filePickerColumns } = storeToRefs(useSettingsStore())
 /** While an edge is dragged; kept when it is let go. */
 const moving = shallowRef<Partial<SideWidths> | null>(null)
-const draggedWidths = computed(() => moving.value ?? (Object.fromEntries(Object.entries(fileExplorerColumns.value).filter(([, width]) => Number.isFinite(width))) as Partial<SideWidths>))
+const draggedWidths = computed(() => moving.value ?? (Object.fromEntries(Object.entries(filePickerColumns.value).filter(([, width]) => Number.isFinite(width))) as Partial<SideWidths>))
 const box = ref<HTMLElement | null>(null)
 const hostWindow = useHostWindow()
 const { width, height } = useHostElementSize(box)
@@ -157,7 +157,7 @@ const numbers = [0, 1, 2].map((digits) => new Intl.NumberFormat(undefined, { min
 const dateOf = (item: ExplorerItem) => (item.modifiedMs ? dateText(item.modifiedMs) : '')
 function sizeOf(item: ExplorerItem) {
   const { value, unit, decimals } = sizeParts(item.size)
-  return t(`fileExplorer.${unit}`, { n: numbers[decimals]!.format(value) })
+  return t(`filePicker.${unit}`, { n: numbers[decimals]!.format(value) })
 }
 
 // ── The columns of the details view: as wide as what is in them, or as the reader dragged them ──
@@ -173,9 +173,9 @@ const fitting = computed<SideWidths>(() => {
   ruler.font = `12px ${box.value ? hostWindow.getComputedStyle(box.value).fontFamily : 'sans-serif'}`
   const widest = (texts: string[], most = Infinity) => Math.min(most, Math.ceil(Math.max(...texts.map((text) => ruler.measureText(text).width))) + CELL_PADDING)
   return {
-    modified: widest([t('fileExplorer.modified'), ...LONG_DATES.map(dateText)]),
-    type: widest([t('fileExplorer.type'), ...typeNames.value], 260),
-    size: widest([t('fileExplorer.size'), t('fileExplorer.mb', { n: numbers[1]!.format(88.8) }), t('fileExplorer.bytes', { n: 888 })]),
+    modified: widest([t('filePicker.modified'), ...LONG_DATES.map(dateText)]),
+    type: widest([t('filePicker.type'), ...typeNames.value], 260),
+    size: widest([t('filePicker.size'), t('filePicker.mb', { n: numbers[1]!.format(88.8) }), t('filePicker.bytes', { n: 888 })]),
   }
 })
 const detailsWidth = computed(() => rowsWidth.value || width.value)
@@ -195,13 +195,13 @@ function dragEdge(event: PointerEvent) {
 }
 function endEdge() {
   edge = null
-  if (moving.value) fileExplorerColumns.value = moving.value
+  if (moving.value) filePickerColumns.value = moving.value
   moving.value = null
 }
 /** A double click on an edge: the two columns beside it as wide as what is in them. */
 function fitEdge(column: SortColumn) {
   const next = shownColumns.value[shownColumns.value.indexOf(column) + 1]
-  fileExplorerColumns.value = Object.fromEntries(Object.entries(draggedWidths.value).filter(([one]) => one !== column && one !== next))
+  filePickerColumns.value = Object.fromEntries(Object.entries(draggedWidths.value).filter(([one]) => one !== column && one !== next))
 }
 
 defineExpose({
@@ -227,7 +227,7 @@ defineExpose({
   <div ref="box" class="items" :class="[view, { 'all-fit': allFit && !found, 'bar-unused': allFit && !!found, icons: ['extraLarge', 'large', 'medium'].includes(view) }]">
     <div v-if="view === 'details'" class="columns header" :style="{ ...columnsStyle, paddingInlineEnd: `${rowsWidth ? Math.max(0, width - rowsWidth) + 1 : 1}px` }">
       <button v-for="(column, i) in shownColumns" :key="column" class="heading" :class="column" :style="{ zIndex: shownColumns.length - i }" @click="emit('sort', column)">
-        <span>{{ $t(`fileExplorer.${column}`) }}</span>
+        <span>{{ $t(`filePicker.${column}`) }}</span>
         <component :is="descending ? IconChevronDown16Regular : IconChevronUp16Regular" v-if="sortBy === column" />
         <i v-if="i < shownColumns.length - 1" class="edge" @pointerdown.stop.prevent="startEdge(column, $event)" @pointermove="dragEdge" @pointerup="endEdge" @pointercancel="endEdge" @click.stop @dblclick.stop="fitEdge(column)" />
       </button>
@@ -259,7 +259,7 @@ defineExpose({
             @drop="drop(item, $event)"
           >
             <span class="name" :draggable="!cell && canDrag(item)">
-              <FileExplorerIcon :path="item.path" :is-folder="item.isFolder" :size="icon" />
+              <FilePickerIcon :path="item.path" :is-folder="item.isFolder" :size="icon" />
               <input
                 v-if="renaming === item.path"
                 :ref="setField"

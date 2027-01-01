@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
 const app = vi.hoisted(() => ({ frequent: [] as object[], own: [] as object[], drives: ['C', 'D'] }))
 const disk = vi.hoisted(() => ({ asked: [] as string[], folders: {} as Record<string, string[]> }))
-vi.mock('@/webview-host/fileExplorerApi', () => ({
+vi.mock('@/webview-host/filePickerApi', () => ({
   explorerPlaces: async () => [...app.own, ...app.drives.map((name) => ({ path: `${name[0]}:\\`, name, kind: 'drive' }))],
   explorerList: async (path: string) => {
     disk.asked.push(path)

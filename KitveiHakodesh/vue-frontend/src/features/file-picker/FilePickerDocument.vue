@@ -18,7 +18,7 @@ const doc = useFastDocViewDocument({ api: fastDocViewApi, hostWindow: () => host
 const { summary, openedTimes, error, isIndexComplete, indexBuildFailed } = doc
 const notes = useFastDocViewNotes({ api: fastDocViewApi, summary, openedTimes, reopenIfSourceChanged: doc.reopenIfSourceChanged })
 
-const scopeId = `file-explorer-preview-${useId()}`
+const scopeId = `file-picker-preview-${useId()}`
 useStyleTag(computed(() => {
   const css = summary.value?.stylesheet
   return css ? `@scope ([data-fast-doc-view-root="${scopeId}"]) {\n${withoutEmbeddedFonts(css)}\n}` : ''
@@ -32,7 +32,7 @@ onMounted(() => void doc.open(props.path).catch((err) => console.error('[file ex
 </script>
 
 <template>
-  <p v-if="error" class="none">{{ $t('fileExplorer.noPreview') }}</p>
+  <p v-if="error" class="none">{{ $t('filePicker.noPreview') }}</p>
   <LoadingAnimation v-else-if="!ready" />
   <FastDocViewPagedView
     v-else

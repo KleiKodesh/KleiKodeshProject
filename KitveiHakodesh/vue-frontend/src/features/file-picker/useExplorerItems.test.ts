@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { shallowRef } from 'vue'
 import { useExplorerArrange, useExplorerSelection } from './useExplorerItems'
-import type { ExplorerItem } from './useFileExplorer'
+import type { ExplorerItem } from './useFilePicker'
 
 const item = (name: string, o: Partial<ExplorerItem> = {}): ExplorerItem => ({ name, path: `D:\\${name}`, isFolder: false, size: 1, modifiedMs: 1, typeName: 'PDF', ...o })
 const list = () => shallowRef([item('dir', { isFolder: true, typeName: 'Folder' }), item('a', { size: 5 }), item('b', { size: 9, typeName: 'Word' }), item('c', { size: 5 })])

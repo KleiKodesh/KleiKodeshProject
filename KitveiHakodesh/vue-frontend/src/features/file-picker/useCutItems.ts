@@ -1,7 +1,7 @@
 import { shallowRef } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { explorerCutPaths } from '@/webview-host/fileExplorerApi'
+import { explorerCutPaths } from '@/webview-host/filePickerApi'
 
 /**
  * The cut files, which wait on the clipboard to be moved: shown dim, as in Windows. The clipboard itself is asked, not remembered here: it

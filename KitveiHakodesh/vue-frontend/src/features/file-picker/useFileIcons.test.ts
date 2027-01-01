@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 const windows = vi.hoisted(() => ({ calls: [] as string[], answer: async (_path: string): Promise<{ key: string; png: string | null }> => ({ key: 'k', png: 'AAAA' }) }))
-vi.mock('@/webview-host/fileExplorerApi', () => ({ explorerIcon: (path: string, _folder: boolean, pixels: number) => { windows.calls.push(`${path}@${pixels}`); return windows.answer(path) } }))
+vi.mock('@/webview-host/filePickerApi', () => ({ explorerIcon: (path: string, _folder: boolean, pixels: number) => { windows.calls.push(`${path}@${pixels}`); return windows.answer(path) } }))
 import { clearFileIcons, iconFor } from './useFileIcons'
 
 const settle = () => new Promise((done) => setTimeout(done))

@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { explorerIcon } from '@/webview-host/fileExplorerApi'
+import { explorerIcon } from '@/webview-host/filePickerApi'
 import { documentIcon, iconKeyForFileName, type DocumentIcon } from '@/utils/documentIcons'
 
 /**

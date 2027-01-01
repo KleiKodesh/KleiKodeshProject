@@ -3,7 +3,7 @@ import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { IconDesktop20Regular, IconChevronLeft16Regular, IconDismiss16Regular, IconSearch20Regular } from '@iconify-prerendered/vue-fluent'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import TopSearchBar from '@/components/TopSearchBar.vue'
-import { explorerList, explorerPlaces } from '@/webview-host/fileExplorerApi'
+import { explorerList, explorerPlaces } from '@/webview-host/filePickerApi'
 import { joinPath, samePath } from './explorerPaths'
 import { reportFailure } from './reportFailure'
 
@@ -61,11 +61,11 @@ async function showInside(folder: string, next: string, event: MouseEvent) {
 <template>
   <TopSearchBar gap="4px">
     <template #left>
-      <button class="pill-btn" data-testid="panel-home" :title="$t('fileExplorer.thisPc')" @mousedown.prevent @click="emit('open', '')"><IconDesktop20Regular /></button>
+      <button class="pill-btn" data-testid="panel-home" :title="$t('filePicker.thisPc')" @mousedown.prevent @click="emit('open', '')"><IconDesktop20Regular /></button>
     </template>
     <div class="middle" :class="{ 'is-hidden': !showSearch }">
-      <input ref="field" v-model="query" type="text" :placeholder="$t('fileExplorer.search')" :aria-label="$t('fileExplorer.search')" spellcheck="false" autocomplete="off" @keydown="onKeydown" @blur="onBlur" />
-      <button v-if="query" class="pill-btn" :title="$t('fileExplorer.clearSearch')" @mousedown.prevent @click="query = ''"><IconDismiss16Regular /></button>
+      <input ref="field" v-model="query" type="text" :placeholder="$t('filePicker.search')" :aria-label="$t('filePicker.search')" spellcheck="false" autocomplete="off" @keydown="onKeydown" @blur="onBlur" />
+      <button v-if="query" class="pill-btn" :title="$t('filePicker.clearSearch')" @mousedown.prevent @click="query = ''"><IconDismiss16Regular /></button>
       <IconSearch20Regular v-else class="search-icon" />
     </div>
     <div v-show="!showSearch" class="middle path" data-testid="panel-path" @mousedown.prevent @click="openSearch">
@@ -74,7 +74,7 @@ async function showInside(folder: string, next: string, event: MouseEvent) {
           <button class="chevron" :title="$t('bookCatalog.breadcrumb.showFolders')" @click.stop="showInside(crumbs[i - 1]?.path ?? '', crumb.path, $event)"><IconChevronLeft16Regular class="dir-icon" /></button>
           <button class="crumb" :class="{ active: i === crumbs.length - 1 }" :title="crumb.path" @click.stop="emit('open', crumb.path)"><bdi>{{ crumb.name }}</bdi></button>
         </template>
-        <span v-if="!crumbs.length" class="crumb active">{{ $t('fileExplorer.thisPc') }}</span>
+        <span v-if="!crumbs.length" class="crumb active">{{ $t('filePicker.thisPc') }}</span>
       </nav>
       <IconSearch20Regular class="search-icon" />
     </div>

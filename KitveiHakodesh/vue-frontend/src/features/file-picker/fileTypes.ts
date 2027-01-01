@@ -1,4 +1,4 @@
-import type { ExplorerItem } from './useFileExplorer'
+import type { ExplorerItem } from './useFilePicker'
 
 /** The file types the open-file dialog offers, as in the Windows dialog it replaces (LocalFileHandler.HandlePickFile), one kind at a time too. */
 export const FILE_KINDS = {

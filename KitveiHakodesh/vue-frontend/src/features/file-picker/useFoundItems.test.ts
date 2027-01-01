@@ -5,7 +5,7 @@ import type { LocalFileSearchResult, LocalFileSearchSortOrder } from '@/features
 const asked: string[][] = []
 /** Paths that are not on the disk. */
 const missing = new Set<string>()
-vi.mock('@/webview-host/fileExplorerApi', () => ({
+vi.mock('@/webview-host/filePickerApi', () => ({
   explorerEntries: async (_folder: string, paths: string[]) => {
     asked.push(paths)
     return paths.map((name) => ({ name, entry: missing.has(name) ? null : { name: name.split('\\').pop()!, isFolder: false, size: 7, modifiedMs: 1, typeName: 'Text' } }))

@@ -11,7 +11,7 @@ export interface OpenFileRequest {
   hostWindow: Window
 }
 
-/** The open-file dialog asked for: one at a time, as Windows' own. AppShell draws it (FileExplorerDialog.vue). */
+/** The open-file dialog asked for: one at a time, as Windows' own. AppShell draws it (FilePicker.vue). */
 export const openFileRequest = shallowRef<OpenFileRequest | null>(null)
 
 /** The open-file page asked for, perhaps while it is on screen already: its search field takes the focus. `tabId` undefined = the side panel's. */

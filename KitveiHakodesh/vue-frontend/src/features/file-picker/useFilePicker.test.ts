@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const disk = vi.hoisted(() => ({ folders: {} as Record<string, string[]>, held: {} as Record<string, () => void>, hold: new Set<string>(), nearest: undefined as string | undefined }))
-vi.mock('@/webview-host/fileExplorerApi', () => ({
+vi.mock('@/webview-host/filePickerApi', () => ({
   explorerList: async (path: string) => {
     if (disk.hold.has(path)) await new Promise<void>((done) => (disk.held[path] = done))
     const names = disk.folders[path]
@@ -11,18 +11,18 @@ vi.mock('@/webview-host/fileExplorerApi', () => ({
   explorerPlaces: async () => [{ path: 'C:\\Docs', name: 'Docs', kind: 'folder' }, { path: 'D:\\', name: 'Data (D:)', kind: 'drive' }],
   explorerNearest: async (path: string) => disk.nearest ?? path,
 }))
-import { useFileExplorer } from './useFileExplorer'
+import { useFilePicker } from './useFilePicker'
 import { crumbsOf, normalizePath, parentOf } from './explorerPaths'
 
 const landed: string[] = []
-const explorer = (savedPath = '') => useFileExplorer({ savedPath, onPath: (path) => landed.push(path) })
+const explorer = (savedPath = '') => useFilePicker({ savedPath, onPath: (path) => landed.push(path) })
 beforeEach(() => {
   landed.length = 0
   disk.hold.clear(); disk.held = {}; disk.nearest = undefined
   disk.folders = { 'D:\\': ['A', 'B'], 'D:\\A': ['in A'], 'D:\\B': ['in B'], 'D:\\A\\in A': [] }
 })
 
-describe('useFileExplorer', () => {
+describe('useFilePicker', () => {
   it('a late answer for an earlier folder is dropped', async () => {
     const e = explorer()
     disk.hold.add('D:\\A')

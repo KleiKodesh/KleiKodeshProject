@@ -5,7 +5,7 @@ import { t } from '@/i18n'
 import { useNavSidePanel } from '@/layout/useNavSidePanel'
 import { navSidePanelTab } from '@/stores/navSidePanelTabs'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { openFilePageAsked } from './openFileDialog'
+import { openFilePageAsked } from './openFilePicker'
 
 /** Shows the open-file page: in the rail's side panel while that is on screen, else in a tab. `folder` undefined = where it was last. */
 export function useOpenFilePage() {
@@ -18,7 +18,7 @@ export function useOpenFilePage() {
       if (folder !== undefined) navSidePanelTab(windowKey, '/file-explorer').explorerPath = folder
       openFilePageAsked.value = { hostWindow }
     } else {
-      pane.openOrUpdateActiveTab({ route: '/file-explorer', title: t('stores.tabTitle.fileExplorer'), explorerPath: folder }, newTab)
+      pane.openOrUpdateActiveTab({ route: '/file-explorer', title: t('stores.tabTitle.filePicker'), explorerPath: folder }, newTab)
       openFilePageAsked.value = { hostWindow, tabId: pane.activeTabId }
     }
   }

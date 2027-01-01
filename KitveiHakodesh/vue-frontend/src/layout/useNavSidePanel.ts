@@ -54,7 +54,7 @@ export function useNavSidePanel() {
   // A stored route that is no longer a panel page (renamed, removed) falls back to the default.
   const route = computed<TabRoute>(() => {
     const stored = settings.navSidePanelRoute as TabRoute
-    if (stored === '/file-explorer' && !settings.fileExplorerAsPage) return routeBeforeFiles
+    if (stored === '/file-explorer' && !settings.filePickerAsPage) return routeBeforeFiles
     return Object.values(NAV_SIDE_PANEL_ROUTES).includes(stored) ? stored : DEFAULT_ROUTE
   })
 
@@ -69,7 +69,7 @@ export function useNavSidePanel() {
   /** Shows `label` in the panel if the panel is open and the label is a page. Returns whether it did. */
   function tryShow(label: string): boolean {
     const target = routeOf(label)
-    if (!isOpen.value || !target || (target === '/file-explorer' && !settings.fileExplorerAsPage)) return false
+    if (!isOpen.value || !target || (target === '/file-explorer' && !settings.filePickerAsPage)) return false
     if (target === '/file-explorer' && route.value !== target) routeBeforeFiles = route.value
     settings.navSidePanelRoute = target
     return true

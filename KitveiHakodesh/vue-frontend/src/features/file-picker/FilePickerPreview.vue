@@ -4,8 +4,8 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { opensInFastDocView } from '@/utils/fastDocViewFiles'
 import { isWithdrawn, pageImageWidth, pdfPageImage } from '@/features/user-space/pdfPageImages'
-import FileExplorerDocument from './FileExplorerDocument.vue'
-import type { ExplorerItem } from './useFileExplorer'
+import FilePickerDocument from './FilePickerDocument.vue'
+import type { ExplorerItem } from './useFilePicker'
 
 /** Explorer's preview pane: a PDF's first page, or a document's pages (FastDocView). */
 const props = defineProps<{ item: ExplorerItem | null }>()
@@ -35,10 +35,10 @@ watch(() => props.item, async (item, _before, onCleanup) => {
 
 <template>
   <div class="preview" :class="{ pages: documentPath }" data-testid="explorer-preview">
-    <FileExplorerDocument v-if="documentPath" :key="documentPath" :path="documentPath" />
+    <FilePickerDocument v-if="documentPath" :key="documentPath" :path="documentPath" />
     <LoadingAnimation v-else-if="loading" />
     <img v-else-if="picture" class="page" :src="picture" alt="" />
-    <p v-else class="none">{{ item ? $t('fileExplorer.noPreview') : $t('fileExplorer.choosePreview') }}</p>
+    <p v-else class="none">{{ item ? $t('filePicker.noPreview') : $t('filePicker.choosePreview') }}</p>
   </div>
 </template>
 

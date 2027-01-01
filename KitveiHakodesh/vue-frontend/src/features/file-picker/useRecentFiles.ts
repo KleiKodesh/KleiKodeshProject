@@ -1,7 +1,7 @@
 import { computed, shallowRef, watch } from 'vue'
 import { useTabStore } from '@/stores/tabStore'
-import { explorerEntries } from '@/webview-host/fileExplorerApi'
-import type { ExplorerItem } from './useFileExplorer'
+import { explorerEntries } from '@/webview-host/filePickerApi'
+import type { ExplorerItem } from './useFilePicker'
 
 /** As many as Windows' Home shows. */
 const SHOWN = 20

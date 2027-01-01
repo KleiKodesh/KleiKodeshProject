@@ -19,27 +19,27 @@ import { showToast } from '@/composables/useToast'
 import { useLocalFileSearch, type LocalFileSearchResult, type LocalFileSearchSortOrder } from '@/features/local-file-search/useLocalFileSearch'
 import { t } from '@/i18n'
 import { peekFrequentFolders, useFrequentFoldersStore } from '@/stores/frequentFoldersStore'
-import { useSettingsStore, type FileExplorerView } from '@/stores/settingsStore'
+import { useSettingsStore, type FilePickerView } from '@/stores/settingsStore'
 import { useTabStore } from '@/stores/tabStore'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { fileSystemSearchWarmup, revealFileInFolder } from '@/webview-host/bridge'
-import { explorerDelete, explorerEntries, explorerHoldsOther, explorerNewFolder, explorerPlaces, explorerPaste, explorerRename, explorerTransfer, explorerUndo, explorerVerb } from '@/webview-host/fileExplorerApi'
-import FileExplorerAddressBar from './FileExplorerAddressBar.vue'
-import FileExplorerItems from './FileExplorerItems.vue'
-import FileExplorerPanelBar from './FileExplorerPanelBar.vue'
-import FileExplorerTree from './FileExplorerTree.vue'
+import { explorerDelete, explorerEntries, explorerHoldsOther, explorerNewFolder, explorerPlaces, explorerPaste, explorerRename, explorerTransfer, explorerUndo, explorerVerb } from '@/webview-host/filePickerApi'
+import FilePickerAddressBar from './FilePickerAddressBar.vue'
+import FilePickerItems from './FilePickerItems.vue'
+import FilePickerPanelBar from './FilePickerPanelBar.vue'
+import FilePickerTree from './FilePickerTree.vue'
 import { startExplorerDrag, takeExplorerDrag } from './explorerDrag'
 import { crumbsOf, joinPath, normalizePath, parentOf, QUICK_ACCESS, samePath, THIS_PC } from './explorerPaths'
 import { FILE_KINDS, isOfKind, patternsOf, type FileKind } from './fileTypes'
 import { wantsNewTab } from '@/composables/useOpenInNewTab'
 import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import { useOpenFilePage } from './openFilePage'
-import { openFilePageAsked, openFileRequest, type OpenFileRequest } from './openFileDialog'
+import { openFilePageAsked, openFileRequest, type OpenFileRequest } from './openFilePicker'
 import { useCutItems } from './useCutItems'
 import { explorerKey } from './explorerKeys'
 import { reportFailure } from './reportFailure'
 import { EXPLORER_VIEWS, SORT_KEYS, type FolderSortKey, type SortKey, useExplorerArrange, useExplorerSelection } from './useExplorerItems'
-import { useFileExplorer, type ExplorerItem } from './useFileExplorer'
+import { useFilePicker, type ExplorerItem } from './useFilePicker'
 import { clearFileIcons } from './useFileIcons'
 import { useRecentFiles } from './useRecentFiles'
 import { useQuickFolders } from './useQuickFolders'
@@ -55,20 +55,20 @@ const props = defineProps<{ request: OpenFileRequest; /** Drawn in its tab, with
 const emit = defineEmits<{ close: [] }>()
 
 // The document viewer comes with it: loaded only once a preview is shown.
-const FileExplorerPreview = defineAsyncComponent(() => import('./FileExplorerPreview.vue'))
+const FilePickerPreview = defineAsyncComponent(() => import('./FilePickerPreview.vue'))
 
 const hostWindow = useHostWindow()
 /** Drawn in the rail's side panel: narrow, so without the tree, the preview and the name field. */
 const inPanel = useIsInNavSidePanel()
 const showOpenFilePage = useOpenFilePage()
-const { fileExplorerLastPath, fileExplorerTreeWidth, fileExplorerTreeOpen, fileExplorerView, fileExplorerPreviewOpen, fileExplorerAsPage, fileExplorerPlace, fileExplorerSort, fileExplorerSearchFolder } = storeToRefs(useSettingsStore())
+const { filePickerLastPath, filePickerTreeWidth, filePickerTreeOpen, filePickerView, filePickerPreviewOpen, filePickerAsPage, filePickerPlace, filePickerSort, filePickerSearchFolder } = storeToRefs(useSettingsStore())
 
 const tabStore = useTabStore()
 const tabId = props.request.pane.activeTabId
-const explorer = useFileExplorer({
-  savedPath: props.request.folder || fileExplorerLastPath.value,
+const explorer = useFilePicker({
+  savedPath: props.request.folder || filePickerLastPath.value,
   onPath: (folder) => {
-    fileExplorerLastPath.value = folder
+    filePickerLastPath.value = folder
     if (props.page) tabStore.updateTab(tabId, { explorerPath: folder })
   },
 })
@@ -76,7 +76,7 @@ const { path, entries, loading, error, crumbs, canBack, canForward, canUp, histo
 
 const kind = ref<FileKind>('all')
 const ofKind = computed(() => (kind.value === 'all' ? entries.value : entries.value.filter((item) => isOfKind(item, kind.value))))
-const { sortBy, descending, shown: arranged, sort } = useExplorerArrange(ofKind, fileExplorerSort)
+const { sortBy, descending, shown: arranged, sort } = useExplorerArrange(ofKind, filePickerSort)
 // ── Quick access: a page of its own (QUICK_ACCESS); in the side panel, which has no tree, under the drives too ──
 const { own: ownFolders, frequent, read: readFrequent } = useQuickFolders()
 const { files: recentFiles, paths: recentPaths, read: readRecent, readWhile } = useRecentFiles()
@@ -94,7 +94,7 @@ const quick = computed<ExplorerItem[]>(() => (showsQuick.value ? [...ownFolders.
   .map(({ name, path }) => ({ name, path, isFolder: true, size: 0, modifiedMs: 0, typeName: '' })))
 const recent = computed(() => (showsQuick.value ? recentFiles.value.filter((item) => isOfKind(item, kind.value)) : []))
 const shown = computed(() => (showsQuick.value ? [...arranged.value, ...quick.value, ...recent.value] : arranged.value))
-const groups = computed(() => (showsQuick.value ? [{ count: arranged.value.length }, { count: quick.value.length, label: isQuickPage.value ? undefined : t('fileExplorer.quickAccess') }, { count: recent.value.length, label: t('fileExplorer.dialog.recentFiles') }].filter((group) => group.count) : undefined))
+const groups = computed(() => (showsQuick.value ? [{ count: arranged.value.length }, { count: quick.value.length, label: isQuickPage.value ? undefined : t('filePicker.quickAccess') }, { count: recent.value.length, label: t('filePicker.dialog.recentFiles') }].filter((group) => group.count) : undefined))
 const selection = useExplorerSelection(shown)
 const { selected, selectedItems, active } = selection
 
@@ -105,7 +105,7 @@ const renaming = ref<string | null>(null)
 const query = ref('')
 const searching = computed(() => !!query.value.trim())
 const searchOrder = ref<LocalFileSearchSortOrder>('relevance')
-const { results, rowsVersion, loadRow, searching: searchBusy, showLoadingAnimation, indexBuilding, errorMessage } = useLocalFileSearch(query, searchOrder, () => (kind.value === 'all' ? undefined : FILE_KINDS[kind.value]), () => (fileExplorerSearchFolder.value && folderPath.value) || undefined)
+const { results, rowsVersion, loadRow, searching: searchBusy, showLoadingAnimation, indexBuilding, errorMessage } = useLocalFileSearch(query, searchOrder, () => (kind.value === 'all' ? undefined : FILE_KINDS[kind.value]), () => (filePickerSearchFolder.value && folderPath.value) || undefined)
 const found = useFoundItems(results, rowsVersion, loadRow, searchOrder)
 watch(searching, () => { selection.none(); found.choose(-1) })
 watch(() => found.listNumber, () => { renaming.value = null })
@@ -124,7 +124,7 @@ watch(() => props.page && props.request.pane.activeTabId === tabId && props.requ
 /** From a dialog to a page of the tab and back; kept for the next time. */
 function switchPlace() {
   const { pane, newTab } = props.request, folder = path.value
-  fileExplorerAsPage.value = !props.page
+  filePickerAsPage.value = !props.page
   if (!props.page) {
     emit('close')
     showOpenFilePage(pane, folder, newTab)
@@ -145,7 +145,7 @@ const root = ref<HTMLElement | null>(null)
 const nameField = ref<HTMLInputElement | null>(null)
 /** The field itself, or in the side panel the bar that holds it. */
 const searchField = ref<{ focus: () => void; openSearch?: () => void; showPath?: () => void } | null>(null)
-const list = ref<InstanceType<typeof FileExplorerItems> | null>(null)
+const list = ref<InstanceType<typeof FilePickerItems> | null>(null)
 const focusedBefore = hostWindow.document.activeElement as HTMLElement | null
 function toSearch() {
   if (searchField.value?.openSearch) searchField.value.openSearch()
@@ -158,7 +158,7 @@ watch(openFilePageAsked, (asked) => { if (props.page && asked?.hostWindow === ho
 // The side panel's bar opens as the search field, and shows the path from the first folder gone to.
 watch(path, () => { if (started) searchField.value?.showPath?.() }, { flush: 'post' })
 onBeforeUnmount(() => { if (!props.page && focusedBefore?.isConnected) focusedBefore.focus({ preventScroll: true }) })
-const addressBar = ref<InstanceType<typeof FileExplorerAddressBar> | null>(null)
+const addressBar = ref<InstanceType<typeof FilePickerAddressBar> | null>(null)
 /** In the side panel the field keeps the focus, as in the catalog: it hands the list's keys on. */
 const focusList = () => (inPanel ? searchField.value?.focus() : root.value?.focus({ preventScroll: true }))
 /** A field was left: to the list, unless it was left for another field. */
@@ -266,7 +266,7 @@ const isFullPath = (text: string) => /^([a-z]:\\|\\\\)/i.test(text)
 async function openAddress(typedPath: string) {
   const text = normalizePath(typedPath)
   const full = isFullPath(text) ? text : folderPath.value && text ? joinPath(folderPath.value, text.replace(/^\\+/, '')) : ''
-  if (!full) { problem.value = t('fileExplorer.dialog.notFound', { name: text }); return }
+  if (!full) { problem.value = t('filePicker.dialog.notFound', { name: text }); return }
   try {
     const file = parentOf(full) ? (await explorerEntries('', [full]))[0]?.entry : null
     if (!isOpen) return
@@ -293,7 +293,7 @@ async function openChosen(newTab = false) {
     // Closed meanwhile: nothing opens any more.
     if (!isOpen) return
     const entry = found.find((one) => one.entry)?.entry
-    if (!entry) problem.value = t(found[0]?.isOther ? 'fileExplorer.dialog.notSupported' : 'fileExplorer.dialog.notFound', { name: fileName.value.trim() })
+    if (!entry) problem.value = t(found[0]?.isOther ? 'filePicker.dialog.notSupported' : 'filePicker.dialog.notFound', { name: fileName.value.trim() })
     else {
       if (entry.isFolder) fileName.value = ''
       openItem({ ...entry, path: joinPath(folder, entry.name) }, newTab)
@@ -315,7 +315,7 @@ const deleting = shallowRef<(() => void) | null>(null)
 const { cut, readCut } = useCutItems()
 async function verb(name: string, folder: string, paths: string[]) {
   try {
-    if (!(await explorerVerb(folder || THIS_PC, paths, name))) showToast(t('fileExplorer.notOffered'))
+    if (!(await explorerVerb(folder || THIS_PC, paths, name))) showToast(t('filePicker.notOffered'))
     else if (name === 'cut' || name === 'copy') await readCut()
   } catch (err) { reportFailure(err) }
 }
@@ -348,7 +348,7 @@ function confirmDelete() {
 }
 async function paste() {
   try {
-    if ((await explorerPaste(path.value)) === 'nothing') showToast(t('fileExplorer.nothingToPaste'))
+    if ((await explorerPaste(path.value)) === 'nothing') showToast(t('filePicker.nothingToPaste'))
     else await refresh()
   } catch (err) { reportFailure(err) }
   void readCut()
@@ -357,7 +357,7 @@ async function undo(redo = false, sure = false) {
   try {
     const left = await explorerUndo(redo, sure)
     if (left === 'holdsOther') { deleting.value = () => void undo(redo, true); return }
-    if (left === 'nothing' || left === 'cannot') showToast(t(`fileExplorer.${left === 'cannot' ? 'cannotUndo' : redo ? 'nothingToRedo' : 'nothingToUndo'}`))
+    if (left === 'nothing' || left === 'cannot') showToast(t(`filePicker.${left === 'cannot' ? 'cannotUndo' : redo ? 'nothingToRedo' : 'nothingToUndo'}`))
     else await Promise.all([refresh(), found.recheck()])
   } catch (err) { reportFailure(err) }
 }
@@ -376,7 +376,7 @@ function endRename() {
 async function newFolder() {
   const folder = path.value
   try {
-    const made = await explorerNewFolder(folder, t('fileExplorer.newFolderName'))
+    const made = await explorerNewFolder(folder, t('filePicker.newFolderName'))
     if (!made || path.value !== folder) return
     await reread(folder, [nameOf(made)])
     const index = shown.value.findIndex((item) => samePath(item.path, made))
@@ -404,22 +404,22 @@ function openBelow(event: MouseEvent, items: ContextMenuItem[], of = event.curre
 function commands(layout: ContextMenuItem[] = []): ContextMenuItem[] {
   const item = chosen.value, movable = !!item && canChange(item)
   return [
-    { label: t('fileExplorer.cut'), icon: IconCut20Regular, disabled: !movable, action: () => void verb('cut', parentOf(item!.path), [item!.path]) },
-    { label: t('fileExplorer.copy'), icon: IconCopy20Regular, disabled: !item, action: () => void verb('copy', parentOf(item!.path), [item!.path]) },
-    { label: t('fileExplorer.paste'), icon: IconClipboardPaste20Regular, disabled: !inFolder.value, action: () => void paste() },
-    { label: t('fileExplorer.undo'), icon: IconArrowUndo20Regular, action: () => void undo() },
-    { label: t('fileExplorer.redo'), icon: IconArrowRedo20Regular, action: () => void undo(true) },
+    { label: t('filePicker.cut'), icon: IconCut20Regular, disabled: !movable, action: () => void verb('cut', parentOf(item!.path), [item!.path]) },
+    { label: t('filePicker.copy'), icon: IconCopy20Regular, disabled: !item, action: () => void verb('copy', parentOf(item!.path), [item!.path]) },
+    { label: t('filePicker.paste'), icon: IconClipboardPaste20Regular, disabled: !inFolder.value, action: () => void paste() },
+    { label: t('filePicker.undo'), icon: IconArrowUndo20Regular, action: () => void undo() },
+    { label: t('filePicker.redo'), icon: IconArrowRedo20Regular, action: () => void undo(true) },
     { type: 'separator' },
     ...layout,
-    { label: t('fileExplorer.delete'), icon: IconDelete20Regular, disabled: !movable, action: () => void askDelete(item!) },
-    { label: t('fileExplorer.rename'), icon: IconRename20Regular, disabled: !movable, action: () => { renaming.value = item!.path } },
-    { label: t('fileExplorer.properties'), icon: IconInfo20Regular, disabled: !item && !inFolder.value, action: properties },
+    { label: t('filePicker.delete'), icon: IconDelete20Regular, disabled: !movable, action: () => void askDelete(item!) },
+    { label: t('filePicker.rename'), icon: IconRename20Regular, disabled: !movable, action: () => { renaming.value = item!.path } },
+    { label: t('filePicker.properties'), icon: IconInfo20Regular, disabled: !item && !inFolder.value, action: properties },
   ]
 }
 const organizeMenu = (event: MouseEvent) => openBelow(event, commands(inPanel ? [] : [
-  { type: 'submenu', label: t('fileExplorer.dialog.layout'), items: [
-    { type: 'checkbox', label: t('fileExplorer.tree'), checked: fileExplorerTreeOpen.value, onChange: () => { fileExplorerTreeOpen.value = !fileExplorerTreeOpen.value } },
-    { type: 'checkbox', label: t('fileExplorer.preview'), checked: fileExplorerPreviewOpen.value, onChange: () => { fileExplorerPreviewOpen.value = !fileExplorerPreviewOpen.value } },
+  { type: 'submenu', label: t('filePicker.dialog.layout'), items: [
+    { type: 'checkbox', label: t('filePicker.tree'), checked: filePickerTreeOpen.value, onChange: () => { filePickerTreeOpen.value = !filePickerTreeOpen.value } },
+    { type: 'checkbox', label: t('filePicker.preview'), checked: filePickerPreviewOpen.value, onChange: () => { filePickerPreviewOpen.value = !filePickerPreviewOpen.value } },
   ] },
   { type: 'separator' },
 ]))
@@ -436,7 +436,7 @@ async function copyPath(of: string) {
 }
 const placeLines = (of: string): ContextMenuItem[] => [
   { label: t('localFileSearch.openFileLocation'), icon: IconFolderOpen20Regular, action: () => void revealFileInFolder(of) },
-  { label: t('fileExplorer.copyPath'), icon: IconLink20Regular, action: () => void copyPath(of) },
+  { label: t('filePicker.copyPath'), icon: IconLink20Regular, action: () => void copyPath(of) },
 ]
 // ── Quick access: the top of the tree takes any folder the reader pins ──
 const frequentFolders = useFrequentFoldersStore()
@@ -448,7 +448,7 @@ onMounted(() => {
 function pinLine(folder: string): ContextMenuItem[] {
   if (!folder || ownFolders.value.some((own) => samePath(own.path, folder))) return []
   const pinned = !!peekFrequentFolders()?.some((entry) => entry.pinned && samePath(entry.path, folder))
-  return [{ label: t(`fileExplorer.${pinned ? 'unpin' : 'pin'}`), icon: pinned ? IconPinOff20Regular : IconPin20Regular, action: () => void frequentFolders.setFolderPin(folder, !pinned).then((done) => { if (!done) showToast(t('fileExplorer.tooManyPins')) }) }]
+  return [{ label: t(`filePicker.${pinned ? 'unpin' : 'pin'}`), icon: pinned ? IconPinOff20Regular : IconPin20Regular, action: () => void frequentFolders.setFolderPin(folder, !pinned).then((done) => { if (!done) showToast(t('filePicker.tooManyPins')) }) }]
 }
 function itemMenu(index: number, event: MouseEvent) {
   choose(index)
@@ -463,8 +463,8 @@ function itemMenu(index: number, event: MouseEvent) {
 function folderMenu(event: MouseEvent) {
   selection.none()
   openAt(event, [
-    { label: t('fileExplorer.newFolderName'), icon: IconFolderAdd20Regular, disabled: !inFolder.value, action: () => void newFolder() },
-    { label: t('fileExplorer.refresh'), icon: IconArrowClockwise20Regular, action: reload },
+    { label: t('filePicker.newFolderName'), icon: IconFolderAdd20Regular, disabled: !inFolder.value, action: () => void newFolder() },
+    { label: t('filePicker.refresh'), icon: IconArrowClockwise20Regular, action: reload },
     ...pinLine(folderPath.value),
     ...(folderPath.value ? placeLines(folderPath.value) : []),
     { type: 'separator' },
@@ -475,14 +475,14 @@ function treeMenu(folder: string, _name: string, event: MouseEvent) {
   if (folder && folder !== QUICK_ACCESS) openAt(event, [
     ...pinLine(folder),
     ...placeLines(folder),
-    { label: t('fileExplorer.properties'), icon: IconInfo20Regular, action: () => void verb('properties', parentOf(folder), [folder]) },
+    { label: t('filePicker.properties'), icon: IconInfo20Regular, action: () => void verb('properties', parentOf(folder), [folder]) },
   ])
 }
 
-const VIEW_ICONS: Record<FileExplorerView, Component> = {
+const VIEW_ICONS: Record<FilePickerView, Component> = {
   extraLarge: IconSquare20Regular, large: IconImage20Regular, medium: IconSquareMultiple20Regular, small: IconGrid20Regular, list: IconTextColumnThree20Regular, details: IconTextAlignJustify20Regular, tiles: IconAppsList20Regular, content: IconAppsListDetail20Regular,
 }
-const viewMenu = (event: MouseEvent) => openBelow(event, EXPLORER_VIEWS.map((view) => ({ type: 'checkbox', icon: VIEW_ICONS[view], tick: true, label: t(`fileExplorer.views.${view}`), checked: fileExplorerView.value === view, onChange: () => { fileExplorerView.value = view; buttonMenu.value?.hide() } })))
+const viewMenu = (event: MouseEvent) => openBelow(event, EXPLORER_VIEWS.map((view) => ({ type: 'checkbox', icon: VIEW_ICONS[view], tick: true, label: t(`filePicker.views.${view}`), checked: filePickerView.value === view, onChange: () => { filePickerView.value = view; buttonMenu.value?.hide() } })))
 /** Explorer's orders and the file search's in one menu, for the folder or for what was found; one that does not apply there is grey. */
 function sortMenu(event: MouseEvent) {
   const by: SortKey = searching.value ? found.sortBy : sortBy.value, down = searching.value ? found.descending : descending.value
@@ -492,19 +492,19 @@ function sortMenu(event: MouseEvent) {
     else sort(key as FolderSortKey, to)
     buttonMenu.value?.hide()
   }
-  const direction = (to: boolean): ContextMenuItem => ({ type: 'checkbox', label: t(`fileExplorer.${to ? 'descending' : 'ascending'}`), checked: by !== 'relevance' && down === to, disabled: by === 'relevance' || !canSort(by), onChange: () => set(by, to) })
+  const direction = (to: boolean): ContextMenuItem => ({ type: 'checkbox', label: t(`filePicker.${to ? 'descending' : 'ascending'}`), checked: by !== 'relevance' && down === to, disabled: by === 'relevance' || !canSort(by), onChange: () => set(by, to) })
   openBelow(event, [
-    ...SORT_KEYS.map((key): ContextMenuItem => ({ type: 'checkbox', label: t(`fileExplorer.sortBy.${key}`), checked: by === key && canSort(key), disabled: !canSort(key), onChange: () => set(key, key === by || by === 'relevance' ? key === 'modified' || key === 'created' || (key === by && down) : down) })),
+    ...SORT_KEYS.map((key): ContextMenuItem => ({ type: 'checkbox', label: t(`filePicker.sortBy.${key}`), checked: by === key && canSort(key), disabled: !canSort(key), onChange: () => set(key, key === by || by === 'relevance' ? key === 'modified' || key === 'created' || (key === by && down) : down) })),
     { type: 'separator' },
     direction(false),
     direction(true),
   ])
 }
-const kindName = (of: FileKind) => t(`fileExplorer.kinds.${of}`)
+const kindName = (of: FileKind) => t(`filePicker.kinds.${of}`)
 const kindMenu = (event: MouseEvent) => openBelow(event, (Object.keys(FILE_KINDS) as FileKind[]).map((of) => ({ type: 'checkbox', label: kindName(of), checked: kind.value === of, onChange: () => { kind.value = of; buttonMenu.value?.hide() } })))
 const openMenu = (event: MouseEvent) => openBelow(event, [
-  { label: t('fileExplorer.open'), action: () => void openChosen() },
-  { label: t('fileExplorer.openNewTab'), action: () => void openChosen(true) },
+  { label: t('filePicker.open'), action: () => void openChosen() },
+  { label: t('filePicker.openNewTab'), action: () => void openChosen(true) },
 ], (event.currentTarget as HTMLElement).parentElement!)
 
 // ── Dragging into a folder: to the same drive moves, to another copies; Ctrl copies, Shift moves ──
@@ -652,9 +652,9 @@ const FIRST_SIZE = { width: 730, height: 446 }
 /** While it is dragged; kept when the button is let go. */
 const moving = shallowRef<Place | null>(null)
 const movingTree = ref<number | null>(null)
-const treeWidth = computed(() => movingTree.value ?? fileExplorerTreeWidth.value)
+const treeWidth = computed(() => movingTree.value ?? filePickerTreeWidth.value)
 const card = computed<Place>(() => {
-  const stored = moving.value ?? fileExplorerPlace.value
+  const stored = moving.value ?? filePickerPlace.value
   const place = stored && [stored.left, stored.top, stored.width, stored.height].every(Number.isFinite) ? stored : null
   const width = Math.min(place?.width ?? FIRST_SIZE.width, windowWidth.value - 16), height = Math.min(place?.height ?? FIRST_SIZE.height, windowHeight.value - 16)
   if (!place) return { left: (windowWidth.value - width) / 2, top: (windowHeight.value - height) / 2, width, height }
@@ -688,8 +688,8 @@ useEventListener(hostWindow, 'pointermove', (event: PointerEvent) => {
 })
 function endDrag() {
   drag = null
-  if (moving.value) fileExplorerPlace.value = moving.value
-  if (movingTree.value !== null) fileExplorerTreeWidth.value = movingTree.value
+  if (moving.value) filePickerPlace.value = moving.value
+  if (movingTree.value !== null) filePickerTreeWidth.value = movingTree.value
   moving.value = movingTree.value = null
 }
 useEventListener(hostWindow, ['pointerup', 'pointercancel'], endDrag)
@@ -699,16 +699,16 @@ useEventListener(hostWindow, ['pointerup', 'pointercancel'], endDrag)
   <Teleport :to="hostWindow.document.body" :disabled="page">
     <!-- The page under it takes no clicks, as under Windows' dialog; it is not dimmed. -->
     <div v-if="!page" class="page-guard app-overlay-area" @contextmenu.prevent />
-    <div ref="root" class="open-dialog" :class="{ page, panel: inPanel }" :style="page ? undefined : cardStyle" :role="page ? 'region' : 'dialog'" :aria-modal="page ? undefined : true" :data-modal-dialog="page ? undefined : ''" :aria-label="$t('fileExplorer.dialog.title')" tabindex="-1" :data-explorer-keys="`${!page || canBack ? 'back' : ''} ${!page || canForward ? 'forward' : ''}`" data-testid="open-file-dialog" @contextmenu.prevent.stop @keydown="onKeydown">
+    <div ref="root" class="open-dialog" :class="{ page, panel: inPanel }" :style="page ? undefined : cardStyle" :role="page ? 'region' : 'dialog'" :aria-modal="page ? undefined : true" :data-modal-dialog="page ? undefined : ''" :aria-label="$t('filePicker.dialog.title')" tabindex="-1" :data-explorer-keys="`${!page || canBack ? 'back' : ''} ${!page || canForward ? 'forward' : ''}`" data-testid="open-file-dialog" @contextmenu.prevent.stop @keydown="onKeydown">
       <div v-if="!page" class="title-row" @pointerdown.self="startDrag('move', $event)">
-        <img :src="appIconUrl" alt="" /><span>{{ $t('fileExplorer.dialog.title') }}</span>
-        <button class="caption" data-testid="place-toggle" :title="$t('fileExplorer.dialog.asPage')" @click="switchPlace"><IconFullScreenMaximize20Regular /></button>
-        <button class="caption close" :title="$t('fileExplorer.dialog.close')" @click="emit('close')"><IconDismiss20Regular /></button>
+        <img :src="appIconUrl" alt="" /><span>{{ $t('filePicker.dialog.title') }}</span>
+        <button class="caption" data-testid="place-toggle" :title="$t('filePicker.dialog.asPage')" @click="switchPlace"><IconFullScreenMaximize20Regular /></button>
+        <button class="caption close" :title="$t('filePicker.dialog.close')" @click="emit('close')"><IconDismiss20Regular /></button>
       </div>
 
-      <FileExplorerPanelBar v-if="inPanel" ref="searchField" v-model:query="query" :crumbs="crumbs" @open="openFolder" @keys="onSearchKeydown" />
+      <FilePickerPanelBar v-if="inPanel" ref="searchField" v-model:query="query" :crumbs="crumbs" @open="openFolder" @keys="onSearchKeydown" />
       <div v-else class="address-line">
-        <FileExplorerAddressBar
+        <FilePickerAddressBar
           ref="addressBar"
           class="address-bar"
           :path="path"
@@ -728,33 +728,33 @@ useEventListener(hostWindow, ['pointerup', 'pointercancel'], endDrag)
           @done="focusListAfterField"
         />
         <div class="field search">
-          <input ref="searchField" v-model="query" type="text" :placeholder="$t('fileExplorer.search')" :aria-label="$t('fileExplorer.search')" spellcheck="false" autocomplete="off" @keydown="onSearchKeydown" />
-          <button v-if="query" class="in-field" :title="$t('fileExplorer.clearSearch')" @click="query = ''"><IconDismiss16Regular /></button>
+          <input ref="searchField" v-model="query" type="text" :placeholder="$t('filePicker.search')" :aria-label="$t('filePicker.search')" spellcheck="false" autocomplete="off" @keydown="onSearchKeydown" />
+          <button v-if="query" class="in-field" :title="$t('filePicker.clearSearch')" @click="query = ''"><IconDismiss16Regular /></button>
           <IconSearch20Regular v-else class="search-icon" />
         </div>
       </div>
 
       <div class="command-line" @mousedown.prevent>
-        <button v-if="!inPanel" class="tool" data-testid="tree-toggle" :class="{ on: fileExplorerTreeOpen }" :title="$t('fileExplorer.tree')" :aria-pressed="fileExplorerTreeOpen" @click="fileExplorerTreeOpen = !fileExplorerTreeOpen"><IconPanelRight20Regular class="dir-icon" /></button>
-        <button class="tool" @click="organizeMenu">{{ $t('fileExplorer.dialog.organize') }}<IconChevronDown12Regular /></button>
-        <button v-if="!inPanel" class="tool" :disabled="!inFolder" @click="newFolder">{{ $t('fileExplorer.newFolderName') }}</button>
+        <button v-if="!inPanel" class="tool" data-testid="tree-toggle" :class="{ on: filePickerTreeOpen }" :title="$t('filePicker.tree')" :aria-pressed="filePickerTreeOpen" @click="filePickerTreeOpen = !filePickerTreeOpen"><IconPanelRight20Regular class="dir-icon" /></button>
+        <button class="tool" @click="organizeMenu">{{ $t('filePicker.dialog.organize') }}<IconChevronDown12Regular /></button>
+        <button v-if="!inPanel" class="tool" :disabled="!inFolder" @click="newFolder">{{ $t('filePicker.newFolderName') }}</button>
         <span class="space" />
-        <button class="tool" data-testid="filter-menu" :class="{ on: kind !== 'all' }" :title="$t('fileExplorer.filter')" @click="kindMenu"><IconFilter20Regular /><span v-if="!inPanel">{{ kind === 'all' ? $t('fileExplorer.filter') : $t(`fileExplorer.kinds.${kind}`) }}</span><IconChevronDown12Regular /></button>
-        <button class="tool" data-testid="sort-menu" @click="sortMenu"><IconArrowSort20Regular />{{ $t('fileExplorer.sort') }}<IconChevronDown12Regular /></button>
-        <button class="tool" :title="$t('fileExplorer.view')" @click="viewMenu"><component :is="VIEW_ICONS[fileExplorerView]" /><IconChevronDown12Regular /></button>
-        <button v-if="!inPanel" class="tool" :class="{ on: fileExplorerPreviewOpen }" :title="$t('fileExplorer.preview')" @click="fileExplorerPreviewOpen = !fileExplorerPreviewOpen"><IconPanelLeft20Regular class="dir-icon" /></button>
-        <button v-if="page" class="tool" data-testid="place-toggle" :title="$t('fileExplorer.dialog.asDialog')" @click="switchPlace"><IconFullScreenMinimize20Regular /></button>
+        <button class="tool" data-testid="filter-menu" :class="{ on: kind !== 'all' }" :title="$t('filePicker.filter')" @click="kindMenu"><IconFilter20Regular /><span v-if="!inPanel">{{ kind === 'all' ? $t('filePicker.filter') : $t(`filePicker.kinds.${kind}`) }}</span><IconChevronDown12Regular /></button>
+        <button class="tool" data-testid="sort-menu" @click="sortMenu"><IconArrowSort20Regular />{{ $t('filePicker.sort') }}<IconChevronDown12Regular /></button>
+        <button class="tool" :title="$t('filePicker.view')" @click="viewMenu"><component :is="VIEW_ICONS[filePickerView]" /><IconChevronDown12Regular /></button>
+        <button v-if="!inPanel" class="tool" :class="{ on: filePickerPreviewOpen }" :title="$t('filePicker.preview')" @click="filePickerPreviewOpen = !filePickerPreviewOpen"><IconPanelLeft20Regular class="dir-icon" /></button>
+        <button v-if="page" class="tool" data-testid="place-toggle" :title="$t('filePicker.dialog.asDialog')" @click="switchPlace"><IconFullScreenMinimize20Regular /></button>
       </div>
 
       <div class="body">
-        <template v-if="fileExplorerTreeOpen && !inPanel">
-          <div class="tree-pane" :style="{ width: `${treeWidth}px` }"><FileExplorerTree :path="path" @open="openFolder" @open-kept="open" @menu="treeMenu" @drop-on="dropOn" /></div>
+        <template v-if="filePickerTreeOpen && !inPanel">
+          <div class="tree-pane" :style="{ width: `${treeWidth}px` }"><FilePickerTree :path="path" @open="openFolder" @open-kept="open" @menu="treeMenu" @drop-on="dropOn" /></div>
           <div class="divider" @pointerdown.prevent="startDrag('tree', $event)" />
         </template>
         <div v-if="searching" class="content">
           <div v-if="folderPath" class="scope" data-testid="search-scope" @mousedown.prevent>
-            <button :class="{ on: !fileExplorerSearchFolder }" :aria-pressed="!fileExplorerSearchFolder" @click="fileExplorerSearchFolder = false">{{ $t('fileExplorer.searchIn.computer') }}</button>
-            <button :class="{ on: fileExplorerSearchFolder }" :aria-pressed="fileExplorerSearchFolder" :title="path" @click="fileExplorerSearchFolder = true">{{ $t('fileExplorer.searchIn.folder', { name: `\u2068${crumbs[crumbs.length - 1]?.name}\u2069` }) }}</button>
+            <button :class="{ on: !filePickerSearchFolder }" :aria-pressed="!filePickerSearchFolder" @click="filePickerSearchFolder = false">{{ $t('filePicker.searchIn.computer') }}</button>
+            <button :class="{ on: filePickerSearchFolder }" :aria-pressed="filePickerSearchFolder" :title="path" @click="filePickerSearchFolder = true">{{ $t('filePicker.searchIn.folder', { name: `\u2068${crumbs[crumbs.length - 1]?.name}\u2069` }) }}</button>
           </div>
           <MessageBanner v-if="errorMessage" class="message" :message="errorMessage" :dismissible="false" />
           <template v-else-if="searchBusy && !results.length">
@@ -762,12 +762,12 @@ useEventListener(hostWindow, ['pointerup', 'pointercancel'], endDrag)
             <p v-if="indexBuilding" class="empty">{{ $t('localFileSearch.pleaseWait') }}</p>
           </template>
           <p v-else-if="!results.length" class="empty">{{ $t('localFileSearch.noResults') }}</p>
-          <FileExplorerItems
+          <FilePickerItems
             v-else
             ref="list"
             :items="[]"
             :found="found.list"
-            :view="fileExplorerView"
+            :view="filePickerView"
             :selected="foundSelected"
             :active="found.index"
             :cut="cut"
@@ -787,15 +787,15 @@ useEventListener(hostWindow, ['pointerup', 'pointercancel'], endDrag)
           />
         </div>
         <div v-else class="content" @contextmenu.prevent.stop="folderMenu" @click="($event.target as Element).closest('[data-explorer-item], .header') || selection.none()">
-          <MessageBanner v-if="error" class="message" :message="$t(`fileExplorer.error.${error}`)" :dismissible="false" />
+          <MessageBanner v-if="error" class="message" :message="$t(`filePicker.error.${error}`)" :dismissible="false" />
           <LoadingAnimation v-else-if="loading && !entries.length" />
-          <p v-else-if="!shown.length" class="empty">{{ $t('fileExplorer.empty') }}</p>
-          <FileExplorerItems
+          <p v-else-if="!shown.length" class="empty">{{ $t('filePicker.empty') }}</p>
+          <FilePickerItems
             v-else
             ref="list"
             :items="shown"
             :groups="groups"
-            :view="fileExplorerView"
+            :view="filePickerView"
             :selected="selected"
             :active="active"
             :cut="cut"
@@ -814,14 +814,14 @@ useEventListener(hostWindow, ['pointerup', 'pointercancel'], endDrag)
             @drop-on="dropOn"
           />
         </div>
-        <FileExplorerPreview v-if="fileExplorerPreviewOpen && !inPanel" :item="chosen" />
+        <FilePickerPreview v-if="filePickerPreviewOpen && !inPanel" :item="chosen" />
       </div>
 
       <div v-if="!page" class="bottom">
-        <label class="name-label" for="open-file-name">{{ $t('fileExplorer.dialog.fileName') }}</label>
+        <label class="name-label" for="open-file-name">{{ $t('filePicker.dialog.fileName') }}</label>
         <div class="field name-field">
           <input id="open-file-name" ref="nameField" v-model="fileName" type="text" dir="auto" spellcheck="false" autocomplete="off" @input="onTyped" @keydown="onNameKeydown" @blur="suggesting = null" />
-          <button class="in-field" tabindex="-1" :title="$t('fileExplorer.dialog.recentFiles')" @mousedown.prevent="nameField?.focus()" @click="suggesting = suggesting === 'recent' ? null : 'recent'; pointed = -1"><IconChevronDown16Regular /></button>
+          <button class="in-field" tabindex="-1" :title="$t('filePicker.dialog.recentFiles')" @mousedown.prevent="nameField?.focus()" @click="suggesting = suggesting === 'recent' ? null : 'recent'; pointed = -1"><IconChevronDown16Regular /></button>
           <div v-if="suggestions.length" class="suggestions" @mousedown.prevent>
             <div v-for="(name, i) in suggestions" :key="name" class="suggestion" :class="{ pointed: i === pointed }" :title="name" @click="take(name)"><bdi>{{ name }}</bdi></div>
           </div>
@@ -829,8 +829,8 @@ useEventListener(hostWindow, ['pointerup', 'pointercancel'], endDrag)
         <button class="field kind" :title="patternsOf(kind)" @click="kindMenu"><span>{{ kindName(kind) }}</span><IconChevronDown16Regular /></button>
         <div class="answers">
           <div class="split-button">
-            <button class="open" @click="openChosen()">{{ $t('fileExplorer.open') }}</button>
-            <button class="open-more" :title="$t('fileExplorer.more')" @click="openMenu"><IconChevronDown12Regular /></button>
+            <button class="open" @click="openChosen()">{{ $t('filePicker.open') }}</button>
+            <button class="open-more" :title="$t('filePicker.more')" @click="openMenu"><IconChevronDown12Regular /></button>
           </div>
           <button class="cancel" @click="emit('close')">{{ $t('components.cancel') }}</button>
         </div>
@@ -845,9 +845,9 @@ useEventListener(hostWindow, ['pointerup', 'pointercancel'], endDrag)
   <AlertDialog v-if="problem" :message="problem" @close="problem = ''; nameField?.focus()" />
   <ConfirmDialog
     v-if="deleting"
-    :title="$t('fileExplorer.deleteHidden.title')"
-    :desc="$t('fileExplorer.deleteHidden.text')"
-    :confirm-label="$t('fileExplorer.delete')"
+    :title="$t('filePicker.deleteHidden.title')"
+    :desc="$t('filePicker.deleteHidden.text')"
+    :confirm-label="$t('filePicker.delete')"
     enter-action="cancel"
     take-focus
     @confirm="confirmDelete"

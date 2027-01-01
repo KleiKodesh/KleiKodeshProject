@@ -1,5 +1,5 @@
 import { onBeforeUnmount, watch, type Ref } from 'vue'
-import { explorerWatch, type ExplorerChanged } from '@/webview-host/fileExplorerApi'
+import { explorerWatch, type ExplorerChanged } from '@/webview-host/filePickerApi'
 
 /** The open folder is watched: a change made anywhere shows. Only what changed is put in; the whole folder is read when that is not known. */
 export function useFolderWatch(path: Ref<string>, explorer: { refresh: () => Promise<void>; apply: (folder: string, changes: ExplorerChanged[]) => boolean }) {

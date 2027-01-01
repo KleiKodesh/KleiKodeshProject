@@ -23,7 +23,7 @@ export function normalizePath(text: string): string {
 /** The path's steps from its drive (or network share) down, each with its own path. */
 export function crumbsOf(path: string): { name: string; path: string }[] {
   if (!path) return []
-  if (path === QUICK_ACCESS) return [{ name: t('fileExplorer.quickAccess'), path }]
+  if (path === QUICK_ACCESS) return [{ name: t('filePicker.quickAccess'), path }]
   const root = /^\\\\[^\\]+\\[^\\]+/.exec(path)?.[0] ?? /^[a-z]:\\/i.exec(path)?.[0]
   if (!root) return [{ name: path, path }]
   const crumbs = [{ name: root.startsWith('\\\\') ? root : root.slice(0, 2), path: root }]
