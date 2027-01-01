@@ -1,7 +1,7 @@
 import type { FastDocViewPastedBlock, FastDocViewPastedParagraph, FastDocViewPastedTable, FastDocViewHeaderFooterState, FastDocViewHeaderFooterText, FastDocViewSelectionCopy, FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
-import type { ParagraphBefore, ParagraphsNow } from './fastDocViewReopened'
+import type { ParagraphsNow, ViewBefore } from './fastDocViewReopened'
 
 /**
  * FastDocViewPage in editing mode: the page shows a file whose edits another owner makes (a notebook,
@@ -110,7 +110,9 @@ export interface FastDocViewEditorHooks {
   shownRange?: () => readonly [number, number] | null
   beforeRedraw: () => void
   /** The file is about to be opened again (another program wrote it, the service was started anew): the rows still show it as it was. `opened`: where those it answers with are, once it is open (the rows follow later). */
-  opensAgain?: (opened: Promise<ParagraphsNow>) => ParagraphBefore[]
+  opensAgain?: (opened: Promise<ParagraphsNow>) => ViewBefore
+  /** The edit whose turn it is has no known place in the file opened again: it is not made. Told before the next one's turn. */
+  placeLost?: () => void
   redrawn: () => void
   /** Sends typing not sent yet (an IME still composing too): the owner calls it before it closes or saves on leaving. */
   flush: () => Promise<void>

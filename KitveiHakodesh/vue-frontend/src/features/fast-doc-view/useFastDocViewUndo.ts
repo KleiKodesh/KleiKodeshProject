@@ -10,17 +10,17 @@ import type { EditorFunctions } from './fastDocViewEditorFunctions'
 /** What the other parts take of this one. */
 export interface FastDocViewUndoFunctions {
   untoldChange: (made: RunningInput, splice: FastDocViewSplice) => UntoldChange
-  undoOrRedo: (redo: boolean, steps?: number, sent?: number, word?: ModelComposition | null) => void
+  undoOrRedo: (redo: boolean, steps?: number, sent?: number, word?: ModelComposition | null, isToldLost?: boolean) => void
   settleChanges: ({ changes, caret }: RunningInput) => Promise<void>
   readBesideLater: (made: RunningInput) => Promise<void>
 }
 
 export function useFastDocViewUndo({
   options, caretState, kindAt, count, blockElement, selectionPlaces, textOfCaretBlock, rangeOf, othersEdits, textKnownHere, viewSent, movesPressed, editHere, waiting,
-  running, undrawnIn, modelCaretFor, caretMoves, run, continuingTyping, sentFormats,
+  running, undrawnIn, modelCaretFor, caretMoves, run, continuingTyping, sentFormats, isPlaceLost, placeFound,
 }: Pick<EditorFunctions,
   'options' | 'caretState' | 'kindAt' | 'count' | 'blockElement' | 'selectionPlaces' | 'textOfCaretBlock' | 'rangeOf' | 'othersEdits' | 'textKnownHere' | 'viewSent' |
-  'movesPressed' | 'editHere' | 'waiting' | 'running' | 'undrawnIn' | 'modelCaretFor' | 'caretMoves' | 'run' | 'continuingTyping' | 'sentFormats'>) {
+  'movesPressed' | 'editHere' | 'waiting' | 'running' | 'undrawnIn' | 'modelCaretFor' | 'caretMoves' | 'run' | 'continuingTyping' | 'sentFormats' | 'isPlaceLost' | 'placeFound'>) {
   function untoldChange(made: RunningInput, splice: FastDocViewSplice): UntoldChange {
     let was: string[] | null = splice.oldLast < splice.first ? null : []
     for (let block = splice.first; was && block <= splice.oldLast; block++) {
@@ -75,8 +75,11 @@ export function useFastDocViewUndo({
     return !word.isPut && word.others === othersEdits() && !(at && continuingTyping(at, word.composed!).continuesUndoStep)
   }
 
-  /** `sent`: viewSent at the key (one that waited: at its press). `word`: composed when undo was pressed (takeComposed). */
-  function undoOrRedo(redo: boolean, steps = 1, sent = viewSent(), word: ModelComposition | null = null): void {
+  /**
+   * `sent`: viewSent at the key (one that waited: at its press). `word`: composed when undo was pressed (takeComposed). `isToldLost`: a key had been refused and told when it was pressed, its place not known: an undo needs
+   * no caret, and is made (VS Code: by the model alone); pressed before that it was meant for that key, and is refused as it was (placeLost).
+   */
+  function undoOrRedo(redo: boolean, steps = 1, sent = viewSent(), word: ModelComposition | null = null, isToldLost = isPlaceLost(movesPressed())): void {
     sentFormats.forget()
     if (movesPressed() === caretMoves()) caretState.virtual = null
     run(async () => {
@@ -90,12 +93,13 @@ export function useFastDocViewUndo({
           return at ?? (range && (samePlace(...range) ? { ...range[1] } : { ...range[1], from: range[0] }))
         }
       }
-      const result = await editHere({ action: redo ? 'redo' : 'undo', steps })
+      const result = await editHere({ action: redo ? 'redo' : 'undo', steps }, undefined, { isToldLost })
       // where the undo step itself keeps it, a selection whose text it took out or that it formatted selected again (VS Code editStack.ts SingleModelEditStackElement.undo:
       // beforeCursorState; LibreOffice undobj.cxx SwUndRng::SetPaM)
       if (result.keepsCaret) { options.headersUndone?.(result); return null }
       const { caretBlock, caretOffset, caretPlacesBefore, selectionStartBlock, selectionStartOffset, selectionStartPlacesBefore } = result
       if (caretBlock < 0) return null
+      placeFound()      // (the undo's caret: what is pressed behind it goes there)
       if (running()) running()!.caret = { block: caretBlock, offset: caretOffset ?? 0 }
       const from: Place | undefined = selectionStartBlock == null ? undefined : { block: selectionStartBlock, offset: selectionStartOffset ?? 0, places: selectionStartPlacesBefore ?? undefined, inModel: true }
       return { block: caretBlock, offset: caretOffset ?? 0, places: caretPlacesBefore ?? undefined, inModel: true, from }
