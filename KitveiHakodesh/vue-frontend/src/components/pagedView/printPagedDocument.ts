@@ -41,8 +41,11 @@ const LAYOUT_KEY = `v${PAGED_LAYOUT_VERSION}`
 
 async function loadSavedLayout(store: PagedLayoutStore | undefined): Promise<PagedViewSnapshot | undefined> {
   if (!store) return undefined
-  const data = await store.load(LAYOUT_KEY).catch(logged('printPagedDocument: saved layout'))
-  return data && data.length > 0 ? { layout: decodePagedLayout(data), anchor: null } : undefined
+  // (one that cannot be read, or not be decoded: laid out again)
+  try {
+    const data = await store.load(LAYOUT_KEY)
+    return data.length > 0 ? { layout: decodePagedLayout(data), anchor: null } : undefined
+  } catch (caught) { return logged<undefined>('printPagedDocument: saved layout')(caught) }
 }
 
 export async function printPagedDocument(options: PrintPagedDocumentOptions): Promise<void> {
