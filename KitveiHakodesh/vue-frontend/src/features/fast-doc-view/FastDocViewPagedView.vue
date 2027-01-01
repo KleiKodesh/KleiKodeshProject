@@ -380,6 +380,7 @@ async function readAgain(): Promise<void> {
   for (const request of pictureSources.values()) oldPictures.push(request)
   pictureSources.clear()
   if (!source) return
+  await nextTick()      // (told in the moment the file is taken: the new count reaches this view with its next draw)
   await source.refresh(true)
   void headersChanged(null, true)
   await afterNotes(() => notesChanged('list'))
