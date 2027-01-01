@@ -369,8 +369,9 @@ async function main() {
   const serviceExe = shadowService()
   // One app root for both processes (AppRootFolder): the rig's own folder, never the user's.
   const appRoot = path.join(root, 'app-root')
+  const serviceEnv = { ...toratEmetEnv(toratFixtures), KHS_PIPE_NAME: pipeName, KHS_DATA_DIR: serviceBuildDir, KHS_APP_ROOT: appRoot, KHS_OWNER_PID: String(process.pid) }
   const startService = async () => {
-    startProcess('service', serviceExe, [], { ...toratEmetEnv(toratFixtures), KHS_PIPE_NAME: pipeName, KHS_DATA_DIR: serviceBuildDir, KHS_APP_ROOT: appRoot, KHS_OWNER_PID: String(process.pid) })
+    startProcess('service', serviceExe, [], serviceEnv)
     await waitFor(`service pipe ${pipeName}`, async () => pipeListed(), 120_000)
     log(`service up on ${pipeName}`)
   }
@@ -389,6 +390,8 @@ async function main() {
   }
   const hostEnv = {
     KH_TEST_CDP_PORT: String(port), KH_TEST_PROFILE_DIR: profile, KHS_PIPE_NAME: pipeName, KHS_APP_ROOT: appRoot,
+    // (the app starts the service itself once it has ended: this one, as the rig started it)
+    ...(editorScenario === 'service-dies' && { ...serviceEnv, KHS_SERVICE_EXE: serviceExe }),
   }
   startProcess('host', hostExe, noFileLaunch ? [] : [api ? launchPdf : textDoc], hostEnv)
   const ownFiles = fileEditing ? fileEditingScenario({ check, waitFor, root, frontendDir, dataDir: serviceBuildDir }) : null
@@ -397,7 +400,8 @@ async function main() {
     else if (heldEnter) await runHeldEnter({ page, check, waitFor, root, log, monacoResults: path.resolve(option('--monaco', 'monaco-held-enter.json')) })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
     else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })
-    else if (editorScenario) await EDITOR_SCENARIOS[editorScenario]({ page, check, waitFor, root, log, monacoResults: option('--monaco', null), consoleErrors, connectAgain, closeByX: (title) => closeWindowsOf(started.findLast((one) => one.name === 'host').child.pid, title), serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart })
+    else if (editorScenario) await EDITOR_SCENARIOS[editorScenario]({ page, check, waitFor, root, log, monacoResults: option('--monaco', null), consoleErrors, connectAgain, closeByX: (title) => closeWindowsOf(started.findLast((one) => one.name === 'host').child.pid, title), serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart,
+      serviceDies: async (before = async () => {}) => { endService(serviceExe); await before() } })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
     else if (userspace) await runUserSpaceChecks({ page, check, waitFor, log, consoleErrors, hostRelease: hostConfig === 'Release' })
     else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
@@ -529,6 +533,18 @@ public static class RigWindows {
   const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { encoding: 'utf8' })
   if (!(Number(r.stdout.trim()) > 0)) throw new Error(`no window of the app to close: ${r.stdout}${r.stderr}`)
   log(`asked ${r.stdout.trim()} window(s) of the app to close`)
+}
+
+/**
+ * The service ended as a crash ends it, whoever started it: every process of this rig's own copy of it. The app starts it again by itself, at the first request that finds no pipe
+ * (KitveiHakodeshServiceSelfStartingChannel.cs CallAsync -> KitveiHakodeshServiceLauncher.EnsureRunningAsync).
+ */
+function endService(serviceExe) {
+  const ps = `Get-CimInstance Win32_Process -Filter "Name='${path.basename(serviceExe)}'" | Where-Object { $_.ExecutablePath -eq '${serviceExe.replaceAll("'", "''")}' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }`
+  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { encoding: 'utf8' })
+  const ended = r.stdout.trim().split(/\s+/).filter(Boolean)
+  if (ended.length === 0) throw new Error(`no service of this rig to end: ${r.stderr}`)
+  log(`ended the service (pid ${ended.join(', ')})`)
 }
 
 function stopProcess(name) {
