@@ -15,6 +15,7 @@ import { runFormatTwoWindows } from './format-two-windows-scenario.mjs'
 import { runTableCellFormat } from './table-cell-format-scenario.mjs'
 import { runJoinAtKey } from './join-at-key-scenario.mjs'
 import { runEmptyRuns } from './empty-runs-scenario.mjs'
+import { runHiddenParagraphs } from './hidden-paragraphs-scenario.mjs'
 import { runNestedEnd } from './nested-end-scenario.mjs'
 import { runFindExpression } from './find-expression-scenario.mjs'
 import { runJustifiedBreak } from './justified-break-scenario.mjs'
@@ -44,6 +45,7 @@ export const EDITOR_SCENARIOS = {
   'table-cell-format': runTableCellFormat,
   'join-at-key': runJoinAtKey,
   'empty-runs': runEmptyRuns,
+  'hidden-paragraphs': runHiddenParagraphs,
   'nested-end': runNestedEnd,
   'find-expression': runFindExpression,
   'justified-break': runJustifiedBreak,
