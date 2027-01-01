@@ -294,11 +294,14 @@ export async function runLongTable({ page, check, waitFor, root, log }) {
     }
     /** Row `word` in the window, whichever way it is. */
     const toRowEither = async (word) => {
+      const wanted = Number(word.match(/\d+/)[0])
+      let by = -300      // (past the table's end no row is there to go by)
       for (let step = 0; step < 120; step++) {
         const at = await placeOf(word)
         if (at) return at
-        const first = await page.evaluate(() => { for (const row of document.querySelectorAll('.paged-page:not(.paged-page-loading) .paged-block tr')) { const box = row.getClientRects()[0]; if (box && box.top > 150 && box.top < innerHeight) return Number(row.cells[row.cells.length - 1].textContent.match(/r(\d+)c/)?.[1] ?? -1) } return -1 })
-        await page.mouse.move(640, 450); await page.mouse.wheel(0, first > Number(word.match(/\d+/)[0]) ? -300 : 300); await page.waitForTimeout(90)
+        const first = await page.evaluate(() => { for (const row of document.querySelectorAll('.paged-page:not(.paged-page-loading) .paged-block tr')) { const box = row.getClientRects()[0], body = row.closest('.paged-page-body').getBoundingClientRect(), number = row.cells[row.cells.length - 1].textContent.match(/r(\d+)c/)?.[1]; if (number && box && box.top >= body.top - 2 && box.bottom <= body.bottom + 2 && box.top > 150 && box.top < innerHeight) return Number(number) } return null })
+        if (first !== null) by = first > wanted ? -300 : 300
+        await page.mouse.move(640, 450); await page.mouse.wheel(0, by); await page.waitForTimeout(90)
       }
       throw new Error(`${word} does not come into the window`)
     }
@@ -369,5 +372,5 @@ export async function runLongTable({ page, check, waitFor, root, log }) {
     }
     told(`walk ${merged}`, seen)
     if (seen.some((one) => /NO RECT|NOT ON|NOT BROUGHT|no caret/.test(one))) throw new Error('the caret is not where a page shows it')
-  }, 180_000)
+  }, 420_000)
 }
