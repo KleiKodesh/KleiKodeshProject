@@ -111,6 +111,16 @@ async function runIn(isPages, { page, check: checkNamed, waitFor, root, log }) {
     ['letters: two Backspaces after them, a letter', { block: cases.length * GROUP + 13, offset: 0, word: 'cd' }, null, ['Backspace', 'Backspace', 'Q'], 'group l4', ['ab{hid}Qcd']],
     ['end: Delete before a hidden last one, a letter', { block: cases.length * GROUP + 15, offset: null }, null, ['Delete', 'Q'], 'group end', null],
   ]
+  // at the document's end nothing seen comes after the hidden one: each key, a letter, what the file holds, and both undone
+  for (const key of ['ArrowRight', 'ArrowDown', 'Control+End', 'End', 'PageDown']) await check(`hidden paragraphs: end: ${key} before a hidden last one, a letter`, async () => {
+    await select(special.at(-1)[1], null)
+    const messages = await press([key, 'Q']), now = (await saved())['group end']
+    await press(['Control+z'])
+    log(`HIDDEN ${view} end ${key}: ${JSON.stringify(now)} ${messages.join(' | ')}`)
+    // (Word goes in front of the hidden text with the right arrow, a seen letter in a paragraph whose mark is hidden)
+    if (messages.length || !now.join('').replace(/\{[^}]*\}/g, '').includes('Q') || !now.join('').includes('{hidlast}')) throw new Error(`${JSON.stringify(now)} ${messages.join(' | ')}`)
+    return JSON.stringify(now)
+  }, 60_000)
   // from the last to the first: an edit moves none that are still to come
   for (const [what, from, to, keys, group] of [...special].reverse()) await check(`hidden paragraphs: ${what}: keys`, async () => { await select(from, to); told[group] = await press(keys); return told[group].join(' | ') }, 60_000)
   for (const [i, [what, , from, to, keys]] of [...cases.entries()].reverse()) await check(`hidden paragraphs: ${what}: keys`, async () => {
