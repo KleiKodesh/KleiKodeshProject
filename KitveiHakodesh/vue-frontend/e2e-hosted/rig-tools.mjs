@@ -26,6 +26,7 @@ import { runHeaderFooter } from './header-footer-scenario.mjs'
 import { runFileWatch } from './file-watch-scenario.mjs'
 import { runNarrowColumn } from './narrow-column-scenario.mjs'
 import { runFileChanged } from './file-changed-scenario.mjs'
+import { runPagesReread } from './pages-reread-scenario.mjs'
 import { runSelectAll } from './select-all-scenario.mjs'
 import { runBesidePicture } from './beside-picture-scenario.mjs'
 import { runKeysInTurn } from './keys-in-turn-scenario.mjs'
@@ -58,6 +59,8 @@ export const EDITOR_SCENARIOS = {
   'keys-in-turn-1': (tools) => runKeysInTurn({ ...tools, half: 0 }),
   'keys-in-turn-2': (tools) => runKeysInTurn({ ...tools, half: 1 }),
   'file-changed': runFileChanged,
+  'pages-reread': runPagesReread,
+  'file-changed-pages': (tools) => runFileChanged({ ...tools, isPaged: true }),
   'select-all': runSelectAll,
   'beside-picture': runBesidePicture,
 }
