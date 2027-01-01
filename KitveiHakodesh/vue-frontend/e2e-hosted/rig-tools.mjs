@@ -28,6 +28,7 @@ import { runFileChanged } from './file-changed-scenario.mjs'
 import { runSelectAll } from './select-all-scenario.mjs'
 import { runBesidePicture } from './beside-picture-scenario.mjs'
 import { runKeysInTurn } from './keys-in-turn-scenario.mjs'
+import { runLongTable } from './long-table-scenario.mjs'
 
 /** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` for a window of its own (`connector` below, windows-of-app.mjs); on Linux also `localFileHost` (run-linux-rig.mjs). */
 export const EDITOR_SCENARIOS = {
@@ -53,6 +54,7 @@ export const EDITOR_SCENARIOS = {
   'header-footer': runHeaderFooter,
   'cell-selection': runCellSelection,
   'keys-in-turn': runKeysInTurn,
+  'long-table': runLongTable,
   'keys-in-turn-1': (tools) => runKeysInTurn({ ...tools, half: 0 }),
   'keys-in-turn-2': (tools) => runKeysInTurn({ ...tools, half: 1 }),
   'file-changed': runFileChanged,

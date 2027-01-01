@@ -9,6 +9,15 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { caretBox, drawnCaretBox } from './fastDocViewCaretLines'
 
 const PAGE_BLOCK = '.paged-block[data-block]'
+/** A row of a long table that a page has but does not lay out: it stands on another one (FastDocView pagedOwnRows.ts). */
+const ROW_ELSEWHERE = '.paged-row-elsewhere'
+/** Where such a row with `node` in it stands: on a page before (-1) or after (1); null: `node` is in none. */
+export function sideOfRowElsewhere(node: Node | null | undefined): number | null {
+  const row = elementOf(node)?.closest(ROW_ELSEWHERE)
+  if (!row) return null
+  for (let next = row.nextElementSibling; next; next = next.nextElementSibling) if (!next.matches(ROW_ELSEWHERE)) return -1
+  return 1
+}
 /** Steps in which the nearest line to a point off a page's text is looked for, px: less than a line. */
 const NEAR_STEP = 8
 const elementOf = (node: Node | null | undefined) => node ? (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement) : null
@@ -37,7 +46,9 @@ export function isShownOnPage(rect: DOMRect | undefined, root: Element): boolean
 export function isShownAt(node: Node, offset: number, endsLine = false): boolean {
   const block = elementOf(node)?.closest<HTMLElement>(PAGE_BLOCK)
   const box = block && drawnCaretBox(node, offset)
-  return !box || isShownOnPage(box, block) || (endsLine && isShownOnPage(caretBox(node, offset) ?? undefined, block))
+  // (no box: nothing to measure, left alone; but a row of a long table that stands on another page is not laid out here)
+  if (!box) return !elementOf(node)?.closest(ROW_ELSEWHERE)
+  return isShownOnPage(box, block) || (endsLine && isShownOnPage(caretBox(node, offset) ?? undefined, block))
 }
 
 export function useFastDocViewPagedDrag(options: {

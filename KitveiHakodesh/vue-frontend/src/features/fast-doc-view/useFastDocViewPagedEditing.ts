@@ -20,7 +20,7 @@ import { caretBox, drawnCaretBox, paragraphOf } from './fastDocViewCaretLines'
 import { rootReplaced } from './fastDocViewTypedRoots'
 import { isNoReach, mergedPairs, movedPairs, movedReach } from './fastDocViewEditReach'
 import { useWhenInputRests } from './useWhenInputRests'
-import { isShownAt, isShownOnPage as isShown } from './useFastDocViewPagedDrag'
+import { isShownAt, isShownOnPage as isShown, sideOfRowElsewhere } from './useFastDocViewPagedDrag'
 import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_LAST_MARK_LINE, PAGE_MARK_LINE_CLASS, lockDrawnPartsIfEditable } from './fastDocViewEditableParts'
 
 const PAGE_BLOCK = '.paged-block[data-block]'
@@ -110,7 +110,7 @@ export function useFastDocViewPagedEditing(options: {
    */
   function sideOf(page: HTMLElement, index: number, offset: number): number | null {
     const copy = isBehind(index) ? null : page.querySelector<HTMLElement>(`.paged-block[data-block="${index}"]`), box = copy && boxAt(copy, offset)
-    if (!box) return null
+    if (!box) return copy && sideOfRowElsewhere(domPosition(copy, offset)?.node)
     if (isShown(box, copy)) return 0
     const body = copy.closest('.paged-page-body')!.getBoundingClientRect()
     return box.left <= body.right + body.width && box.top < body.top ? -1 : 1

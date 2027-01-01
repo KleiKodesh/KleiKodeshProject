@@ -33,6 +33,7 @@ function setUp(paragraphs: Paragraph[]) {
   const measurer = {
     measured: new Array(6).fill(0) as number[],
     measuredColumns: new Array(6).fill(0) as number[],
+    tableShapes: new Map(),
     // (a page never begins inside a paragraph here)
     isStandingAt: () => false,
     measure(_geometry: unknown, _sections: unknown, start: PageStart, items: { index: number; html: string }[], isEnd: boolean): MeasuredPass {
