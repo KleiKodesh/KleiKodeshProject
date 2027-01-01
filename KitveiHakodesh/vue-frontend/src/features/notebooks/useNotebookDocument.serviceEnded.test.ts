@@ -7,16 +7,25 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
  * an edit it had no answer for is made once, whether the service had taken it or not, of whatever kind it is.
  */
 const put = vi.hoisted(() => (texts: string[], at: number, count: number, ...lines: string[]) => [...texts.slice(0, at), ...lines, ...texts.slice(at + count)])
-const service = vi.hoisted(() => ({ id: 0, stamp: 'file', texts: [] as string[], version: 0, place: '', saved: [] as string[], journal: [] as { place: string; texts: string[] }[], ends: null as null | 'before' | 'after', sent: [] as string[], opened: 0, away: 0 }))
+const service = vi.hoisted(() => ({ id: 0, stamp: 'file', texts: [] as string[], version: 0, place: '', saved: [] as string[], journal: [] as { place: string; texts: string[] }[], ends: null as null | 'before' | 'after', sent: [] as string[], opened: 0, away: 0, endsAtStart: null as null | 'started' | 'away' }))
 vi.mock('@/webview-host/notebooksApi', async (original) => ({
   ...await original<object>(),
   fastDocViewEditHistory: async () => ({ undo: [], redo: [] }), fastDocViewKeptVersions: async () => [],
   fastDocViewParagraphText: async (_id: string, block: number) => service.texts[block],
+  serviceIsThere: async () => { if (service.away > 0) { service.away--; throw new ServiceUnavailableError('NotRunning') } },
   fastDocViewEdit: async (id: string, action: FastDocViewEditAction) => {
     if (service.away > 0) { service.away--; throw new ServiceUnavailableError('NotRunning') }
     const notOpen = () => new Error('FastDocViewSourceChanged: the document is not open')
     if (id !== `copy ${service.id}`) throw notOpen()
     if (action.action === 'start') {
+      if (service.endsAtStart) {
+        const isAway = service.endsAtStart === 'away'
+        service.endsAtStart = null
+        service.id++
+        if (!isAway) throw notOpen()
+        service.away = 2
+        throw new ServiceUnavailableError('NotRunning')
+      }
       const at = service.journal.findIndex((one) => one.place === action.journalPlace)
       if (at >= 0) service.journal.length = at + 1
       else if (action.journalPlace === '') service.journal = []
@@ -59,7 +68,7 @@ describe('the service ended with an edit unanswered, and was started again', () 
   let count = 0
   const open = async () => {
     setActivePinia(createPinia())
-    Object.assign(service, { id: service.id + 1, texts: ['one', 'two', 'three'], saved: ['one', 'two', 'three'], journal: [], place: '', version: 0, ends: null, sent: [], stamp: 'file', away: 0 })
+    Object.assign(service, { id: service.id + 1, texts: ['one', 'two', 'three'], saved: ['one', 'two', 'three'], journal: [], place: '', version: 0, ends: null, sent: [], stamp: 'file', away: 0, endsAtStart: null })
     const filePath = `ended-${++count}.docx`, notebook = useNotebookDocument(), redrawn = vi.fn(), opensAgain = vi.fn(() => ({ asked: [], count: 3 }))
     notebook.attachDrawer({ shapeOf: (action) => ({ before: service.texts.length, last: 'endBlock' in action ? action.endBlock : 'block' in action ? action.block : -1 }), beforeRedraw: () => {}, redrawn, opensAgain, flush: async () => {} })
     await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath })
@@ -103,6 +112,16 @@ describe('the service ended with an edit unanswered, and was started again', () 
     await Promise.all([t.reader.bringsBack!(t.reader.documentId), t.notebook.edit(over, undefined, undefined, () => t.notebook.opens() === opens ? over : null)])
     expect(service.texts).toEqual(['one', 'Qwo', 'three'])
     expect([service.opened - opened, t.reader.documentId, t.redrawn.mock.calls.length]).toEqual([1, `copy ${service.id}`, 0])
+    await t.notebook.close()
+  })
+  it.each(['started', 'away'] as const)('ended again as the file was opened again (%s): the same once more, the edit made once, nothing drawn again', async (how) => {
+    const t = await open()
+    await t.notebook.edit(letter, undefined, undefined, () => letter)
+    service.ends = 'after'
+    service.endsAtStart = how
+    await t.notebook.edit({ action: 'split', block: 1, offset: 2 }, undefined, undefined, () => ({ action: 'split', block: 1, offset: 2 }))
+    expect([service.texts, t.reader.documentId]).toEqual([['one', 'tx', 'wo', 'three'], `copy ${service.id}`])
+    expect([t.redrawn.mock.calls.length, t.opensAgain.mock.calls.length]).toEqual([0, 0])
     await t.notebook.close()
   })
   it('the service away for longer than a call waits for it: the edits wait and are made in order, each once', async () => {

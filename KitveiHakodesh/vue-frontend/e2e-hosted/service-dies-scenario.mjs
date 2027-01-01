@@ -181,13 +181,35 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
       await typeFive()
       await page.waitForTimeout(25_000)
       during = JSON.stringify(await rows())
-    })
+    }, true)
     await waitFor('the edits made', async () => { const now = await state(); return now?.editorIdle === true && !now.editorPendingInputs && !now.unacknowledgedDraws }, 60_000)
     const after = JSON.stringify(await rows()), told = await page.evaluate(() => window.__told)
     await page.keyboard.press('Control+s')
     await waitFor('the save', async () => (await state())?.isSaved === true, 20_000)
     const inFile = JSON.stringify(readDocx(file).paragraphs)
     if (during !== right || after !== right || inFile !== right || told.length) throw new Error(`wanted ${right}, while it was away ${during}, after ${after}, the file ${inFile}, told ${JSON.stringify(told)}`)
+    return 'made once'
+  }, 120_000)
+  for (const at of ['fastDocViewOpen', 'fastDocViewEdit']) await check(`service dies: ended again as the file is opened again, at its ${at}: what was typed is made once, nothing told`, async () => {
+    const file = await caretInTwo(`service-dies-again-${at}.docx`), right = JSON.stringify(['one', 'twoQR', 'ST', 'three'])
+    let again = null, isBack = false, isOpened = false
+    const endAgain = (request) => {
+      if (!isBack || again) return
+      if (request.url().includes('op=fastDocViewOpen')) isOpened = true
+      if (isOpened && request.url().includes(`op=${at}`)) again = serviceDies()
+    }
+    page.on('request', endAgain)
+    try {
+      await serviceDies(async () => { await typeFive(); isBack = true })
+      await waitFor('the service ended again', async () => again !== null, 20_000, 5)
+      await again
+    } finally { page.off('request', endAgain) }
+    await waitFor('the edits made', async () => { const now = await state(); return now?.editorIdle === true && !now.editorPendingInputs && !now.unacknowledgedDraws }, 60_000)
+    await page.waitForTimeout(500)
+    await page.keyboard.press('Control+s')
+    await waitFor('the save', async () => (await state())?.isSaved === true, 20_000)
+    const seen = JSON.stringify(await rows()), inFile = JSON.stringify(readDocx(file).paragraphs), told = await page.evaluate(() => window.__told)
+    if (seen !== right || inFile !== right || told.length) throw new Error(`wanted ${right}, the page ${seen}, the file ${inFile}, told ${JSON.stringify(told)}`)
     return 'made once'
   }, 120_000)
   // a close does not wait for a service that may never come: what could not be put in the document is told, the tab stays open
@@ -200,9 +222,9 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
       if ((await page.evaluate(() => window.__told)).length) throw new Error('told before the close')
       const from = Date.now()
       await page.evaluate(() => { const { tabStore } = window.__khTest; tabStore.closeTab(tabStore.activeTabId) })
-      await waitFor('the lost edits told', () => page.evaluate(() => window.__told.length > 0), 15_000)
+      await waitFor('the lost edits told', () => page.evaluate(() => window.__told.length > 0), 8_000)
       toldAfter = Date.now() - from
-    })
+    }, true)
     return `told after ${toldAfter} ms: ${JSON.stringify(await page.evaluate(() => window.__told))}, open: ${await page.evaluate(() => window.__khTest.tabStore.tabs.some((tab) => tab.title === 'service-dies-close.docx'))}`
   }, 120_000)
   // 26 keys, letters, Enters and Backspaces by chance, the service ended at a random moment among them and away for a while: all of it stands, and undo and redo go back and forth over it

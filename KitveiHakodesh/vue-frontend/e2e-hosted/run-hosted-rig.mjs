@@ -402,11 +402,15 @@ async function main() {
     else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })
     else if (editorScenario) await EDITOR_SCENARIOS[editorScenario]({ page, check, waitFor, root, log, monacoResults: option('--monaco', null), consoleErrors, connectAgain, closeByX: (title) => closeWindowsOf(started.findLast((one) => one.name === 'host').child.pid, title), serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart,
       holdService: (isHeld) => holdService(serviceExe, isHeld),
-      // (how long it is away: till the app has started it again and its pipe is there)
-      serviceDies: async (before = async () => {}) => {
-        endService(serviceExe)
+      // (how long it is away: till the app has started it again and its pipe is there; `isKeptAway`: the app finds no program to start till `before` is over)
+      serviceDies: async (before = async () => {}, isKeptAway = false) => {
+        endService(serviceExe, isKeptAway)
         const began = performance.now()
-        const back = waitFor('the service started again by the app', async () => pipeListed(), 15_000, 20).then(() => log(`the service was away ${Math.round(performance.now() - began)} ms`), (error) => log(error.message))
+        if (isKeptAway) {
+          try { await before() } finally { fs.renameSync(`${serviceExe}.aside`, serviceExe) }
+          before = async () => {}
+        }
+        const back = waitFor('the service started again by the app', async () => pipeListed(), isKeptAway ? 40_000 : 15_000, 20).then(() => log(`the service was away ${Math.round(performance.now() - began)} ms`), (error) => log(error.message))
         await before()
         await back
       } })
@@ -547,8 +551,10 @@ public static class RigWindows {
  * The service ended as a crash ends it, whoever started it: every process of this rig's own copy of it. The app starts it again by itself, at the first request that finds no pipe
  * (KitveiHakodeshServiceSelfStartingChannel.cs CallAsync -> KitveiHakodeshServiceLauncher.EnsureRunningAsync).
  */
-function endService(serviceExe) {
-  log(`ended the service (pid ${ofService(serviceExe, 'Stop-Process -Id $_.ProcessId -Force')})`)
+function endService(serviceExe, isPutAside = false) {
+  // (its program put aside first, which Windows allows while it runs: the app starts it again within a second)
+  const putAside = isPutAside ? `Rename-Item -LiteralPath '${serviceExe.replaceAll("'", "''")}' '${path.basename(serviceExe)}.aside' -ErrorAction Stop; ` : ''
+  log(`ended the service (pid ${ofService(serviceExe, `${putAside}Stop-Process -Id $_.ProcessId -Force`)})${isPutAside ? ', its program put aside' : ''}`)
 }
 /** The service held still (it answers nothing), or let go on. */
 function holdService(serviceExe, isHeld) {

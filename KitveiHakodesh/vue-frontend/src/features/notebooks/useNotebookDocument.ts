@@ -24,6 +24,7 @@
  * holds the file without sharing is tried again every few seconds; undo goes on across saves.
  */
 import { ServiceUnavailableError } from '@/webview-host/serviceAvailability'
+import { editsWaitForService } from './editsWaitForService'
 import { computed, ref, shallowReactive, shallowRef, type Ref } from 'vue'
 import type { PagedEditReach } from '@fast-doc-view-paged'
 import { useDebounceFn } from '@vueuse/core'
@@ -40,7 +41,7 @@ import { deleteNotebookFile } from '@/webview-host/bridge'
 import { fastDocViewApi, isFastDocViewNotOpenError, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
-  fastDocViewEdit, fastDocViewKeptVersions, type FastDocViewSelectionSides, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewCellPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionCopy, type FastDocViewSelectionCopy, fastDocViewSaveEdits, notebookFile,
+  fastDocViewEdit, fastDocViewKeptVersions, type FastDocViewSelectionSides, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewCellPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionCopy, type FastDocViewSelectionCopy, fastDocViewSaveEdits, notebookFile, serviceIsThere,
   type FastDocViewBlocksChange, type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewPlainFindMore, type FastDocViewNoteText, type FastDocViewSaveResult,
   fastDocViewHeaderFooterState, fastDocViewHeaderFooterText, NO_HEADERS_FOOTERS, NO_HEADER_FOOTER_TEXT, type FastDocViewHeaderFooterState, type FastDocViewHeaderFooterText,
   type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, NO_NOTE_TEXT,
@@ -74,8 +75,6 @@ export class NotebookNotDeleted extends Error {}
 const SAVE_AFTER_MS = 2000
 /** The editor has sent what was typed by then (its own wait is at most 500 ms). */
 const TYPING_SENT_AFTER_MS = 1000
-/** An edit that found no service is asked for again after this (each try goes on for some 1.5 s itself: serviceClient.ts postRpc). */
-const ASKED_AGAIN_AFTER_MS = 500
 /** A save Word's lock refused is tried again after this. */
 const SAVE_RETRY_AFTER_MS = 3000
 /** Typing has the paragraphs' lengths read again after this many characters (they are the scroll bar's weights). */
@@ -658,7 +657,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * unsaved) is opened again, and drawn whole unless it is the text it was (`goOnAsItWas`) - the journal brings back what was not saved - and `call` runs on it;
    * Word saving the file while edits are held asks the user first (`resolveChangedOutside`). `reopened` says it happened.
    */
-  async function onOpenCopy<T>(call: (documentId: string) => Promise<T>): Promise<{ value: T; reopened: boolean }> {
+  async function onOpenCopy<T>(call: (documentId: string) => Promise<T>, tries = 0): Promise<{ value: T; reopened: boolean }> {
     try {
       return { value: await call(summary.value!.documentId), reopened: false }
     } catch (error) {
@@ -666,7 +665,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       else if (isFastDocViewSourceChangedError(error) && path) {
         // VS Code keeps the undo: the new text goes in as an edit (modelService.ts updateModel). Here the steps are of the old file's bytes
         const hadSteps = hasSteps
-        const isAsItWas = isFastDocViewNotOpenError(error) && await goOnAsItWas(path).catch(() => false)      // (opening it failed: the next opening does too, and is told)
+        const isAsItWas = isFastDocViewNotOpenError(error) && await goOnAsItWas(path).catch((again) => {
+          if (again instanceof ServiceUnavailableError) throw again      // (ended again meanwhile, and not there: it is that text still, for who waits for it)
+          return isFastDocViewNotOpenError(again) && tries < 3 ? null : false      // (ended again and started again; else opening it failed: the next opening does too, and is told)
+        })
+        if (isAsItWas === null) return onOpenCopy(call, tries + 1)
         if (!isAsItWas) await openAgain(path)
         if (hadSteps && !hasSteps) firstView()?.notify('undoDroppedReopened')
         if (isAsItWas) return { value: await call(summary.value!.documentId), reopened: false }
@@ -675,36 +678,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     }
   }
 
-  /** The edit that waits for the service now: asks again at once. */
-  let askAgainNow: (() => void) | null = null
-  /** The closes under way: while there is one, an edit that finds no service fails as it did, and is told. */
-  let closesAsked = 0
-  /**
-   * An edit, asked for again for as long as the service is away: its letters stay drawn, what comes after it waits in the queue, and the app's banner tells that the service is away (serviceAvailability.ts). VS Code keeps
-   * what the other side had not acknowledged and sends it again once it is there, for 3 hours (ipc.net.ts PersistentProtocol, ProtocolConstants.ReconnectionGraceTime); here as long as the document is open.
-   */
-  async function whenServiceIsBack<T>(call: () => Promise<T>): Promise<T> {
-    for (;;) {
-      try {
-        return await call()
-      } catch (error) {
-        if (!(error instanceof ServiceUnavailableError) || closesAsked > 0) throw error
-        await new Promise<void>((resolve) => { askAgainNow = resolve; setTimeout(resolve, ASKED_AGAIN_AFTER_MS) })
-        askAgainNow = null
-        if (closesAsked > 0) throw error
-      }
-    }
-  }
-  /** For a close, which would wait for ever: what waits for the service fails now, and so does what finds none until `work` is over. */
-  async function withoutWaiting<T>(work: () => Promise<T>): Promise<T> {
-    closesAsked++
-    askAgainNow?.()
-    try {
-      return await work()
-    } finally {
-      closesAsked--
-    }
-  }
+  const { whenServiceIsBack, withoutWaiting } = editsWaitForService(serviceIsThere)
 
   /**
    * Word saved the file while this copy holds unsaved edits: the user keeps this version (written over the file) or
