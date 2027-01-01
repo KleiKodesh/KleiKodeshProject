@@ -19,6 +19,7 @@ const ACTIONS = [
   ['Backspace at its start, a letter', [3, 0], null, ['Backspace', 'Q'], ['alfa', '~hidone', '~hidtwo', 'Qbeta']],
   ['two Backspaces at its start, a letter', [3, 0], null, ['Backspace', 'Backspace', 'Q'], ['alfa', '~hidone', '~hidtwo', 'Qbeta']],
   ['Delete at the end of the one before, a letter', [0, null], null, ['Delete', 'Q'], ['alfaQhidone', '~hidtwo', 'beta']],
+  ['two Deletes there, a letter', [0, null], null, ['Delete', 'Delete', 'Q'], null],
   ['Delete there, undone', [0, null], null, ['Delete', 'Control+z'], ['alfa', '~hidone', '~hidtwo', 'beta']],
   ['a letter over them', [0, 2], [3, 2], ['Q'], ['alQta']],
   ['arrow down and a letter', [0, 2], null, ['ArrowDown', 'Q'], ['alfa', '~hidone', '~hidtwo', 'bQeta']],
@@ -35,13 +36,14 @@ async function runIn(isPages, { page, check: checkNamed, waitFor, root, log }) {
   const file = path.join(root, `hidden-paragraphs-${view}.docx`), head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', type = 'application/vnd.openxmlformats-officedocument.wordprocessingml', w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
   const cases = Object.entries(KINDS).flatMap(([kind, between]) => ACTIONS.map(([what, ...rest]) => [`${kind}: ${what}`, between, ...rest]))
   const GROUP = 5, body = cases.map(([, between], i) => plain(`group ${i}`) + plain('alfa') + between.join('') + plain('beta')).join('')
+  const letters = `<w:p>${run('ab')}${run('hid', HIDDEN)}${run('cd')}</w:p>`
   const cell = `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/></w:tcPr>${plain('calfa')}${hidden('chid')}${plain('cbeta')}</w:tc></w:tr></w:tbl>`
   writeDocxParts(file, {
     '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${type}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${type}.styles+xml"/></Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
     'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
     'word/styles.xml': `${head}<w:styles ${w}><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="HiddenTop"><w:name w:val="Hidden top"/><w:basedOn w:val="Normal"/><w:rPr>${HIDDEN}</w:rPr></w:style></w:styles>`,
-    'word/document.xml': `${head}<w:document ${w}><w:body>${body}${plain('group cell')}${cell}${plain('group cell back')}${cell}${plain('group cell del')}${cell}${plain('group end')}${plain('last')}${hidden('hidlast')}<w:sectPr/></w:body></w:document>`,
+    'word/document.xml': `${head}<w:document ${w}><w:body>${body}${plain('group cell')}${cell}${plain('group cell back')}${cell}${plain('group cell del')}${cell}${plain('group l1')}${letters}${plain('group l2')}${letters}${plain('group l3')}${letters}${plain('group l4')}${letters}${plain('group end')}${plain('last')}${hidden('hidlast')}<w:sectPr/></w:body></w:document>`,
   })
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   await check('hidden paragraphs: a plain document open for editing', async () => {
@@ -103,7 +105,11 @@ async function runIn(isPages, { page, check: checkNamed, waitFor, root, log }) {
     ['cell: a letter in the one after', { block: cases.length * GROUP + 1, offset: 2, word: 'cbeta' }, null, ['Q'], 'group cell', ['calfa', '~{chid}', 'cbQeta']],
     ['cell: Backspace at the start of the one after, a letter', { block: cases.length * GROUP + 3, offset: 0, word: 'cbeta' }, null, ['Backspace', 'Q'], 'group cell back', ['calfa', '~{chid}', 'Qcbeta']],
     ['cell: Delete at the end of the one before, a letter', { block: cases.length * GROUP + 5, offset: 5, word: 'calfa' }, null, ['Delete', 'Q'], 'group cell del', null],
-    ['end: Delete before a hidden last one, a letter', { block: cases.length * GROUP + 7, offset: null }, null, ['Delete', 'Q'], 'group end', null],
+    ['letters: Delete before hidden letters, a letter', { block: cases.length * GROUP + 7, offset: 2, word: 'ab' }, null, ['Delete', 'Q'], 'group l1', ['ab{hid}Qd']],
+    ['letters: Backspace after hidden letters, a letter', { block: cases.length * GROUP + 9, offset: 0, word: 'cd' }, null, ['Backspace', 'Q'], 'group l2', ['ab{hid}Qcd']],
+    ['letters: Delete twice before them, a letter', { block: cases.length * GROUP + 11, offset: 2, word: 'ab' }, null, ['Delete', 'Delete', 'Q'], 'group l3', ['ab{hid}Q']],
+    ['letters: two Backspaces after them, a letter', { block: cases.length * GROUP + 13, offset: 0, word: 'cd' }, null, ['Backspace', 'Backspace', 'Q'], 'group l4', ['ab{hid}Qcd']],
+    ['end: Delete before a hidden last one, a letter', { block: cases.length * GROUP + 15, offset: null }, null, ['Delete', 'Q'], 'group end', null],
   ]
   // from the last to the first: an edit moves none that are still to come
   for (const [what, from, to, keys, group] of [...special].reverse()) await check(`hidden paragraphs: ${what}: keys`, async () => { await select(from, to); told[group] = await press(keys); return told[group].join(' | ') }, 60_000)
