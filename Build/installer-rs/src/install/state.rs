@@ -120,6 +120,8 @@ const USER_SPACE_INDEX: &str = "UserSpaceIndex";
 const HEBREW_BOOKS_INDEX: &str = "HebrewBooksIndex";
 const USER_SPACE_TITLE: crate::i18n::Text = crate::i18n::Text::new("אינדקסי החיפוש בקבצים אישיים", "Search indexes of personal files");
 const HEBREW_BOOKS_TITLE: crate::i18n::Text = crate::i18n::Text::new("אינדקס החיפוש בהיברו-בוקס", "HebrewBooks search index");
+const HEBREW_BOOKS_FOLDER_TITLE: crate::i18n::Text =
+    crate::i18n::Text::new("תיקיית ספרי היברו-בוקס שהורדו וכל מה שבה", "The folder of downloaded HebrewBooks books and everything in it");
 const FOLDER_INDEX_KINDS: [(&str, &str, crate::i18n::Text); 2] =
     [(HEBREW_BOOKS_INDEX, "HebrewBooksIndexes", HEBREW_BOOKS_TITLE), (USER_SPACE_INDEX, "UserSpaceIndexes", USER_SPACE_TITLE)];
 
@@ -171,10 +173,10 @@ pub fn external_data(layout: &Layout) -> Vec<ExternalData> {
     }
     // The user's own books folder: whole folder or nothing, and kept unless asked.
     if let Some(books) = absolute(&read("HebrewBooks", "LocalFolder")) {
-        if outside(&books) && books.is_dir() {
+        if outside(&books) && books.is_dir() && !holds_more_than_books(&books, &layout.install_dir, std::env::var_os("USERPROFILE").as_deref().map(Path::new)) {
             items.push(ExternalData {
                 section: "HebrewBooks",
-                title: Text::new("ספרי היברו-בוקס שהורדו (מחק את התיקייה וכל מה שבה)", "Downloaded HebrewBooks books (delete the folder and everything in it)"),
+                title: HEBREW_BOOKS_FOLDER_TITLE,
                 delete: vec![books.clone()],
                 paths: vec![books],
                 delete_by_default: false,
@@ -182,6 +184,13 @@ pub fn external_data(layout: &Layout) -> Vec<ExternalData> {
         }
     }
     items
+}
+
+/// A whole drive, a folder the app or the user's profile is in, or one of the profile's own (Documents,
+/// Downloads): never offered for deletion, whatever the user chose as the books folder.
+fn holds_more_than_books(books: &Path, install_dir: &Path, profile: Option<&Path>) -> bool {
+    let of_profile = |p: &Path| super::is_under(p, books) || books.parent().is_some_and(|parent| super::is_under(parent, p) && super::is_under(p, parent));
+    books.parent().is_none() || super::is_under(install_dir, books) || profile.is_some_and(of_profile)
 }
 
 fn absolute(folder: &str) -> Option<PathBuf> {
@@ -207,8 +216,6 @@ pub struct FolderIndexes {
     /// The app's registry section of the kind (as in `external_data`).
     pub section: &'static str,
     pub title: crate::i18n::Text,
-    /// Shown to the user: the folders that hold them.
-    pub paths: Vec<PathBuf>,
     /// The search data's size (without the small per-document files kept beside it).
     pub bytes: u64,
     /// The index folders inside the install folder: what a clean install must step around.
@@ -230,7 +237,6 @@ pub fn folder_indexes(layout: &Layout) -> Vec<FolderIndexes> {
     for (section, sub, title) in FOLDER_INDEX_KINDS {
         let mut inside: Vec<PathBuf> = beside.iter().filter(|(_, s)| *s == section).map(|(dir, _)| dir.clone()).collect();
         let (mut paths, outside) = external.iter().find(|d| d.section == section).map(|d| (d.paths.clone(), d.delete.clone())).unwrap_or_default();
-        let is_beside = !inside.is_empty();
         // A folder the user chose inside the install folder.
         for (index, moving) in chosen_indexes(layout, section, sub) {
             if super::is_under(&index, &layout.install_dir) && !super::is_under(&root, &index) && !paths.contains(&index) {
@@ -240,11 +246,8 @@ pub fn folder_indexes(layout: &Layout) -> Vec<FolderIndexes> {
         }
         let bytes = beside.iter().filter(|(_, s)| *s == section).map(|(dir, _)| dir.clone()).chain(paths.iter().flat_map(|p| subfolders(p)));
         let bytes = bytes.map(|dir| files_size(&dir.join("engine"))).sum();
-        if is_beside {
-            paths.insert(0, root.clone());
-        }
-        if !paths.is_empty() {
-            found.push(FolderIndexes { section, title, paths, bytes, inside, outside });
+        if !inside.is_empty() || !paths.is_empty() {
+            found.push(FolderIndexes { section, title, bytes, inside, outside });
         }
     }
     found
@@ -252,17 +255,21 @@ pub fn folder_indexes(layout: &Layout) -> Vec<FolderIndexes> {
 
 /// The screenshot run's: nothing on disk is read.
 pub fn sample_folder_indexes() -> Vec<(FolderIndexes, bool)> {
-    let sample = |(section, _, title): (&'static str, &str, crate::i18n::Text), path: &str, bytes| FolderIndexes {
-        section,
-        title,
-        paths: vec![PathBuf::from(path)],
-        bytes,
-        inside: Vec::new(),
-        outside: Vec::new(),
-    };
+    let sample =
+        |(section, _, title): (&'static str, &str, crate::i18n::Text), bytes| FolderIndexes { section, title, bytes, inside: Vec::new(), outside: Vec::new() };
+    vec![(sample(FOLDER_INDEX_KINDS[0], 3_650_722_202), false), (sample(FOLDER_INDEX_KINDS[1], 240_000_000), false)]
+}
+
+/// The same for `external_data`, with the ticks as they open.
+pub fn sample_external_data() -> Vec<(ExternalData, bool)> {
+    use crate::i18n::Text;
+    let sample =
+        |section, title, path: &str, on| (ExternalData { section, title, paths: vec![PathBuf::from(path)], delete: Vec::new(), delete_by_default: on }, on);
     vec![
-        (sample(FOLDER_INDEX_KINDS[0], r"D:\HebrewBooks\HebrewBooksIndexes", 3_600_000_000), false),
-        (sample(FOLDER_INDEX_KINDS[1], r"C:\Users\user\AppData\Local\KleiKodesh\KitveiHakodeshService\UserSpaceIndexes", 240_000_000), true),
+        sample("FtsIndex", Text::new("אינדקס החיפוש בספרייה", "Library search index"), r"D:\Indexes\FtsIndex", true),
+        sample(USER_SPACE_INDEX, USER_SPACE_TITLE, r"D:\Indexes\UserSpaceIndexes", true),
+        sample(HEBREW_BOOKS_INDEX, HEBREW_BOOKS_TITLE, r"D:\Indexes\HebrewBooksIndexes", true),
+        sample("HebrewBooks", HEBREW_BOOKS_FOLDER_TITLE, r"D:\HebrewBooks", false),
     ]
 }
 
@@ -361,6 +368,17 @@ pub fn forget_everything(layout: &Layout, delete_outside: &[PathBuf], keep: &[Pa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_books_folder_that_holds_more_is_not_offered_for_deletion() {
+        let more = |books: &str| holds_more_than_books(Path::new(books), Path::new(r"C:\Users\me\AppData\Local\KleiKodesh"), Some(Path::new(r"C:\Users\me")));
+        for books in [r"D:\", r"C:\Users", r"c:\users\ME", r"C:\Users\me\Documents", r"C:\Users\me\AppData\Local"] {
+            assert!(more(books), "{books}");
+        }
+        for books in [r"D:\HebrewBooks", r"C:\Users\me\Documents\HebrewBooks"] {
+            assert!(!more(books), "{books}");
+        }
+    }
 
     #[test]
     fn folder_indexes_are_told_apart_and_survive_a_clean_install() {

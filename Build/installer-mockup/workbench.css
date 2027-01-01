@@ -1,0 +1,9 @@
+/* The page around the installer window. Nothing here is part of the installer. */
+body { margin: 0; background: #8a93a0; font: 13px 'Segoe UI', sans-serif; }
+#bar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 8px 14px; background: #20252b; color: #dde2e8; }
+#bar select, #bar button { font: inherit; padding: 3px 6px; }
+#live { margin-left: auto; color: #6fd08c; }
+#live.off { color: #ff9a8a; }
+#stage { display: flex; flex-wrap: wrap; justify-content: center; gap: 28px; padding: 32px; }
+#stage figure { margin: 0; }
+#stage figcaption { margin-bottom: 6px; color: #fff; }
