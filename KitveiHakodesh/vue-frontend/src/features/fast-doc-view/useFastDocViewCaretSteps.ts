@@ -3,7 +3,8 @@ import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
 import type { Place } from './fastDocViewCaretState'
 import { rowBlock, BLOCK_ROW, rowTextRoot } from './fastDocViewEditableParts'
 import { domPositionBeside, paragraphWithLocked, drawnCharacterBeside, domOffset, domText, placeOverThing, crossesCellParagraph, placeOverUndrawn, stepOverBreak } from '@/features/notebooks/notebookDomText'
-import { elementOfNode } from './fastDocViewEditorParts'
+import { ALL_PLACES, elementOfNode } from './fastDocViewEditorParts'
+import { stepOverTableEdge } from './fastDocViewNestedTableEdge'
 import { editTrail } from './editTrail'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
@@ -68,7 +69,18 @@ export function useFastDocViewCaretSteps({
   }
 
   /** A character step the browser gets wrong, made as the model's (VS Code cursorMoveOperations.ts). False: the browser's move. */
-  const caretStepHere = (direction: 'left' | 'right', extend: boolean) => (extend && (!!cellMoveHere(direction) || stepToTable(direction))) || edgeStepHere(direction, extend) || drawnCharacterStepHere(direction, extend)
+  const caretStepHere = (direction: 'left' | 'right', extend: boolean) => (extend && (!!cellMoveHere(direction) || stepToTable(direction))) || edgeStepHere(direction, extend) || drawnCharacterStepHere(direction, extend) || (!extend && tableEdgeStepHere(direction))
+
+  /** A step over the edge of a table that stands in a cell: to the text beside it, where the browser stops beside the table first. */
+  function tableEdgeStepHere(direction: 'left' | 'right'): boolean {
+    const selection = hostWindow.getSelection(), root = caretRoot()
+    if (!root || !selection?.focusNode || !selection.isCollapsed) return false
+    const to = stepOverTableEdge(root, selection.focusNode, selection.focusOffset, (direction === 'right') !== isRtlAt(root, selection.focusNode))
+    if (!to) return false
+    placeCaret(to.paragraph, to.isEnd ? domText(to.paragraph).length : 0, to.isEnd ? ALL_PLACES : 0)
+    revealCaretLine()
+    return true
+  }
 
   /** A selection from outside a table stepping into it: the browser stops beside the table first, at a place that is none of the text. (Then over it: putBeyondTables.) */
   function stepToTable(direction: 'left' | 'right'): boolean {

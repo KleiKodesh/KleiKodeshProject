@@ -39,7 +39,6 @@ export async function runNestedEnd({ page, check, waitFor, root }) {
       const opened = await shown(), line = opened.rows[0], told = []
       const see = async (what, text, height) => { const now = await shown(); told.push(`${what} ${now.rows.join(' ')}`); if (now.text !== text || Math.abs(now.rows[1] - height) > 2.5 || !now.isCaretThere) wrong.push(`${what}: ${JSON.stringify(now)}, wanted "${text}" and ${height}`) }
       if (Math.abs(opened.rows[1] - line) > 2.5) wrong.push(`opened: ${opened.rows}`)
-      // (not by the arrow keys: from the inner table's end they stop beside the paragraph, and the letter typed there was drawn in a line of its own until the answer; so before this rule too)
       await page.evaluate(() => {
         const last = [...document.querySelectorAll('td table')].find((one) => one.getClientRects().length > 0 && !one.closest('.paged-measure, .paged-measure-probe')).parentElement.lastElementChild, row = last.closest('[data-fast-doc-view-text-root], .paged-block')
         last.closest('[contenteditable="true"]')?.focus({ preventScroll: true })
@@ -63,6 +62,38 @@ export async function runNestedEnd({ page, check, waitFor, root }) {
       await see('y undone', '', line)
       if (wrong.length) throw new Error(wrong.join('\n      '))
       return told.join('; ')
+    }, 60_000)
+    // the browser stops beside the table, in no paragraph (VS Code's cursor is always on a text position); a letter typed there was drawn in a line of its own, and Backspace did not take it
+    await check(`nested end, ${view}: the arrows into that paragraph and out of it, and keys with the caret put beside it`, async () => {
+      const wrong = [], settled = async () => { await waitFor('the edit taken in', async () => (await page.evaluate(() => window.__fastDocViewTest.state()))?.editorIdle !== false, 30_000, 20); await page.waitForTimeout(300) }
+      const line = (await shown()).rows[0]
+      const see = async (what, text, caret, height) => { const now = await shown(); if (now.text !== text || now.caret !== caret || (caret !== 'm' && caret !== 'nested') !== now.isCaretThere || Math.abs(now.rows[1] - height) > 2.5) wrong.push(`${what}: ${JSON.stringify(now)}, wanted "${text}", the caret in "${caret}", ${height}`) }
+      const inner = () => page.evaluateHandle(() => [...document.querySelectorAll('td table')].find((one) => one.getClientRects().length > 0 && !one.closest('.paged-measure, .paged-measure-probe')))
+      for (const gap of [0, 200]) for (const way of ['ArrowRight', 'beside']) {
+        const what = `${way}, ${gap} ms`, table = await inner(), last = await table.evaluateHandle((one) => one.querySelectorAll('td')[1])
+        await last.click()
+        await page.keyboard.press('End')
+        await page.waitForTimeout(200)
+        if (way === 'beside') await table.evaluate((one) => { const at = [...one.parentElement.childNodes].indexOf(one) + 1; getSelection().setBaseAndExtent(one.parentElement, at, one.parentElement, at) })
+        else {
+          await page.keyboard.press('ArrowRight')
+          await page.waitForTimeout(gap)
+          await see(`${what}, right`, '', 'nm', line)
+        }
+        await page.waitForTimeout(gap)
+        await page.keyboard.press('x')
+        await page.waitForTimeout(60)
+        await see(`${what}, x`, 'x', 'nmx', 2 * line)
+        await page.keyboard.press('Backspace')
+        await settled()
+        await see(`${what}, Backspace`, '', 'nm', line)
+        for (const [key, caret] of [['ArrowLeft', 'm'], ['ArrowRight', 'nm'], ['ArrowRight', 'nested'], ['ArrowLeft', 'nm'], ['ArrowLeft', 'm']]) {
+          await page.keyboard.press(key)
+          await page.waitForTimeout(gap)
+          await see(`${what}, then ${key} to ${caret}`, '', caret, line)
+        }
+      }
+      if (wrong.length) throw new Error(`${wrong.length} wrong:\n      ${wrong.join('\n      ')}`)
     }, 60_000)
   }
 }

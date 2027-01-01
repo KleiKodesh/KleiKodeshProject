@@ -605,7 +605,8 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await page.keyboard.press('Control+s')
       await d.onDisk(target, 'המשך', 'the next save goes to the new file')
       must(savedText(file) === before, 'the next save changed the old file')
-      must(!fs.readdirSync(folder).some((name) => name.startsWith('~')), `left beside the files: ${fs.readdirSync(folder)}`)
+      // (the save's lock goes a moment after the new text is in its place: DocxSetAside.cs)
+      await waitFor('nothing left beside the files', async () => !fs.readdirSync(folder).some((name) => name.startsWith('~')), 5_000).catch(() => { throw new Error(`left beside the files: ${fs.readdirSync(folder)}`) })
       return path.basename(target)
     })
 
