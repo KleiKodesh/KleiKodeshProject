@@ -31,6 +31,7 @@ function setUp(paragraphs: Paragraph[]) {
   }
   const measuredBlocks: number[] = []
   const measurer = {
+    unitsPerPixel: () => 64,
     measured: new Array(6).fill(0) as number[],
     measuredColumns: new Array(6).fill(0) as number[],
     tableShapes: new Map(),
