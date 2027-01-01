@@ -245,7 +245,7 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
   }, 280_000)
 
   // one of three alike, an Enter and the Backspace that takes it back on their way as the file is opened again (modelService.ts _computeEdits: what is the same from the start, then from the end): known where it is.
-  // One pressed while the file is read is refused and told, and what comes behind it: never made in another paragraph. Few are at 40 ms and more
+  // One pressed while the file is read is refused and told, and what comes behind it: never made in another paragraph. On a quick machine few are at 40 ms and more
   await check('file changed: a paragraph put in above or the first one gone, in one of three alike End Q Enter Backspace R: the letters in the one they were typed in', async () => {
     const wrong = []
     let refused = 0, late = 0
@@ -283,7 +283,8 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
       else wrong.push(`${isAbove ? 'one above' : 'the first gone'}, "${text}", paragraph ${at}, ${gap} ms: ${inFile}, told ${JSON.stringify([...new Set(told)])}`)
     }
     if (wrong.length) throw new Error(`${wrong.length} of 60 wrong, ${refused} refused and told:\n      ${wrong.join('\n      ')}`)
-    if (late > 5) throw new Error(`${late} of the 24 at 40 and 60 ms refused`)
+    // (how many go by the machine: none here on Linux, 15 on GitHub's Windows. All but a few: the paragraph is not known, as it once was not)
+    if (late > 20) throw new Error(`${late} of the 24 at 40 and 60 ms refused`)
     return `60 times, ${refused} refused and told, ${late} of them at 40 or 60 ms`
   }, 280_000)
 
