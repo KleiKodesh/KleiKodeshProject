@@ -122,6 +122,15 @@ describe('what was typed and not sent', () => {
       await saved
       expect(asked.filter((one) => one === 'text' || one === written)).toEqual(['text', written])
     })
+    it('a letter typed here while Ctrl+S waits for it is in the file saved: unsaved no more', async () => {
+      const saved = notebook.save()
+      notebook.noteTyped(false)
+      await notebook.edit({ action: 'text', block: 0, offset: 0, length: 0, text: 'b' }, { text: 'b' })
+      letterComes()
+      await saved
+      expect(asked).toEqual(['text', 'text', 'save'])
+      await vi.waitFor(() => expect(file.hasUnsavedChanges()).toBe(false), { timeout: 2500 })
+    })
     it.each([['Ctrl+S', () => notebook.save()], ['Save As', () => notebook.saveAs('other.docx')], ['deleting it', () => notebook.remove(false)]])('%s fails when it cannot be sent: nothing is written without it and called saved', async (_name, save) => {
       otherFlush = async () => { throw new Error('no editor') }
       await expect(save()).rejects.toThrow('no editor')
