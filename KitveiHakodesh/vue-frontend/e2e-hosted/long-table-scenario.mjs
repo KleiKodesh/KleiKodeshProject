@@ -296,14 +296,17 @@ export async function runLongTable({ page, check, waitFor, root, log }) {
     const toRowEither = async (word) => {
       const wanted = Number(word.match(/\d+/)[0])
       let by = -300      // (past the table's end no row is there to go by)
-      for (let step = 0; step < 120; step++) {
+      for (let tries = 0; tries < 160; tries++) {
         const at = await placeOf(word)
         if (at) return at
-        const first = await page.evaluate(() => { for (const row of document.querySelectorAll('.paged-page:not(.paged-page-loading) .paged-block tr')) { const box = row.getClientRects()[0], body = row.closest('.paged-page-body').getBoundingClientRect(), number = row.cells[row.cells.length - 1].textContent.match(/r(\d+)c/)?.[1]; if (number && box && box.top >= body.top - 2 && box.bottom <= body.bottom + 2 && box.top > 150 && box.top < innerHeight) return Number(number) } return null })
-        if (first !== null) by = first > wanted ? -300 : 300
+        const first = await page.evaluate(() => { for (const row of document.querySelectorAll('.paged-page:not(.paged-page-loading) .paged-block tr')) { const box = row.getClientRects()[0], body = row.closest('.paged-page-body').getBoundingClientRect(), number = row.cells[row.cells.length - 1].textContent.match(/r(\d+)c/)?.[1]; if (number && box && box.left < body.right && box.right > body.left && box.top >= body.top - 2 && box.bottom <= body.bottom + 2 && box.top > 150 && box.top < innerHeight) return Number(number) } return null })
+        // (near it smaller steps, other up than down: by the same ones it was over the window's top and under it in turns)
+        const step = first !== null && Math.abs(first - wanted) < 15 ? 110 : 300
+        if (first !== null) by = first > wanted ? -step : step === 110 ? 70 : step
         await page.mouse.move(640, 450); await page.mouse.wheel(0, by); await page.waitForTimeout(90)
       }
-      throw new Error(`${word} does not come into the window`)
+      const shown = await page.evaluate((word) => [document.querySelector('.paged-page')?.closest('[class*="scroller"]')?.scrollTop, innerHeight, [...document.querySelectorAll('.paged-page')].map((one) => { const box = one.getBoundingClientRect(), body = one.querySelector('.paged-page-body')?.getBoundingClientRect(), rows = [...one.querySelectorAll('.paged-block tr')].filter((row) => { const at = row.getClientRects()[0]; return at && at.top >= body.top - 2 && at.bottom <= body.bottom + 2 }); return `${Math.round(box.top)}+${Math.round(box.height)} ${one.className.includes('loading') ? 'loading' : ''} ${rows[0]?.textContent.slice(0, 8)}..${rows.at(-1)?.textContent.slice(0, 8)}` }), [...document.querySelectorAll('.paged-block td p')].filter((one) => one.textContent.includes(word)).map((one) => { const at = one.getClientRects()[0]; return `${one.textContent.slice(0, 20)}@${at ? Math.round(at.top) : 'none'}` })], word)
+      throw new Error(`${word} does not come into the window: ${JSON.stringify(shown)}; before it ${JSON.stringify(seen)}`)
     }
     const rest = async () => { await settled(); await page.waitForTimeout(450) }
     const where = async (name) => {
@@ -316,28 +319,8 @@ export async function runLongTable({ page, check, waitFor, root, log }) {
       })
       seen.push(`${name} ${now}`)
     }
-    const at = await toRow('r150b')
-    await page.mouse.click(at.x, at.y); await page.keyboard.press('Home'); await rest()
-    const press = async (key, times, pause) => { for (let i = 0; i < times; i++) { await page.keyboard.press(key); await page.waitForTimeout(pause) } }
-    for (const [letter, moves] of [['Q', []], ['W', [['ArrowDown', 30, 25]]], ['E', [['ArrowUp', 55, 25]]], ['R', [['PageDown', 2, 300]]], ['T', [['PageUp', 3, 300]]], ['Y', [['Control+End', 1, 300], ['ArrowUp', 4, 25]]]]) {
-      for (const [key, times, pause] of moves) await press(key, times, pause)
-      await rest(); await page.keyboard.type(letter); await rest(); await where(letter)
-    }
-    await page.keyboard.press('Control+f')
-    await page.locator('[data-test="find-input"]:visible').first().fill('r250b')
-    await page.keyboard.press('Enter'); await page.waitForTimeout(700); await page.keyboard.press('Escape'); await page.keyboard.press('ArrowRight'); await page.keyboard.type('V'); await rest(); await where('V')
-    // rows gone to one after another, both ways
-    await page.keyboard.press('Control+Home'); await page.waitForTimeout(300)
-    for (const row of [30, 90, 120, 200, 270]) { const there = await toRow(`r${row}b`); await page.mouse.click(there.x, there.y); await page.keyboard.type('z'); await rest(); await where(`z${row}`) }
-    // the reader scrolled away from the caret's row: the next letter, and an undo, bring it back
     const wheel = async (by, times) => { await page.mouse.move(640, 450); for (let i = 0; i < times; i++) { await page.mouse.wheel(0, by); await page.waitForTimeout(40) } await page.waitForTimeout(500) }
-    for (const [name, act] of [['m', () => page.keyboard.type('m')], ['undo', () => page.keyboard.press('Control+z')]]) {
-      await wheel(-400, 30)
-      const away = await placeOf('zr270b') ?? await placeOf('mzr270b') ?? await placeOf('zmr270b')
-      await act(); await rest(); await page.waitForTimeout(600); await where(`${name} from away`)
-      const inView = await page.evaluate(() => { const row = getSelection().focusNode?.parentElement?.closest('tr')?.getClientRects()[0]; return !!row && row.top > 100 && row.bottom < innerHeight })
-      if (away || !inView) seen.push(`${name}: ${away ? 'the row was in view before' : 'NOT BROUGHT INTO VIEW'}`)
-    }
+    // (these first, and all they type taken back: the letters after them go where the caret comes to, by the fonts in one of the rows looked for)
     // Find from a page far from the caret's row and from the match: what is typed next goes to the match
     for (const word of ['r250b', 'r60b', 'r180b']) {
       const there = await toRowEither('r160c'); await page.mouse.click(there.x, there.y); await page.keyboard.type('abcdefghijklmnopqrstuvwxyzabcdefghijk'); await rest()
@@ -369,6 +352,28 @@ export async function runLongTable({ page, check, waitFor, root, log }) {
       const text = await textAt()
       if (!wanted.test(text)) seen.push(`${key} over a word selected and away: NOT its row's text but "${text}"`)
       await page.keyboard.press('Control+z'); await rest()
+    }
+    await page.keyboard.press('Control+Home'); await page.waitForTimeout(300)
+    const at = await toRow('r150b')
+    await page.mouse.click(at.x, at.y); await page.keyboard.press('Home'); await rest()
+    const press = async (key, times, pause) => { for (let i = 0; i < times; i++) { await page.keyboard.press(key); await page.waitForTimeout(pause) } }
+    for (const [letter, moves] of [['Q', []], ['W', [['ArrowDown', 30, 25]]], ['E', [['ArrowUp', 55, 25]]], ['R', [['PageDown', 2, 300]]], ['T', [['PageUp', 3, 300]]], ['Y', [['Control+End', 1, 300], ['ArrowUp', 4, 25]]]]) {
+      for (const [key, times, pause] of moves) await press(key, times, pause)
+      await rest(); await page.keyboard.type(letter); await rest(); await where(letter)
+    }
+    await page.keyboard.press('Control+f')
+    await page.locator('[data-test="find-input"]:visible').first().fill('r250b')
+    await page.keyboard.press('Enter'); await page.waitForTimeout(700); await page.keyboard.press('Escape'); await page.keyboard.press('ArrowRight'); await page.keyboard.type('V'); await rest(); await where('V')
+    // rows gone to one after another, both ways
+    await page.keyboard.press('Control+Home'); await page.waitForTimeout(300)
+    for (const row of [30, 90, 120, 200, 270]) { const there = await toRow(`r${row}b`); await page.mouse.click(there.x, there.y); await page.keyboard.type('z'); await rest(); await where(`z${row}`) }
+    // the reader scrolled away from the caret's row: the next letter, and an undo, bring it back
+    for (const [name, act] of [['m', () => page.keyboard.type('m')], ['undo', () => page.keyboard.press('Control+z')]]) {
+      await wheel(-400, 30)
+      const away = await placeOf('zr270b') ?? await placeOf('mzr270b') ?? await placeOf('zmr270b')
+      await act(); await rest(); await page.waitForTimeout(600); await where(`${name} from away`)
+      const inView = await page.evaluate(() => { const row = getSelection().focusNode?.parentElement?.closest('tr')?.getClientRects()[0]; return !!row && row.top > 100 && row.bottom < innerHeight })
+      if (away || !inView) seen.push(`${name}: ${away ? 'the row was in view before' : 'NOT BROUGHT INTO VIEW'}`)
     }
     told(`walk ${merged}`, seen)
     if (seen.some((one) => /NO RECT|NOT ON|NOT BROUGHT|no caret/.test(one))) throw new Error('the caret is not where a page shows it')
