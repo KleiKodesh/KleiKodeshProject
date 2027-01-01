@@ -192,15 +192,16 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
   }, 120_000)
   for (const at of ['fastDocViewOpen', 'fastDocViewEdit']) await check(`service dies: ended again as the file is opened again, at its ${at}: what was typed is made once, nothing told`, async () => {
     const file = await caretInTwo(`service-dies-again-${at}.docx`), right = JSON.stringify(['one', 'twoQR', 'ST', 'three'])
-    let again = null, isBack = false, isOpened = false
+    // (from the first end on: the app has it back within 60 ms, and the page may open the file again before all five keys are pressed)
+    let again = null, isOpened = false
     const endAgain = (request) => {
-      if (!isBack || again) return
+      if (again) return
       if (request.url().includes('op=fastDocViewOpen')) isOpened = true
       if (isOpened && request.url().includes(`op=${at}`)) again = serviceDies()
     }
     page.on('request', endAgain)
     try {
-      await serviceDies(async () => { await typeFive(); isBack = true })
+      await serviceDies(typeFive)
       await waitFor('the service ended again', async () => again !== null, 20_000, 5)
       await again
     } finally { page.off('request', endAgain) }
