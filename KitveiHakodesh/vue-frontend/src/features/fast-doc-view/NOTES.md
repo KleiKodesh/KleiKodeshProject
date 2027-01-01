@@ -143,7 +143,8 @@ once it is. Its letters stay drawn, what is typed after it waits behind it, and 
 and is told as any edit that failed (`withoutWaiting`). A close while the first call that finds no service is still on its way waits for that call: up to 25 s in the app (pipe 5 s, start 20 s; KitveiHakodeshServiceLauncher.cs).
 Ended again while the file is opened again after it: the same is done once more (`onOpenCopy`), the carets and what waits stay.
 Limits: "try again" in the banner loads the whole page again (serviceAvailability.ts `retryService`), and what waits goes with it; App.vue's `beforeunload` has the browser ask first (in the app not checked). Nothing tells the service
-that an edit sent again is the same one: where it lived on and its answer alone was lost, it is made twice (the app's channel sends a call once more too, KitveiHakodeshServiceSelfStartingChannel.cs); no way to that is known.
+that an edit sent again is the same one; no layer stops waiting for an answer by time while the service lives (postRpc, ServiceRpcRelay.cs, KitveiHakodeshServicePipeChannel.cs: 5 s to connect alone; PipeServer.cs), so none is made twice.
+Later: VS Code tells of a lost connection at once ("Disconnected. Attempting to reconnect...", remote.ts `ConnectionLost`), our banner comes when the first call has failed, up to 25 s in the app.
 
 Work: a command that waits is one queued input; a step over a picture reads the caret's one paragraph (`thingsAt`), what changed in it since it was drawn worked out once (`MovedInText`). Nothing follows the document's size.
 Tests: live `keys-in-turn` (each case slowly, held back and 0-30 ms apart, both views), `file-changed`, `service-dies` (Linux rig alone).
