@@ -1,5 +1,5 @@
 /** Lists while typing: the keys of a list item (Enter, Tab, Backspace at its start), and a marker typed as text that begins a list. */
-import type { Place } from './fastDocViewCaretState'
+import type { Place, CaretFormat } from './fastDocViewCaretState'
 import type { CapturedSelection, WaitingRange } from './fastDocViewEditorParts'
 import { RefusedAsChanged, RefusedEdit } from './fastDocViewEditing'
 import { showToast } from '@/composables/useToast'
@@ -9,13 +9,24 @@ import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLi
 import { UNLABELLED_ITEM_ATTRIBUTE, domText } from '@/features/notebooks/notebookDomText'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewListsFunctions {
+  isListItem: (block: number) => Promise<boolean>
+  leaveList: (block: number) => Promise<Place>
+  isEmptySectionEnd: (root: Element) => boolean
+  isEmptyListItem: (block: number) => Promise<boolean>
+  listFromMarker: (at: Place) => Promise<Place>
+  enterAt: (at: Place, look?: CaretFormat | null) => Promise<Place>
+  isListItemKey: (type: string, at: Place) => boolean
+}
+
 export function useFastDocViewLists({
-  session, fastDocument, hostWindow, caretState, nextFrame, kindAt, blockElement, opensNow, opensOf, previousParagraph, formatRefusal, rangeOf, typing, textKnownHere,
+  session, fastDocument, hostWindow, caretState, nextFrame, kindAt, blockElement, opensNow, opensOf, previousParagraph, formatRefusal, rangeOf, textKnownHere,
   viewSent, bringIn, editHere, waiting, replace, replaceLines, follow, commandRangeOf, modelRangeFor, caretMoves, leftPlaces, run, stepCell, captureSelection, inTurn,
   drawingsOf, restoreSelection, formatPlaces, caretFormatAt, caretFormatFields,
 }: Pick<EditorFunctions,
   'session' | 'fastDocument' | 'hostWindow' | 'caretState' | 'nextFrame' | 'kindAt' | 'blockElement' | 'opensNow' | 'opensOf' | 'previousParagraph' | 'formatRefusal' |
-  'rangeOf' | 'typing' | 'textKnownHere' | 'viewSent' | 'bringIn' | 'editHere' | 'waiting' | 'replace' | 'replaceLines' | 'follow' | 'commandRangeOf' | 'modelRangeFor' |
+  'rangeOf' | 'textKnownHere' | 'viewSent' | 'bringIn' | 'editHere' | 'waiting' | 'replace' | 'replaceLines' | 'follow' | 'commandRangeOf' | 'modelRangeFor' |
   'caretMoves' | 'leftPlaces' | 'run' | 'stepCell' | 'captureSelection' | 'inTurn' | 'drawingsOf' | 'restoreSelection' | 'formatPlaces' | 'caretFormatAt' |
   'caretFormatFields'>) {
   /** Paragraph `block` is a list item (asked from the service: only on a key that may act on the item). */
@@ -170,7 +181,7 @@ export function useFastDocViewLists({
     if (!isAtStart(at) || (type !== 'insertParagraph' && type !== 'deleteContentBackward' && type !== 'deleteWordBackward')) return false
     const element = blockElement(at.block)
     if (!element || !(element.querySelector(`.list-marker, [${UNLABELLED_ITEM_ATTRIBUTE}]`) || isEmptySectionEnd(element))) return false
-    const typed = typing()
+    const typed = caretState.typing
     return type !== 'insertParagraph' || ((typed?.block === at.block ? typed.text : textKnownHere(at.block) ?? domText(element)) === '' && showsOnlyItsLabel(element))
   }
 

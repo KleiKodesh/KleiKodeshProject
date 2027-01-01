@@ -31,6 +31,6 @@ saves more than it costs. Nothing here blocks a landing or turns a check red.
 | notes every session loads (CLAUDE.md + orchestrator skill) | 300 lines | 300 (was about 730) |
 | a piece, from its beginning to master | 2 days; longer: the user is told why | text beside objects: since 25 December |
 | reviews of a piece | one in full, one of the mends | typing and tables had many |
-| a source file | one job; from about 1,000 lines on, ask whether it still has one | useFastDocViewEditor.ts 6,700: split after the three landings |
+| a source file | one job; from about 1,000 lines on, ask whether it still has one | useFastDocViewEditor.ts 7,045: split on 2026-12-31, now 1,293 |
 
 Not to repeat (2026-12-31): a limit of 16 ms a letter, whose attempts broke the layout of five test documents; commands a few ms over Monaco listed as bugs.

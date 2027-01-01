@@ -1,6 +1,8 @@
-import type { FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditPlaces, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import type { ModelComposition } from './fastDocViewEditorParts'
 import type { DrawnText } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewSplice } from './fastDocViewTextChange'
+import type { ParagraphBefore } from './fastDocViewReopened'
 
 /**
  * `fields`: a drawn place's fieldPartsBefore (a page number counts no text in the drawing, its saved result does in the file).
@@ -19,7 +21,7 @@ import type { FastDocViewSplice } from './fastDocViewTextChange'
  * `isEmptied`: an end of a selection whose letters an edit before took out: a caret for what is put in, nothing for a delete or a cut to take.
  * `isBefore`: the caret moves counted of what waits and was put behind it, at the same offset since another view took out the letters between: that goes in behind it still.
  */
-export interface Place { /** Of a caret an input left: the selection stands as it was, nothing is put anywhere. */ isStanding?: true; places?: number; within?: number; /** A selection's start, its caret there: it was moved backwards. */ isPoint?: true; /** A selection's start: it is one cell of a table, selected as a cell. */ isCell?: true; isEmptied?: true; told?: { change: UntoldChange; block: number; offset: number }; sides?: CaretSides; block: number; offset: number; fields?: number; drawn?: DrawnText; isDocumentEdge?: true; inModel?: true; shown?: string; isLost?: true | 'unlessSame'; isKept?: true; from?: Place; isBefore?: ReadonlySet<number> }
+export interface Place { /** With 'unlessSame': its paragraph in the file as it was before it was opened again, by which it is found once what the page drew before it is made. */ was?: ParagraphBefore; /** Of a caret an input left: the selection stands as it was, nothing is put anywhere. */ isStanding?: true; /** session.opens of the row it was read from, which showed the file as it was before it was opened again. */ opens?: number; places?: number; within?: number; /** A selection's start, its caret there: it was moved backwards. */ isPoint?: true; /** A selection's start: it is one cell of a table, selected as a cell. */ isCell?: true; isEmptied?: true; told?: { change: UntoldChange; block: number; offset: number }; sides?: CaretSides; block: number; offset: number; fields?: number; drawn?: DrawnText; isDocumentEdge?: true; inModel?: true; shown?: string; isLost?: true | 'unlessSame'; isKept?: true; from?: Place; isBefore?: ReadonlySet<number> }
 export interface CaretSides { backward?: [Place, Place]; forward: [Place, Place] }
 /** Paragraphs an undo changed: `splice` gets its `replaced` once it is read; `was`: their texts before it (null: not known); `others`: the other views' edits till then. */
 export interface UntoldChange { splice: FastDocViewSplice; was: string[] | null; others: number }
@@ -47,6 +49,21 @@ export interface CaretState {
   typedCaret: Place | null
   /** The typing sent last: a key that goes on from there continues its undo step. */
   lastTyping: { block: number; kind: TypingKind; caret: number; endsWithSpace: boolean } | null
+  /**
+   * The typing not sent: its paragraph, its text as the file has it, and `text`: the paragraph with every key typed so far
+   * applied, at the key's beforeinput (VS Code's cursor `type()` edits the model at the key; the view only draws it). What
+   * is sent is this text, never read back from the DOM: a Pages relayout may redraw or swap the block's copy mid-typing.
+   * `over`: the selection its first key replaced; every key after it is typed on behind that place.
+   */
+  typing: { block: number; sentText: string; text: string; kind: TypingKind; continuesUndoStep: boolean; opens: number; checkDrawn?: boolean; caret?: number; over?: { offset: number; length: number; pointIsStart?: true }; sides?: FastDocViewEditPlaces } | null
+
+  /** The text root the page's last key was typed into (kept when a redraw takes it out: the Pages view may put it back), and its block. */
+  lastTypedInto: HTMLElement | null
+
+  lastTypedBlock: number
+
+  /** The word an IME composes now. */
+  compositionStart: ModelComposition | null
   /** Where the last queued input left the model's caret (null: unknown); the next queued key is typed there. */
   modelCaret: Place | null
   /**
@@ -90,8 +107,37 @@ export interface CaretState {
   isHeldOff: boolean
   /** Counts the user's edits, caret moves and clicks in the text: a selection put back after formatting never overrides one. */
   userActs: number
+  /** The letter of the key pressed last, whose text is told right after it (null: a key an IME takes). An IME's text comes with none. */
+  keyLetter: string | null
+  /**
+   * Where an IME composes when the drawn caret is not the text's (composesAway): a box of its own over the text, so that what it draws is in no
+   * paragraph. VS Code: the IME always writes into a text area beside the text, textAreaEditContextInput.ts. Null: it composes in the text.
+   */
+  composeBox: HTMLElement | null
+  /** The DOM selection as it was read last. */
+  toldSelection: StaticRange | null
+  /** The pointer that is down in the text, with the buttons it was pressed with: a selection may be being dragged. */
+  dragPointer: { id: number; buttons: number } | null
+  /** Its moves, counted: one since what it selected was read last (keptSelection.dragMoves) may have selected on; nothing else says so, a row drawn again puts a caret back too (FastDocViewBlock). */
+  dragMoves: number
+  /** How many there were at the press, and the clicks it was the last of (2: a word, 3: a paragraph). */
+  movesAtPress: number
+  /** Of the press that is down or was last: 1, 2 for a double one, 3. */
+  clicks: number
+  /** Its moves when the editor's own selection or caret landed while it was down; null: none did. */
+  movesAtLanding: number | null
+  /** The user's caret or selection to put back, while an input for it waits; `drawn`: as it was read; `caret`: landing. */
+  keptSelection: { places: [Place, Place]; drawn: [Place, Place]; range: StaticRange; moves: number; isBackward: boolean; caret: Place | null; isBegunElsewhere: boolean; dragMoves: number } | null
+  /** The caret was in paragraphs another view added or took away, where is not told: there is none until the user puts it. */
+  isCaretGone: boolean
+  /** The virtual selection whose end's row another view's edit has drawn again, until it is shown again. */
+  keptVirtual: VirtualSelection | null
+  /** The user's clicks, touches and Ctrl+A in the text. */
+  selectionActs: number
 }
 export const newCaretState = (): CaretState => ({
-  lastCaret: null, typedCaret: null, lastTyping: null, modelCaret: null, modelCaretMoves: 0, modelTypedTo: null, virtual: null, isUsersSelection: false, isParagraphClicked: false,
+  lastCaret: null, typedCaret: null, lastTyping: null, typing: null, compositionStart: null, lastTypedInto: null, lastTypedBlock: -1, modelCaret: null, modelCaretMoves: 0, modelTypedTo: null, virtual: null, isUsersSelection: false, isParagraphClicked: false,
   isCaretPut: false, isAwayAtFocus: false, awaitingCaret: 0, landing: null, composedRoot: null, caretFormat: null, isHeldOff: false, userActs: 0,
+  keyLetter: null, composeBox: null,
+  toldSelection: null, dragPointer: null, dragMoves: 0, movesAtPress: 0, clicks: 1, movesAtLanding: null, keptSelection: null, isCaretGone: false, keptVirtual: null, selectionActs: 0,
 })

@@ -7,11 +7,24 @@ import { elementOfNode } from './fastDocViewEditorParts'
 import { editTrail } from './editTrail'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewCaretStepsFunctions {
+  kindDrawn: (block: number) => string | undefined
+  shownRoot: ({ block, offset, places }: Place, from?: HTMLElement | null) => HTMLElement | null
+  isRtlAt: (root: Element, node: Node) => boolean
+  caretRoot: () => HTMLElement | null
+  placeCaretFrom: (root: HTMLElement, { offset, places }: Place, extend: boolean) => void
+  stepTo: (place: () => Place | null, extend: boolean) => true
+  lockedAtCaret: () => Element | null
+  caretStepHere: (direction: "left" | "right", extend: boolean) => boolean
+  wordMoveHere: (direction: "left" | "right", extend: boolean) => boolean
+}
+
 export function useFastDocViewCaretSteps({
-  options, host, hostWindow, caretState, kindAt, blockElement, placeOf, endOfDrawn, nextParagraph, previousParagraph, typing, textKnownHere, revealCaretLine, bringIn,
+  options, host, hostWindow, caretState, kindAt, blockElement, placeOf, endOfDrawn, nextParagraph, previousParagraph, textKnownHere, revealCaretLine, bringIn,
   placeCaret, landWhenDrawn, cellMoveHere, wordStep,
 }: Pick<EditorFunctions,
-  'options' | 'host' | 'hostWindow' | 'caretState' | 'kindAt' | 'blockElement' | 'placeOf' | 'endOfDrawn' | 'nextParagraph' | 'previousParagraph' | 'typing' |
+  'options' | 'host' | 'hostWindow' | 'caretState' | 'kindAt' | 'blockElement' | 'placeOf' | 'endOfDrawn' | 'nextParagraph' | 'previousParagraph' |
   'textKnownHere' | 'revealCaretLine' | 'bringIn' | 'placeCaret' | 'landWhenDrawn' | 'cellMoveHere' | 'wordStep'>) {
   /** The kind of a block that is drawn, also when its reading is not kept any more. */
   function kindDrawn(block: number): string | undefined {
@@ -163,7 +176,7 @@ export function useFastDocViewCaretSteps({
     // the drawn caret's text is the model's here (typing drawn and buffered included)
     // (a paragraph not read yet: as it is drawn)
     const drawnText = (block: number) => { const drawn = kindDrawn(block) === 'paragraph' ? blockElement(block) : null; return drawn ? domText(drawn) : undefined }
-    const textOf = (block: number) => typing()?.block === block ? typing()!.text : textKnownHere(block) ?? drawnText(block)
+    const textOf = (block: number) => caretState.typing?.block === block ? caretState.typing.text : textKnownHere(block) ?? drawnText(block)
     const forward = (direction === 'right') !== isRtlAt(root, selection!.focusNode!)
     if (extend && cellMoveHere(forward ? 'wordRight' : 'wordLeft')) return true
     const from = forward && root.classList.contains('paged-break-only') ? { block: at.block, offset: domText(root).length } : at

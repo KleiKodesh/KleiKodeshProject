@@ -1,10 +1,20 @@
 /** A format set with nothing selected, for the text typed there next (CaretState.caretFormat). */
 import type { Place, CaretFormat } from './fastDocViewCaretState'
 import { samePlace } from './fastDocViewPlaces'
-import { ref } from 'vue'
-import type { CapturedSelection, WaitingRange } from './fastDocViewEditorParts'
+import { ref, type Ref } from 'vue'
+import type { CapturedSelection, WaitingRange, TypedTextFields } from './fastDocViewEditorParts'
 import type { FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
+
+/** What the other parts take of this one. */
+export interface FastDocViewCaretFormatFunctions {
+  caretFormatAt: (at: Place | null | undefined) => CaretFormat | null
+  caretFormatFields: (pending: CaretFormat) => TypedTextFields
+  caretFormatVersion: Ref<number, number>
+  setCaretFormat: (target: CapturedSelection | null, format: FastDocViewRunFormat, clear: boolean, isSet?: () => void) => boolean
+  caretFormatHere: () => { format: FastDocViewRunFormat; clear: boolean; } | null
+  dropCaretFormatAwayFrom: (places: [Place, Place] | null) => void
+}
 
 export function useFastDocViewCaretFormat({
   caretState, selectionPlaces, pendingInputs, replay, movesPressed, waiting, modelRangeFor, caretMoves, asInput, inTurn, captureFormatTarget,

@@ -6,24 +6,33 @@ import { RefusedAsChanged, FastDocViewTextChanged, type FastDocViewBeforeEdit, R
 import { isRefusal } from './fastDocViewRefusals'
 import type { Place, VirtualSelection } from './fastDocViewCaretState'
 import { readDrawing, readsAs } from '@/features/notebooks/notebookDomText'
-import { samePlace, replacedOffset, sidesOfRange, caretOverCells } from './fastDocViewPlaces'
+import { samePlace, replacedOffset, sidesOfRange, caretOverCells, isEmptiedAt, caretOf, isLostRange } from './fastDocViewPlaces'
 import { nextTick } from 'vue'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewSelectionSides } from '@/webview-host/notebooksApi'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
+
+/** What the other parts take of this one. */
+export interface FastDocViewCopyAndCutFunctions {
+  captureSelection: (isCut?: boolean) => CapturedSelection | null
+  clipboardEnds: (from: Place, to: Place) => ReturnType<(start: Place, end: Place) => Promise<{ start: Place; end: Place; sides: FastDocViewSelectionSides; }>>
+  cutOffsets: (start: Place, end: Place) => { cutOffset: number; cutEndOffset: number; }
+  cutRange: (cut: CapturedCut, check: (start: Place, end: Place) => Promise<[Place, Place]>, written?: () => void) => Promise<Place | null>
+  keptSelected: (selected: VirtualSelection | null, keyWork: () => Promise<Place | null>) => () => Promise<Place | null>
+}
 
 export function useFastDocViewCopyAndCut({
   session, host, hostWindow, caretState, kindAt, blockElement, selectionPlaces, opensNow, isWholeDocument, opensOf, refusals, unlessRefused, isNothing, ofSelected,
-  isEmptyRange, copyEnds, checkRange, rangeOf, splices, typing, sendTyping, takeBackTyping, takeBackDelete, drawnTextKnown, isSelectionOverRows, typeInPage, startPending,
-  replay, queue, movesPressed, editHere, waiting, structureInPage, deleteLookInPage, cells, placeCaret, placesNow, isEmptiedAt, caretOf, caretMoves, leftAt, leftPlaces, run,
-  readInTurn, readFromDrawing, editsOver, isFollowed, isLostRange, rangeInTurn, isSelectionToCome, isLeftLost, replacingAction, windowPresses, givesFocusBack, selectTarget,
+  isEmptyRange, copyEnds, checkRange, rangeOf, splices, sendTyping, takeBackTyping, takeBackDelete, drawnTextKnown, isSelectionOverRows, typeInPage, startPending,
+  replay, queue, movesPressed, editHere, waiting, structureInPage, deleteLookInPage, cells, placeCaret, placesNow, caretMoves, leftAt, leftPlaces, run,
+  readInTurn, readFromDrawing, editsOver, isFollowed, rangeInTurn, isSelectionToCome, isLeftLost, replacingAction, windowPresses, givesFocusBack, selectTarget,
 }: Pick<EditorFunctions,
   'session' | 'host' | 'hostWindow' | 'caretState' | 'kindAt' | 'blockElement' | 'selectionPlaces' | 'opensNow' | 'isWholeDocument' | 'opensOf' | 'refusals' |
-  'unlessRefused' | 'isNothing' | 'ofSelected' | 'isEmptyRange' | 'copyEnds' | 'checkRange' | 'rangeOf' | 'splices' | 'typing' | 'sendTyping' | 'takeBackTyping' |
+  'unlessRefused' | 'isNothing' | 'ofSelected' | 'isEmptyRange' | 'copyEnds' | 'checkRange' | 'rangeOf' | 'splices' | 'sendTyping' | 'takeBackTyping' |
   'takeBackDelete' | 'drawnTextKnown' | 'isSelectionOverRows' | 'typeInPage' | 'startPending' | 'replay' | 'queue' | 'movesPressed' | 'editHere' | 'waiting' |
-  'structureInPage' | 'deleteLookInPage' | 'cells' | 'placeCaret' | 'placesNow' | 'isEmptiedAt' | 'caretOf' | 'caretMoves' | 'leftAt' | 'leftPlaces' | 'run' | 'readInTurn' |
-  'readFromDrawing' | 'editsOver' | 'isFollowed' | 'isLostRange' | 'rangeInTurn' | 'isSelectionToCome' | 'isLeftLost' | 'replacingAction' | 'windowPresses' |
+  'structureInPage' | 'deleteLookInPage' | 'cells' | 'placeCaret' | 'placesNow' | 'caretMoves' | 'leftAt' | 'leftPlaces' | 'run' | 'readInTurn' |
+  'readFromDrawing' | 'editsOver' | 'isFollowed' | 'rangeInTurn' | 'isSelectionToCome' | 'isLeftLost' | 'replacingAction' | 'windowPresses' |
   'givesFocusBack' | 'selectTarget'>) {
   /**
    * The selection to the clipboard. Resolves true once the clipboard holds it, false when that failed, and null when nothing of
@@ -110,7 +119,7 @@ export function useFastDocViewCopyAndCut({
     const isPlainEnd = (place: Place) => {
       const element = blockElement(place.block), text = place.isDocumentEdge || place.isLost ? null : drawnTextKnown(place.block)
       const read = element && text !== null ? readDrawing(element) : null
-      const typed = typing()
+      const typed = caretState.typing
       return !!read && readsAs(read, typed?.block === place.block ? typed.text : text!) && !read.some((pieces) => pieces.some((piece) => piece.part === 'field'))
     }
     if (selected || !places || acts !== undefined || !places.every(isPlainEnd)) return false

@@ -9,6 +9,15 @@ import { domOffset, domText, domPosition, placesBefore } from '@/features/notebo
 import { samePlace } from './fastDocViewPlaces'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewLineMovesFunctions {
+  landWhenDrawn: (land: () => Place | null, reveal: (frame: number) => void, extend: boolean) => 'moved' | 'waiting'
+  cellMoveHere: (move: CellMove, x?: number) => 'moved' | false
+  lineMoveHere: (down: boolean, extend: boolean) => "moved" | "waiting" | false
+  pageMoveHere: (down: boolean, extend: boolean, lines: number, left?: { top: number; x: number; place: number; }) => boolean
+  pageLines: () => number
+}
+
 export function useFastDocViewLineMoves({
   options, host, hostWindow, caretState, nextFrame, kindAt, count, blockElement, placeOf, endOfDrawn, shownCaretBox, revealCaretLine, bringIn, selectionMade, cells,
   selectionRests, caretMoves, selectionIsDrawn, kindDrawn, shownRoot, isRtlAt, caretRoot, placeCaretFrom, stepTo,
