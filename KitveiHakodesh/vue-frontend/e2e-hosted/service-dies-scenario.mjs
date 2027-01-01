@@ -156,6 +156,69 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
     if (isBold && !/<w:b\/>/.test(documentXml)) throw new Error('not bold')
     return 'made once'
   }, 120_000)
+  // 26 keys, letters, Enters and Backspaces by chance, the service ended at a random moment among them and away for a while: all of it stands, and undo and redo go back and forth over it
+  const ROUNDS = Number(process.env.SERVICE_DIES_ROUNDS || 20), FROM = Number(process.env.SERVICE_DIES_FROM || 0)
+  await check('service dies: at a random moment while the user types: every key made once, in its place, undone and made again', async () => {
+    const wrong = []
+    for (let round = FROM; round < FROM + ROUNDS; round++) {
+      let seed = (round + 1) * 7919 + 13
+      const next = () => (seed = seed * 16807 % 2147483647) / 2147483647, oneOf = (all) => all[Math.floor(next() * all.length)]
+      const file = path.join(root, `service-dies-keys-${round}.docx`), was = ['one', 'alfa beta', 'three', 'four', 'five'], isPaged = round % 2 === 1
+      write(file, was)
+      await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
+      await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+      await waitFor('its text to edit', async () => { const now = await state(); return now?.isIndexComplete && now.editorIdle === true }, 60_000)
+      await waitFor('its text drawn', () => page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root]')].some((one) => one.offsetParent !== null)), 30_000)
+      await page.evaluate((isPaged) => { window.__fastDocViewTest.setPagesView(isPaged); window.__told = [] }, isPaged)
+      const row = page.locator(isPaged ? '.paged-page:not([data-retiring]) .paged-block[data-block="1"]:visible' : '[data-index="1"]:visible [data-fast-doc-view-text-root]').first()
+      await row.waitFor({ timeout: 15_000 })
+      await page.waitForTimeout(300)
+      await row.click({ position: { x: 3, y: 5 } })
+      await page.keyboard.press('Home')
+      for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight')
+      await page.waitForTimeout(300)
+      const text = was.slice(), states = [JSON.stringify(text)], keys = []
+      for (let block = 1, offset = 5; keys.length < 26;) {
+        const chance = keys.length > 2 ? next() : 1
+        if (chance < 0.1) { keys.push('Enter'); text.splice(block, 1, text[block].slice(0, offset), text[block].slice(offset)); block++; offset = 0 }
+        else if (chance < 0.24) {
+          keys.push('Backspace')
+          if (offset > 0) { text[block] = text[block].slice(0, offset - 1) + text[block].slice(offset); offset-- }
+          else { offset = text[block - 1].length; text.splice(block - 1, 2, text[block - 1] + text[block]); block-- }
+        } else { const key = oneOf([...'QWERTYUIOPASDFGHJKL']); keys.push(key); text[block] = text[block].slice(0, offset) + key + text[block].slice(offset); offset++ }
+        states.push(JSON.stringify(text))
+      }
+      const gap = [0, 15, 30, 60][round % 4], endsAt = Math.floor(next() * Math.max(60, 23 * gap)), away = oneOf([0, 100, 400, 900, 1_500, 3_000])
+      const typing = (async () => { for (const key of keys) { await page.keyboard.press(key); if (gap) await page.waitForTimeout(gap) } })()
+      await page.waitForTimeout(endsAt)
+      await serviceDies(async () => { await page.waitForTimeout(away) })
+      await typing
+      const rest = async () => { await waitFor('the edits made', async () => { const now = await state(); return now?.editorIdle === true && !now.editorPendingInputs && !now.unacknowledgedDraws }, 60_000); await page.waitForTimeout(500) }
+      const seen = () => page.evaluate((isPaged) => JSON.stringify([...document.querySelectorAll(isPaged ? '.paged-page:not([data-retiring]) .paged-block[data-block]' : '[data-index] [data-fast-doc-view-text-root]')]
+        .filter((one) => one.offsetParent !== null).map((one) => one.textContent.replace(/\u200b/g, ''))), isPaged)
+      const press = async (key, times) => { for (let i = 0; i < times; i++) { await page.keyboard.press(key); await page.waitForTimeout(30) } await rest() }
+      await rest()
+      const right = states.at(-1), typed = await seen(), told = await page.evaluate(() => window.__told.slice()), bad = []
+      await press('Control+z', 1)
+      const undone = await seen()
+      await press('Control+z', 30)
+      const allUndone = await seen()
+      await press('Control+y', 31)
+      const redone = await seen()
+      await page.keyboard.press('Control+s')
+      await waitFor('the save', async () => (await state())?.isSaved === true, 20_000).catch(() => {})
+      await page.waitForTimeout(300)
+      const inFile = JSON.stringify(readDocx(file).paragraphs)
+      if (typed !== right) bad.push(`shown ${typed}`)
+      if (!states.includes(undone) || undone === right) bad.push(`one undo ${undone}`)
+      if (allUndone !== states[0]) bad.push(`all undone ${allUndone}`)
+      if (redone !== right) bad.push(`made again ${redone}`)
+      if (inFile !== right) bad.push(`the file ${inFile}`)
+      if (bad.length) wrong.push(`${round}, ${isPaged ? 'Pages' : 'continuous'} view, ${gap} ms apart, ended at ${endsAt}, away ${away}: ${keys.join(' ')}: wanted ${right}, ${bad.join(', ')}, told ${JSON.stringify(told)}`)
+    }
+    if (wrong.length) throw new Error(`${wrong.length} of ${ROUNDS} wrong:\n      ${wrong.join('\n      ')}`)
+    return `${ROUNDS} times`
+  }, 560_000)
   await check('service dies: a window that only reads the file finds it first: both go on, and a letter over two selected is made', async () => {
     const name = 'service-dies-read', file = path.join(root, `${name}.docx`)
     write(file, [...WAS, ...Array.from({ length: 900 }, (_, i) => `line ${i}`)])

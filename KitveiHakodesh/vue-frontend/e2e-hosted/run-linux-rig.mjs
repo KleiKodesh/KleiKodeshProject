@@ -208,29 +208,44 @@ function writeReply(number, reply) {
   replies.write(Buffer.concat([head, reply]))
 }
 
-/** As ServiceRpcRelay.cs: the body goes to the service untouched, its answer comes back untouched. */
+/**
+ * As ServiceRpcRelay.cs: the body goes to the service untouched, its answer comes back untouched. A service that is not there, or goes in the middle of it: another one is waited for, up to 20 s, and the call sent
+ * once more (KitveiHakodeshServiceSelfStartingChannel.cs CallAsync -> KitveiHakodeshServiceLauncher.EnsureRunningAsync, StartupTimeout); then the page is told.
+ */
 function answerService(request, response) {
   const { pathname, searchParams } = new URL(request.url, `http://${SERVICE}`)
   if (request.method === 'OPTIONS') { response.writeHead(204, CORS); response.end(); return }
   if (pathname === '/replies') { response.writeHead(200, CORS); response.flushHeaders(); replies = response; return }
   if (pathname !== '/rpc') { request.resume(); response.writeHead(202, CORS); response.end(); return }      // a stream: no answer here (above)
   const unavailable = (why) => { response.writeHead(503, { ...CORS, 'X-KHS-Unavailable': 'NotRunning' }); response.end(String(why)) }
-  if (!service) { request.resume(); unavailable('the service is not running'); return }
   const parts = []
   request.on('data', (part) => parts.push(part)).on('end', () => {
     const body = Buffer.concat(parts)
-    const call = http.request({ host: '127.0.0.1', port: service.port, path: '/rpc', method: 'POST', agent: false,
-      headers: { 'X-KHS-Token': service.token, 'Content-Type': 'application/octet-stream', 'Content-Length': body.length } }, (answer) => {
-      const bytes = []
-      answer.on('data', (part) => bytes.push(part)).on('error', unavailable).on('end', () => {
-        const whole = Buffer.concat(bytes)
-        if (answer.statusCode === 200) writeReply(Number(searchParams.get('reply')), whole)
-        response.writeHead(answer.statusCode, { ...CORS, 'Content-Type': 'application/octet-stream', 'Content-Length': whole.length })
-        response.end(whole)
+    let isAgain = false
+    const gone = async (asked, why) => {
+      if (isAgain) { unavailable(why); return }
+      isAgain = true
+      for (const end = Date.now() + 20_000; (!service || service === asked) && Date.now() < end;) await new Promise((go) => setTimeout(go, 20))
+      if (!service || service === asked) unavailable(why)
+      else send()
+    }
+    const send = () => {
+      const asked = service
+      if (!asked) { void gone(null, 'the service is not running'); return }
+      const call = http.request({ host: '127.0.0.1', port: asked.port, path: '/rpc', method: 'POST', agent: false,
+        headers: { 'X-KHS-Token': asked.token, 'Content-Type': 'application/octet-stream', 'Content-Length': body.length } }, (answer) => {
+        const bytes = []
+        answer.on('data', (part) => bytes.push(part)).on('error', (why) => void gone(asked, why)).on('end', () => {
+          const whole = Buffer.concat(bytes)
+          if (answer.statusCode === 200) writeReply(Number(searchParams.get('reply')), whole)
+          response.writeHead(answer.statusCode, { ...CORS, 'Content-Type': 'application/octet-stream', 'Content-Length': whole.length })
+          response.end(whole)
+        })
       })
-    })
-    call.on('error', unavailable)
-    call.end(body)
+      call.on('error', (why) => void gone(asked, why))
+      call.end(body)
+    }
+    send()
   })
 }
 const hosts = http.createServer((request, response) => (request.headers.host.startsWith(SERVICE) ? answerService : answerApp)(request, response))
