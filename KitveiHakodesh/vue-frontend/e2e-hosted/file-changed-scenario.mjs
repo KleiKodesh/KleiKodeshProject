@@ -24,7 +24,8 @@ const WAYS = [{ name: '', gap: 700 }, { name: ', a letter typed and saved before
   { name: ', a letter taken back, read again before the letters', isTakenBack: true, isReadFirst: true, gap: 700 }, { name: ', a letter taken back, letters fast', isTakenBack: true, gap: 120 }]
 const CASES = [
   { name: 'a paragraph above', now: ['new', ...WAS], right: ['new', 'alfa', 'beta', 'gama one', 'delQRta two', 'same', 'same', 'zeta'] },
-  { name: 'a paragraph above and one below', now: ['new', ...WAS, 'last'], right: null },
+  { name: 'a paragraph above and one below', now: ['new', ...WAS, 'last'], right: ['new', 'alfa', 'beta', 'gama one', 'delQRta two', 'same', 'same', 'zeta', 'last'] },
+  { name: 'a paragraph above, the two beside it changed', now: ['new', 'alfa', 'beta', 'gama one too', 'delta two', 'same too', 'same', 'zeta'], right: null },
   { name: 'a paragraph gone above', now: WAS.slice(1), right: ['beta', 'gama one', 'delQRta two', 'same', 'same', 'zeta'] },
   { name: 'a paragraph below', now: [...WAS, 'last'], right: ['alfa', 'beta', 'gama one', 'delQRta two', 'same', 'same', 'zeta', 'last'] },
   { name: 'its own words changed, before the caret', now: WAS.map((one) => one === 'delta two' ? 'my delta two' : one), right: WAS.map((one) => one === 'delta two' ? 'my delQRta two' : one) },
@@ -334,11 +335,12 @@ export async function runFileChanged({ page, check: checkNamed, waitFor, root, l
     return `54 times, ${refused} refused and told`
   }, 280_000)
 
-  // as many paragraphs as before, all moved by one: the caret's is not found, so the letter and the Enter are refused, and with them what is pressed behind them
+  // as many paragraphs as before, all moved by one: the caret's is found by its text and both beside it; those changed too, it is not: the letter and the Enter are refused, and with them what is pressed behind them
   await check('file changed: a paragraph above and one less below, an Enter refused, and the Backspace behind it too: no two paragraphs joined', async () => {
     const wrong = [], texts = ['alfa', 'beta', 'gama', 'delta', 'epsil', 'zeta', 'eta']
     let refused = 0
-    for (const now of [['new', ...texts.slice(0, -1)], [...texts.slice(1), 'last']]) for (const keys of ['End Q Enter Backspace R', 'End Q Enter Delete R']) for (const at of [2, 3, 4]) for (const gap of [30, 40, 50]) {
+    for (const isBesideOther of [true, false]) for (const isAbove of [true, false]) for (const keys of isBesideOther ? ['End Q Enter Backspace R', 'End Q Enter Delete R'] : ['End Q R']) for (const at of [2, 3, 4]) for (const gap of isBesideOther ? [30, 40, 50] : [0, 20, 40, 100]) {
+      const others = texts.map((text, i) => isBesideOther && Math.abs(i - at) === 1 ? `${text} too` : text), now = isAbove ? ['new', ...others.slice(0, -1)] : [...others.slice(1), 'last']
       const file = path.join(root, `file-refused-${Date.now()}.docx`)
       write(file, texts)
       await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
@@ -367,11 +369,12 @@ export async function runFileChanged({ page, check: checkNamed, waitFor, root, l
       const inFile = readDocx(file).paragraphs, text = texts[at], isMade = now.includes(text) && JSON.stringify(inFile) === JSON.stringify(now.map((one) => one === text ? `${text}QR` : one))
       if (!isMade && JSON.stringify(inFile) !== JSON.stringify(now)) wrong.push(`${keys} in ${text}, ${gap} ms: ${JSON.stringify(inFile)}`)
       else if (!isMade && !(await page.evaluate(() => window.__toldRefused)).some((one) => NOT_MADE.includes(one))) wrong.push(`${keys} in ${text}, ${gap} ms: refused, and not told`)
+      else if (!isMade && !isBesideOther) wrong.push(`${keys} in ${text}, ${gap} ms: refused, where only its number is another`)
       else if (!isMade) refused++
     }
-    if (wrong.length) throw new Error(`${wrong.length} of 36 wrong:\n      ${wrong.join('\n      ')}`)
-    return `36 times, ${refused} refused`
-  }, 170_000)
+    if (wrong.length) throw new Error(`${wrong.length} of 60 wrong:\n      ${wrong.join('\n      ')}`)
+    return `60 times, ${refused} refused`
+  }, 250_000)
 
   await check('file changed: a paragraph above, a letter here and an Enter in another window at the same time: each in its own paragraph', async () => {
     let refused = 0

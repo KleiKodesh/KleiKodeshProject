@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { alikeParagraphs, withoutDrawnEdits } from './fastDocViewReopened'
+import { alikeParagraphs, paragraphNow, withoutDrawnEdits } from './fastDocViewReopened'
 
 const drawn = (...texts: string[]) => new Map(texts.map((text, at) => [at, [text, text]] as const))
 const Q = { action: { action: 'text', block: 2, offset: 4, length: 0, text: 'Q' } } as const, ENTER = { action: { action: 'split', block: 2, offset: 5 } } as const
@@ -28,5 +28,22 @@ describe('what the page has drawn of the edits on their way, taken back out: the
     const now = ['new', 'alfa', 'same', 'same', 'same', 'zeta']
     const before = withoutDrawnEdits(drawn('alfa', 'same', 'sameQ', '', 'same', 'zeta'), 6, [Q, ENTER], null)
     expect((await alikeParagraphs({ asked: [], ...before }, now.length, async (at) => now[at])).sort((a, b) => a.was - b.was).map(({ was, now }) => [was, now])).toEqual([[1, 2], [2, 3], [3, 4]])
+  })
+})
+
+describe('a paragraph moved by another number than the file has more', () => {
+  const was = Array.from({ length: 200 }, (_, i) => `line ${i}`)
+  let read = 0
+  const at = async (block: number, now: string[]) => { read = 0; return (await paragraphNow({ block, typed: was[block]!, inFile: was[block]!, before: was[block - 1] ?? null, after: was[block + 1] ?? null, count: was.length }, now.length, async (block) => { read++; return now[block] }))?.block ?? null }
+  it('one put in above and one gone below, and the other way: found by its text and both beside it', async () => {
+    expect(await at(100, ['new', ...was.slice(0, -1)])).toBe(101)
+    expect(await at(100, [...was.slice(1), 'last'])).toBe(99)
+    expect(await at(0, ['new', 'newer', ...was.slice(0, -2)])).toBeNull()      // (nothing was before it, now something is)
+    expect(await at(100, [...was.slice(50, 150), ...was.slice(0, 50), ...was.slice(150)])).toBeNull()      // (far away)
+    expect(read).toBeLessThan(100)
+  })
+  it('there twice, or its neighbours others: not known', async () => {
+    expect(await at(100, ['new', ...was.slice(0, 102), ...was.slice(99, 102), ...was.slice(106)])).toBeNull()
+    expect(await at(100, ['new', ...was.slice(0, 100), was[100]!, 'other', ...was.slice(102, -1)])).toBeNull()
   })
 })
