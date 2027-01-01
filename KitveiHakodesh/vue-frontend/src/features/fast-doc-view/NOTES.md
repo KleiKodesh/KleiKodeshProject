@@ -417,6 +417,8 @@ VS Code: modelService.ts `updateModel` changes the one model by `_computeEdits`,
 reader, the same from the start first, then from the end; the held blocks and the pages move by it, and all else is read again in place: the pages shown now, the others when shown or idle, so the work goes by the screen.
 Where the change is above all those rows its place is not known: it is put right above them. Sections, headers, notes and pictures are read again too (`readAgain`, FastDocViewPagedView.vue). The text read stays at its height
 (`holdsReader`), also with the focus here, where VS Code's moves: our choice. The pages wait for the file's whole index. Only a document opened anew makes a new view (`documentsOpened`). Live: `pages-reread`, `file-changed-pages`.
+Once every page is laid out by the new file (`laidOutAnew`, PagedViewHost.vue) a page that only reads keeps its page breaks for the next opening, unless the text was changed elsewhere meanwhile, and the pictures of the
+file before are let go (`takeAnew`; they were kept till the view closed). A block that reads as before is drawn with the new file's pictures too. Tests: FastDocViewPagedView.readAgain.test.ts, live `pages-reread` ("only read").
 
 ## The caret in an empty paragraph (2027-01-01)
 

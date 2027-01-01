@@ -95,6 +95,29 @@ export async function runPagesReread({ page, check, waitFor, root, log }) {
     return `${JSON.stringify(was)} -> ${JSON.stringify(now)}`
   }, 120_000)
 
+  await check('pages reread: a file only read, written by another program: its page breaks are kept for the next opening', async () => {
+    const file = path.join(root, 'reread-kept.docx'), saves = [], texts = Array.from({ length: 3_000 }, (_, i) => `line ${i} of it`)
+    const note = (request) => { if (request.url().includes('op=fastDocViewPagedLayoutSave')) saves.push(Date.now()) }
+    write(file, { texts })
+    page.on('request', note)
+    try {
+      await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
+      await waitFor('the index', async () => (await state())?.isIndexComplete, 120_000)
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+      await waitFor('the breaks of the first reading kept', async () => saves.length > 0, 30_000)
+      await page.waitForTimeout(1_000)
+      const before = saves.length
+      write(file, { texts: ['new one', ...texts] })
+      // (the watch of the file tells it; on Linux, where that does not stay open, the rows asked for next)
+      for (const at of [2_500, 0]) { await page.evaluate((at) => window.__fastDocViewTest.scrollToBlock(at), at); await page.waitForTimeout(1_000) }
+      await waitFor('the new text', () => page.evaluate((PAGE) => [...document.querySelectorAll(`${PAGE} .paged-block[data-block="0"]`)].some((one) => one.textContent.startsWith('new one')), PAGE), 30_000)
+      await waitFor('the new breaks kept', async () => saves.length > before, 30_000)
+      await page.waitForTimeout(1_500)
+      if (saves.length !== before + 1) throw new Error(`kept ${saves.length - before} times`)
+      return 'once each'
+    } finally { page.off('request', note) }
+  }, 120_000)
+
   await check('pages reread: 50,000 paragraphs, one put in at the start, the reader in the middle: the page stays, its thread free', async () => {
     const texts = Array.from({ length: 50_000 }, (_, i) => `line ${i} of it`), file = await open('reread-long', { texts }, 25_000)
     write(file, { texts: ['new', ...texts] })
