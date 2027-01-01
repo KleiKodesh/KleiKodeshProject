@@ -6,6 +6,7 @@
  */
 import path from 'node:path'
 import { readDocx, writeDocxParts } from './docx-files.mjs'
+import { inWindowOfApp } from './windows-of-app.mjs'
 
 const CASES = [
   { name: 'letters waiting, more typed while it is gone', out: 'A', waiting: 'BC', gone: 'DE', back: 'F' },
@@ -23,7 +24,7 @@ const CASES = [
 const textOf = (i) => `alfa beta gama delta ${i}`
 const AT = 9      // behind "beta"
 
-export async function runServiceDies({ page, check, waitFor, root, log, holdService, serviceDies }) {
+export async function runServiceDies({ page, check, waitFor, root, log, holdService, serviceDies, connectAgain }) {
   if (!serviceDies) throw new Error('service-dies: run-linux-rig.mjs alone ends the service and starts it again')
   const file = path.join(root, 'service-dies.docx')
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -154,5 +155,63 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
     if (JSON.stringify(paragraphs) !== JSON.stringify(right) || JSON.stringify(seen) !== JSON.stringify(right) || told.length > 0) throw new Error(`wanted ${JSON.stringify(right)}, the page ${JSON.stringify(seen)}, the file ${JSON.stringify(paragraphs)}, told ${JSON.stringify(told)}`)
     if (isBold && !/<w:b\/>/.test(documentXml)) throw new Error('not bold')
     return 'made once'
+  }, 120_000)
+  await check('service dies: a window that only reads the file finds it first: both go on, and a letter over two selected is made', async () => {
+    const name = 'service-dies-read', file = path.join(root, `${name}.docx`)
+    write(file, [...WAS, ...Array.from({ length: 900 }, (_, i) => `line ${i}`)])
+    const open = () => page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); return window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p, windowKey: '' }).id }, file)
+    const drawn = () => waitFor('its text drawn', () => page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root], .fast-doc-view-block-text')].some((one) => one.offsetParent !== null)), 30_000)
+    const reads = await open()
+    await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000)
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await page.waitForTimeout(700)
+    await page.evaluate((id) => { window.__khTest.tabStore.moveTabToWindow(id, null) }, reads)
+    return await inWindowOfApp({ connectAgain, waitFor }, 'the reader\'s window', `() => document.title.includes('${name}') && !!document.querySelector('.fast-doc-view-block-text, .paged-block')`, async (other) => {
+      await open()
+      await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+      await waitFor('its text to edit', async () => { const now = await state(); return now?.isIndexComplete && now.editorIdle === true }, 60_000)
+      await drawn()
+      await page.evaluate(() => { window.__fastDocViewTest.setPagesView(false); window.__told = [] })
+      const row = page.locator('[data-index="1"]:visible [data-fast-doc-view-text-root]').first()
+      await row.click({ position: { x: 3, y: 5 } })
+      await page.keyboard.press('Home')
+      await page.keyboard.press('X')
+      await page.waitForTimeout(1_500)
+      // (selected before it ends; while it is gone the reader scrolls to rows it has not read, and then the letter is typed)
+      await page.keyboard.press('Shift+ArrowRight')
+      await page.keyboard.press('Shift+ArrowRight')
+      await page.waitForTimeout(300)
+      // (a wheel does not reach the window over a second connection)
+      const scrollTo = (top) => other.evaluate((top) => { let at = document.querySelector('.fast-doc-view-block-text'); while (at && !/auto|scroll/.test(at.ownerDocument.defaultView.getComputedStyle(at).overflowY)) at = at.parentElement; at.scrollTop = top }, top)
+      // (the letter's edit comes to the service after the reader's read)
+      await page.evaluate(() => {
+        const real = window.fetch
+        window.fetch = async (input, init) => {
+          let isIt = false
+          try { const body = new TextDecoder('latin1').decode(init?.body); isIt = body.includes('fastDocViewEdit') && !/flush|start|History/.test(body) } catch { /* no body */ }
+          if (isIt) { window.fetch = real; await new Promise((go) => setTimeout(go, 3_000)) }
+          return real(input, init)
+        }
+      })
+      await serviceDies(async () => {
+        await scrollTo(15_000)      // (the list grows as its end comes near)
+        await page.waitForTimeout(200)
+        await page.keyboard.press('Z')
+        await page.waitForTimeout(200)
+      })
+      await waitFor('the rows the reader scrolled to', () => other.evaluate(() => [...document.querySelectorAll('.fast-doc-view-block-text')].some((one) => /^line 1\d\d/.test(one.textContent))), 20_000)
+      await waitFor('the letter shown', () => page.evaluate(() => document.body.textContent.includes('XZfa')), 10_000)
+      await page.waitForTimeout(1_000)
+      const right = ['one', 'XZfa beta', 'three']
+      await scrollTo(0)
+      let there = null
+      await waitFor('the first rows there', async () => (there = await other.evaluate(() => [0, 1, 2].map((at) => document.querySelector(`[data-index="${at}"] .fast-doc-view-block-text`)?.textContent.replace(/\u200b/g, '').trim() ?? '')))[0] === 'one', 10_000)
+      await page.keyboard.press('Control+s')
+      await waitFor('the save', async () => (await state())?.isSaved === true, 20_000).catch(() => {})
+      await page.waitForTimeout(500)
+      const paragraphs = readDocx(file).paragraphs.slice(0, 3), told = await page.evaluate(() => window.__told)
+      if (JSON.stringify(paragraphs) !== JSON.stringify(right) || JSON.stringify(there) !== JSON.stringify(right) || told.length > 0) throw new Error(`wanted ${JSON.stringify(right)}, the file ${JSON.stringify(paragraphs)}, the other window ${JSON.stringify(there)}, told ${JSON.stringify(told)}`)
+      return 'made, and shown there'
+    })
   }, 120_000)
 }

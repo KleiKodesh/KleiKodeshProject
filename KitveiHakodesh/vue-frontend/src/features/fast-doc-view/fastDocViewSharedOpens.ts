@@ -37,9 +37,9 @@ interface SharedOpen {
   retired: boolean
   /** What the holder that edits the copy said by `tellsChanges`; none edits it: nothing to wait for. */
   changesTold: () => Promise<void>
-  /** That holder; it has left the copy. */
+  /** That holder's way to bring a copy back that is gone or stale; null: none edits it. */
+  bringsBack: ((documentId: string) => Promise<void>) | null
   editor?: SharedOpenHandle
-  isLeftByEditor?: boolean
 }
 
 /**
@@ -71,20 +71,20 @@ export type FastDocViewContentChange =
 export interface SharedOpenHandle {
   /** The copy's id now (a save changes it). */
   readonly documentId: string
-  /** A holder found it stale (`retire`): the file's next opening is another copy. */
-  readonly isRetired: boolean
   /** The copy's facts as last known by any of its holders. */
   readonly summary: FastDocViewSummary
   /** Called when another holder's save gave the copy a new id; `summary` is the saved file's. Returns the unsubscribe. */
   onReplaced(listener: (summary: FastDocViewSummary) => void): () => void
   /** Another holder changed the copy's content (an edit, a journal replayed). Returns the unsubscribe. */
   onContentChanged(listener: (change: FastDocViewContentChange) => void): () => void
-  /** Another holder found the copy stale (`retire`): this holder opens the file again. `isByEditor`: it was the one who edits the copy, or nobody does; else that one is still on it. Returns the unsubscribe. */
-  onRetired(listener: (isByEditor: boolean) => void): () => void
+  /** Another holder found the copy stale (`retire`): this holder opens the file again. Returns the unsubscribe. */
+  onRetired(listener: () => void): () => void
   /** This holder changed the copy's content: kept in its summary (the block count) and told to every other holder. */
   noteContentChanged(change: FastDocViewContentChange): void
-  /** This holder edits the copy: `changesTold` resolves once every change asked for by then was made and told, or has failed. */
-  tellsChanges(changesTold: () => Promise<void>): void
+  /** This holder edits the copy, and brings it back (`bringsBack`): `changesTold` resolves once every change asked for by then was made and told, or has failed. */
+  tellsChanges(changesTold: () => Promise<void>, bringsBack?: (documentId: string) => Promise<void>): void
+  /** Null: nobody edits the copy. Else one found gone or stale is brought back by whoever does, never opened by another holder for itself (VS Code: every editor holds the file's one model, textModelResolverService.ts doCreateReferencedObject): this holder follows. */
+  readonly bringsBack: ((documentId: string) => Promise<void>) | null
   /** Resolves once whoever edits the copy has told every change made by now that it will tell. */
   changesTold(): Promise<void>
   /** A scan step's state: kept in the copy's summary (counts only grow, newer sections win). Returns the merged summary. */
@@ -93,7 +93,7 @@ export interface SharedOpenHandle {
   noteHeadingCount(count: number): void
   /** A save opened the saved file again, or the service was started again with the same text: the copy is that one now, under `summary.documentId`; every other holder is told. */
   replace(summary: FastDocViewSummary): void
-  /** The copy is stale: the next open of its file opens a fresh one; every other holder is told, again when another holder found it first and the one who edits it leaves it now. */
+  /** The copy is stale: the next open of its file opens a fresh one; every other holder is told. By the one who edits it, or when nobody does. */
   retire(): void
   /** Lets go (once; later calls do nothing). The last holder closes the copy in the service. */
   release(): Promise<void>
@@ -147,12 +147,12 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
   private released = false
   private readonly listeners = new Set<(summary: FastDocViewSummary) => void>()
   private readonly contentListeners = new Set<(change: FastDocViewContentChange) => void>()
-  private readonly retiredListeners = new Set<(isByEditor: boolean) => void>()
+  private readonly retiredListeners = new Set<() => void>()
 
   constructor(private readonly api: FastDocViewApi, private readonly entry: SharedOpen) {}
 
   get documentId(): string { return this.entry.summary!.documentId }
-  get isRetired(): boolean { return this.entry.retired }
+  get bringsBack(): ((documentId: string) => Promise<void>) | null { return this.entry.editor === this ? null : this.entry.bringsBack }
   get summary(): FastDocViewSummary { return this.entry.summary! }
 
   onReplaced(listener: (summary: FastDocViewSummary) => void): () => void {
@@ -165,7 +165,7 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
     return () => this.contentListeners.delete(listener)
   }
 
-  onRetired(listener: (isByEditor: boolean) => void): () => void {
+  onRetired(listener: () => void): () => void {
     this.retiredListeners.add(listener)
     return () => this.retiredListeners.delete(listener)
   }
@@ -181,8 +181,8 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
   }
 
   /** Told by the registry: another holder found the copy stale. */
-  tellRetired(isByEditor: boolean): void {
-    for (const listener of [...this.retiredListeners]) listener(isByEditor)
+  tellRetired(): void {
+    for (const listener of [...this.retiredListeners]) listener()
   }
 
   noteContentChanged(change: FastDocViewContentChange): void {
@@ -193,9 +193,10 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
     for (const other of [...this.entry.handles]) if (other !== this) other.tellContentChanged(change)
   }
 
-  tellsChanges(changesTold: () => Promise<void>): void {
+  tellsChanges(changesTold: () => Promise<void>, bringsBack?: (documentId: string) => Promise<void>): void {
     if (this.released) return
     this.entry.changesTold = changesTold
+    this.entry.bringsBack = bringsBack ?? null
     this.entry.editor = this
   }
 
@@ -224,13 +225,11 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
   }
 
   retire(): void {
-    const { editor, retired, isLeftByEditor } = this.entry, isByEditor = !editor || editor === this
-    if (this.released || (retired && (editor !== this || isLeftByEditor))) return
+    if (this.released || this.entry.retired) return
     this.entry.retired = true
-    this.entry.isLeftByEditor = isByEditor
     const registry = registryOf(this.api)
     if (registry.byKey.get(this.entry.key) === this.entry) registry.byKey.delete(this.entry.key)
-    for (const other of [...this.entry.handles]) if (other !== this) other.tellRetired(isByEditor)
+    for (const other of [...this.entry.handles]) if (other !== this) other.tellRetired()
   }
 
   release(): Promise<void> {
@@ -240,6 +239,7 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
     this.contentListeners.clear()
     this.retiredListeners.clear()
     this.entry.handles.delete(this)
+    if (this.entry.editor === this) { this.entry.editor = undefined; this.entry.bringsBack = null }
     if (--this.entry.holders > 0) return Promise.resolve()
     const registry = registryOf(this.api)
     if (registry.byKey.get(this.entry.key) === this.entry) registry.byKey.delete(this.entry.key)
@@ -256,7 +256,7 @@ export function acquireSharedOpen(api: FastDocViewApi, path: string, openId: str
   let entry = registry.byKey.get(key)
   if (!entry) {
     const created: SharedOpen = {
-      key, opened: null!, summary: null, holders: 0, handles: new Set(), openIds: new Set(), creatorOpenId: openId, retired: false,
+      key, opened: null!, summary: null, holders: 0, handles: new Set(), openIds: new Set(), creatorOpenId: openId, retired: false, bringsBack: null,
       changesTold: () => Promise.resolve(),
     }
     created.opened = api.open(path, openId).then(

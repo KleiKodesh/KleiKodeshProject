@@ -583,14 +583,14 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    */
   async function goOnAsItWas(filePath: string): Promise<boolean> {
     const held = copy
-    if (!held || held.isRetired || !fileStamp || journalPlace === null) return false
+    if (!held || !fileStamp || journalPlace === null) return false
     const { version, blockCount } = held.summary, opened = await fastDocViewApi.open(filePath, newOpenId())
     let isSame = false
     try {
       if (opened.fileStamp && opened.fileStamp !== fileStamp) return false
       const started = await fastDocViewEdit(opened.documentId, { action: 'start', journalPlace, version })
       noteStarted(filePath, started)
-      isSame = started.fileStamp === fileStamp && started.journalPlace === journalPlace && started.version === version && started.blockCount === blockCount && copy === held && !held.isRetired
+      isSame = started.fileStamp === fileStamp && started.journalPlace === journalPlace && started.version === version && started.blockCount === blockCount && copy === held
       if (!isSame) return false
       noteVersion = started.noteVersion ?? noteVersion
       held.replace({ ...held.summary, documentId: opened.documentId, stylesheet: opened.stylesheet, sectionsVersion: opened.sectionsVersion })
@@ -608,7 +608,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // The file's one copy, shared with every FastDocView of it (they follow its saves and content changes, fastDocViewSharedOpens).
     const opened = await acquireSharedOpen(fastDocViewApi, filePath, newOpenId())
     copy = opened
-    opened.tellsChanges(settled)
+    opened.tellsChanges(settled, recover)
     void previous?.release().catch((error) => console.error('[notebooks] closing the stale copy failed', error))
     summary.value = opened.summary
     let started: FastDocViewEditResult

@@ -79,18 +79,17 @@ describe('fastDocViewSharedOpens', () => {
     expect(retired).toBe(1)
   })
 
-  it('a reader finds the copy the editor is on stale: the others are told whose finding it is, and again once the editor leaves it', async () => {
+  it('a copy somebody edits is brought back by that one: whoever else finds it gone asks, till the editor leaves', async () => {
     const { api } = fakeApi()
-    const editor = await acquireSharedOpen(api, 'C:/x.docx', '1'), page = await acquireSharedOpen(api, 'C:/x.docx', '2'), reader = await acquireSharedOpen(api, 'C:/x.docx', '3')
-    editor.tellsChanges(async () => {})
-    const told: boolean[] = []
-    page.onRetired((isByEditor) => told.push(isByEditor))
-    reader.retire()
-    reader.retire()
-    expect(told).toEqual([false])
-    editor.retire()
-    editor.retire()
-    expect(told).toEqual([false, true])
+    const editor = await acquireSharedOpen(api, 'C:/x.docx', '1'), reader = await acquireSharedOpen(api, 'C:/x.docx', '2')
+    expect(reader.bringsBack).toBeNull()
+    const asked: string[] = []
+    editor.tellsChanges(async () => {}, async (documentId) => { asked.push(documentId) })
+    expect(editor.bringsBack).toBeNull()
+    await reader.bringsBack!(reader.documentId)
+    expect(asked).toEqual([reader.documentId])
+    await editor.release()
+    expect(reader.bringsBack).toBeNull()
   })
 
   it('a view attaching later gets the facts the holders learned since the open', async () => {

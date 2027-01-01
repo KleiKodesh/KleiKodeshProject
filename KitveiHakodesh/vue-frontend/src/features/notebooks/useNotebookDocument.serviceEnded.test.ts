@@ -93,6 +93,16 @@ describe('the service ended with an edit unanswered, and was started again', () 
     expect(service.texts[0]).toBe(texts[0]!.slice(0, 1) + 'x' + texts[0]!.slice(1))
     await t.notebook.close()
   })
+  it('a window that only reads finds it first: the editor brings it back, both go on, and an edit over text pressed then is made', async () => {
+    const t = await open(), opens = t.notebook.opens(), opened = service.opened
+    await t.notebook.edit(letter, undefined, undefined, () => letter)
+    service.id++
+    const over = { action: 'text', block: 1, offset: 0, length: 2, text: 'Q' } as const
+    await Promise.all([t.reader.bringsBack!(t.reader.documentId), t.notebook.edit(over, undefined, undefined, () => t.notebook.opens() === opens ? over : null)])
+    expect(service.texts).toEqual(['one', 'Qwo', 'three'])
+    expect([service.opened - opened, t.reader.documentId, t.redrawn.mock.calls.length]).toEqual([1, `copy ${service.id}`, 0])
+    await t.notebook.close()
+  })
   it('the file another one meanwhile: opened again, the views asked where they are', async () => {
     const t = await open()
     service.ends = 'before'
