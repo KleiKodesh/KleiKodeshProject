@@ -3,6 +3,7 @@ import type { Place } from './fastDocViewCaretState'
 import { crossesCellParagraph, domText } from '@/features/notebooks/notebookDomText'
 import { type WaitingRange, elementOfNode } from './fastDocViewEditorParts'
 import { FAST_DOC_VIEW_RANGE_FIELD_CLASS, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from './fastDocViewEditableParts'
+import { isHiddenParagraph } from './fastDocViewHiddenParagraphs'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
 export function useFastDocViewDragAndDrop({
@@ -20,8 +21,14 @@ export function useFastDocViewDragAndDrop({
     if (type === 'insertFromDrop' && places) dropText(text, places, moved)
   }
 
-  /** Whether [start, end) leaves a table, enters one, or goes over the edge of a cell's paragraph. */
+  /** Whether what the browser would delete from [start, end) is for the model to say: over a table's edge (goesOverTable), or over paragraphs hidden whole, whose text would go unseen. */
   function goesOverTableEdge(start: Place, end: Place): boolean {
+    if (goesOverTable(start, end)) return true
+    for (let block = start.block + 1; block < end.block; block++) if (isHiddenParagraph(kindAt(block), blockElement(block))) return true
+    return false
+  }
+  /** Whether [start, end) leaves a table, enters one, or goes over the edge of a cell's paragraph. */
+  function goesOverTable(start: Place, end: Place): boolean {
     if (start.block !== end.block) return kindAt(start.block) === 'table' || kindAt(end.block) === 'table'
     if (kindAt(start.block) !== 'table') return false
     const element = blockElement(start.block)
@@ -75,7 +82,7 @@ export function useFastDocViewDragAndDrop({
     const isInOne = () => !!elementOfNode(range.commonAncestorContainer)?.closest(`.${FAST_DOC_VIEW_RANGE_FIELD_CLASS}, a[href]`)
     const hasDrawn = () => isInOne() || [...range.cloneContents().querySelectorAll(`${FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR}, .${FAST_DOC_VIEW_RANGE_FIELD_CLASS}, a[href]`)].some((part) => !part.matches('.tab'))
     const places = selectionPlaces()
-    if (!range.intersectsNode(event.target as Node) || isSelectionOverRows() || isOverCells.value || !places || goesOverTableEdge(...places) || hasDrawn()) event.preventDefault()
+    if (!range.intersectsNode(event.target as Node) || isSelectionOverRows() || isOverCells.value || !places || goesOverTable(...places) || hasDrawn()) event.preventDefault()
   }
 
   return { dragInput, goesOverTableEdge, onDragStart }
