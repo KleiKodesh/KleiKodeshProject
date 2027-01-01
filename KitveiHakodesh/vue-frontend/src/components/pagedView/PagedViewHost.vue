@@ -74,6 +74,8 @@ const props = defineProps<{
   editable?: boolean
   /** Another view of the document is open: its edits leave the reader's text here where it is, unless the focus is here. */
   isEditedElsewhere?: () => boolean
+  /** The text read stays at its height whoever has the focus: a file written by another program is read again. */
+  holdsReader?: () => boolean
   /** A page was drawn (its text is in): the document type's own work on it (editing locks, the caret put back). */
   pageFilled?: (page: HTMLElement) => void
   /** Told before a page's text is drawn, what it takes the place of still standing. */
@@ -214,7 +216,7 @@ const viewport: PagedViewport = {
     void nextTick(applyAcross)
   },
   // VS Code: viewModelImpl.ts onDidChangeContentOrInjectedText (!_hasFocus && getAttachedEditorCount() >= 2)
-  holdsText: () => !!props.isEditedElsewhere?.() && !(hostWindow.document.hasFocus() && host.value?.contains(hostWindow.document.activeElement)),
+  holdsText: () => !!props.holdsReader?.() || !!props.isEditedElsewhere?.() && !(hostWindow.document.hasFocus() && host.value?.contains(hostWindow.document.activeElement)),
   rowsChanged(change) {
     // rows taken out with what they hold (the caret): told in the live test's log, with the layout that did it
     if (change.removed > 0) editTrail('page rows replaced', () => ({ at: change.at, removed: change.removed, inserted: change.inserted, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))

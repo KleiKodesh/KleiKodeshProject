@@ -15,6 +15,7 @@ import { runFormatTwoWindows } from './format-two-windows-scenario.mjs'
 import { runTableCellFormat } from './table-cell-format-scenario.mjs'
 import { runJoinAtKey } from './join-at-key-scenario.mjs'
 import { runEmptyRuns } from './empty-runs-scenario.mjs'
+import { runHiddenParagraphs } from './hidden-paragraphs-scenario.mjs'
 import { runNestedEnd } from './nested-end-scenario.mjs'
 import { runFindExpression } from './find-expression-scenario.mjs'
 import { runJustifiedBreak } from './justified-break-scenario.mjs'
@@ -25,6 +26,7 @@ import { runHeaderFooter } from './header-footer-scenario.mjs'
 import { runFileWatch } from './file-watch-scenario.mjs'
 import { runNarrowColumn } from './narrow-column-scenario.mjs'
 import { runFileChanged } from './file-changed-scenario.mjs'
+import { runPagesReread } from './pages-reread-scenario.mjs'
 import { runSelectAll } from './select-all-scenario.mjs'
 import { runBesidePicture } from './beside-picture-scenario.mjs'
 import { runKeysInTurn } from './keys-in-turn-scenario.mjs'
@@ -44,6 +46,7 @@ export const EDITOR_SCENARIOS = {
   'table-cell-format': runTableCellFormat,
   'join-at-key': runJoinAtKey,
   'empty-runs': runEmptyRuns,
+  'hidden-paragraphs': runHiddenParagraphs,
   'nested-end': runNestedEnd,
   'find-expression': runFindExpression,
   'justified-break': runJustifiedBreak,
@@ -58,6 +61,8 @@ export const EDITOR_SCENARIOS = {
   'keys-in-turn-1': (tools) => runKeysInTurn({ ...tools, half: 0 }),
   'keys-in-turn-2': (tools) => runKeysInTurn({ ...tools, half: 1 }),
   'file-changed': runFileChanged,
+  'pages-reread': runPagesReread,
+  'file-changed-pages': (tools) => runFileChanged({ ...tools, isPaged: true }),
   'select-all': runSelectAll,
   'beside-picture': runBesidePicture,
 }

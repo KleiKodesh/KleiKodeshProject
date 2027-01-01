@@ -25,7 +25,7 @@ const textOf = (i) => `alfa beta gama delta ${i}`
 const AT = 9      // behind "beta"
 
 export async function runServiceDies({ page, check, waitFor, root, log, holdService, serviceDies, connectAgain }) {
-  if (!serviceDies) throw new Error('service-dies: run-linux-rig.mjs alone ends the service and starts it again')
+  if (!serviceDies) throw new Error('service-dies: this rig does not end the service')
   const file = path.join(root, 'service-dies.docx')
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
   const write = (file, texts) => writeDocxParts(file, {

@@ -1,5 +1,6 @@
 /** The caret moved by a character or a word where the browser would go wrong: over a page's edge, into a table and out of it, over what is drawn only. By the rows as they are drawn. */
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
+import { isHiddenParagraph } from './fastDocViewHiddenParagraphs'
 import type { Place } from './fastDocViewCaretState'
 import { rowBlock, BLOCK_ROW, rowTextRoot } from './fastDocViewEditableParts'
 import { domPositionBeside, paragraphWithLocked, drawnCharacterBeside, domOffset, domText, placeOverThing, crossesCellParagraph, placeOverUndrawn, stepOverBreak } from '@/features/notebooks/notebookDomText'
@@ -27,11 +28,14 @@ export function useFastDocViewCaretSteps({
 }: Pick<EditorFunctions,
   'options' | 'host' | 'hostWindow' | 'caretState' | 'kindAt' | 'blockElement' | 'placeOf' | 'endOfDrawn' | 'nextParagraph' | 'previousParagraph' |
   'textKnownHere' | 'revealCaretLine' | 'bringIn' | 'placeCaret' | 'landWhenDrawn' | 'cellMoveHere' | 'wordStep'>) {
-  /** The kind of a block that is drawn, also when its reading is not kept any more. */
+  /**
+   * The kind of a block that is drawn, also when its reading is not kept any more. A paragraph hidden whole (text and mark) is drawn without one: 'other', the caret goes over it, as LibreOffice's, which finds no place of it in the
+   * frame (redlnitr.cxx CheckParaRedlineMerge, txtfrm.cxx SwTextFrame::IsHiddenNow).
+   */
   function kindDrawn(block: number): string | undefined {
-    const kind = kindAt(block)
+    const kind = kindAt(block), drawn = blockElement(block)
+    if (isHiddenParagraph(kind, drawn)) return 'other'
     if (kind !== undefined) return kind
-    const drawn = blockElement(block)
     return drawn ? drawn.querySelector('td') ? 'table' : drawn.querySelector(PARAGRAPH_SELECTOR) ? 'paragraph' : 'other' : undefined
   }
   /** The drawing of `place` to put the caret in: the one that shows it (`from`: the copy the caret is in, when it does). */
@@ -131,7 +135,11 @@ export function useFastDocViewCaretSteps({
     let beside = forward ? nextParagraph(block) : previousParagraph(block)
     if (beside === block || beside < 0) return false
     return stepTo(() => {
-      if (kindDrawn(beside) === 'other') beside = forward ? nextParagraph(beside) : previousParagraph(beside)
+      while (kindDrawn(beside) === 'other') {
+        const past = forward ? nextParagraph(beside) : previousParagraph(beside)
+        if (past < 0 || past === beside) return null
+        beside = past
+      }
       const drawn = beside < 0 ? null : blockElement(beside)
       return drawn && (forward || isBreakAlone(drawn) ? { block: beside, offset: 0 } : endOfDrawn(beside, drawn))
     }, extend)

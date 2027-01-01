@@ -100,8 +100,8 @@ export function useFastDocViewLineMoves({
     if (!at || !root?.contains(node)) return false
     const isPaged = root.matches('.paged-block')
     const isTable = kindDrawn(at.block) === 'table'
-    // the text beside (bookmarks and the like between are blocks of their own)
-    const next = (block: number) => { do block += down ? 1 : -1; while (block >= 0 && block < count() && kindAt(block) === 'other'); return block }
+    // the text beside (bookmarks and the like between are blocks of their own, and a hidden paragraph is none)
+    const next = (block: number) => { do block += down ? 1 : -1; while (block >= 0 && block < count() && kindDrawn(block) === 'other'); return block }
     let beside = next(at.block)
     if (!isTable && !isPaged && kindAt(beside) !== 'table') return false
     // a selection from outside a table goes over it, and the tables after it, to its place across in the text there (swcrsr.cxx SwCursor::IsSelOvr, then UpDown's own place across; run)

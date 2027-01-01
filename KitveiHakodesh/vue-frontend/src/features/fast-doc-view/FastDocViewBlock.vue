@@ -103,6 +103,10 @@ onUpdated(() => {
   font-family: inherit;
   line-height: inherit;
 }
+/* A block nothing is drawn of (a paragraph hidden whole, the markup between two) has no line, and no place for the caret: the browser would stop an arrow in the empty element. */
+.fast-doc-view-block-text.word-document.editable:empty {
+  display: none;
+}
 /* Words kept whole beside an object (the library's WordWholeWords) are known to fit a column of 160 pt. A narrower one breaks them again, or they would
    run over it: the column's own width decides (a narrow window or pane, a set reading width, a large zoom), in the document's points - a container's width
    is read inside its zoom. A container for these rows only. */
