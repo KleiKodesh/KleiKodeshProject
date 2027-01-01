@@ -1239,7 +1239,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await takenIs(page, OVER, wanted, { from: text, keys: keys.join(' ') }, wrong)
     }
     // a drag from the tall cell, on the one page, over the page's edge to the row under it on the next (in a window that shows both, wherever the page ends in it)
-    const size = page.viewportSize()
+    const size = page.viewportSize() ?? await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))      // (none in the app on Windows: the window has its own size)
     await page.setViewportSize({ width: size.width, height: 1800 })
     await page.waitForTimeout(200)
     await page.evaluate((block) => window.__cells.caret(block, 'after', 1), first + 2)
