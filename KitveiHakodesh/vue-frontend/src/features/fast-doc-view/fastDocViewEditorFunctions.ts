@@ -59,7 +59,7 @@ export interface EditorFunctions extends FastDocViewCaretFormatFunctions, FastDo
   count: () => number
   blockElement: (index: number) => HTMLElement | null
   isBlockHeld: (index: number) => boolean
-  editHere: (action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown; takeBack?: TakeBack }, given?: { beforeEdit?: FastDocViewBeforeEdit; format?: DrawnFormat; ownTyping?: boolean; isInRow?: boolean; moves?: number; joinedAt?: Place; opens?: number; isChanged?: () => boolean }) => Promise<FastDocViewEditResult>
+  editHere: (action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown; takeBack?: TakeBack }, given?: { isToldLost?: boolean; beforeEdit?: FastDocViewBeforeEdit; format?: DrawnFormat; ownTyping?: boolean; isInRow?: boolean; moves?: number; joinedAt?: Place; opens?: number; isChanged?: () => boolean }) => Promise<FastDocViewEditResult>
   waiting: Set<WaitingRange>
   caretState: CaretState
   opensNow: () => number

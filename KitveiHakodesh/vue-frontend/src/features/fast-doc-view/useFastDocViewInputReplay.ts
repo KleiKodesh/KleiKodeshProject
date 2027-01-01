@@ -2,6 +2,7 @@
 import type { FastDocViewReplayedInput, WaitingRange } from './fastDocViewEditorParts'
 import { editTrail } from './editTrail'
 import { samePlace, isEmptiedAt, caretOf } from './fastDocViewPlaces'
+import { RefusedAsChanged } from './fastDocViewEditing'
 import type { Place, VirtualSelection } from './fastDocViewCaretState'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import type { ClipboardWriting } from './fastDocViewClipboardWriting'
@@ -49,7 +50,7 @@ export function useFastDocViewInputReplay({
   }
   function typeReplayedAt(input: FastDocViewReplayedInput): void {
     if (input.action) { input.action(); return }
-    if (input.type === 'historyUndo' || input.type === 'historyRedo') { undoOrRedo(input.type === 'historyRedo', 1, input.sent); return }
+    if (input.type === 'historyUndo' || input.type === 'historyRedo') { undoOrRedo(input.type === 'historyRedo', 1, input.sent, null, false); return }
     const left = leftPlaces()
     if (left) { typeReplayedIntoModel(input, left); return }
     // select all (or Ctrl+Shift+Home / End) made while keys waited: the key replaces all of it, as onBeforeInput does, not
@@ -123,6 +124,7 @@ export function useFastDocViewInputReplay({
         tellKeysDropped(1)
         return null
       }
+      if (start.isLost || end.isLost) throw new RefusedAsChanged()      // (looked for in its turn, and not found: settleLost)
       follow(start, end)
       const now = running()
       if (now) now.opens ??= start.opens
