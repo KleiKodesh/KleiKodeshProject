@@ -896,6 +896,7 @@ public sealed class Dispatcher(
                 case "clearSeforimDbPath":
                 {
                     SeforimDbLocator.ClearRegistryPath();
+                    libraryDownload.Cancel(); // as in SwitchLibrary
                     string? p = SeforimDbLocator.Resolve();
                     RestartSoon();
                     return RpcResponse.Ok(MsgPack.Ser(new DbPathResult
@@ -2635,13 +2636,19 @@ public sealed class Dispatcher(
 
     /// <summary>Core's library switch (validate, carry annotations over, persist), with the
     /// carry-over outcome logged.</summary>
-    private SeforimDbLibrarySwitcher.SwitchOutcome SwitchLibrary(string path) =>
-        SeforimDbLibrarySwitcher.SwitchTo(
+    private SeforimDbLibrarySwitcher.SwitchOutcome SwitchLibrary(string path)
+    {
+        var outcome = SeforimDbLibrarySwitcher.SwitchTo(
             path,
             onCarriedOver: result =>
                 logger.LogInformation("Merged user settings {Source} -> {Destination}: {Counts}", result.Source, result.Destination, result.ToString()),
             onCarryOverFailed: ex =>
                 logger.LogWarning(ex, "Could not carry user settings over to the new library"));
+        // The user chose this one: a download asked for earlier must not take its place when it ends.
+        if (outcome == SeforimDbLibrarySwitcher.SwitchOutcome.Switched) libraryDownload.Cancel();
+        return outcome;
+    }
+
     private static FtsIndexFolderResult DescribeFtsIndexFolder(bool restarting)
     {
         string folder = SeforimDbFtsIndexFolder.Resolve();

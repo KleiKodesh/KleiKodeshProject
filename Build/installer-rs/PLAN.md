@@ -37,7 +37,7 @@ The Rust exe takes over all three:
 ```
 installer-rs/
   Cargo.toml                 windows-rs, xz2, serde
-  images/                    logos and product screenshots (embedded)
+  images/                    logos (embedded; the svg files are the source of ui/art.rs)
   src/ui/                    the window: Win32 + GDI, no logic beyond the screens
   src/
     main.rs                  CLI args → mode (install/manage/uninstall/silent update)
@@ -60,13 +60,22 @@ Key rules:
 - **Logs** go to a file beside the app (install folder), never elsewhere.
 
 ## Screens
-1. **Welcome**: logo, version, one big "Install" button and a small "Customize" link.
-2. **Choose products**: three cards with toggles (add-in · KH app · typing tutor), each with its size and a short description.
-   If Word is missing, the add-in card is disabled and says why.
-3. **Options**: only for chosen products (install folder, desktop shortcut, file associations). Can be skipped.
-4. **Progress**: one smooth bar plus the current step in plain words. A "close Word" prompt appears inline, never as a modal.
-5. **Done**: launch buttons for whatever was installed.
-6. **Manage** (opens when already installed): modify / repair / uninstall, with the same cards showing installed state.
+The agreed design is the page in `Build/installer-mockup` (`node serve.js`); the window is `src/ui/pages.rs`.
+Every screen is a title, a list of flat rows and a bottom bar. Light or dark follows Windows until the moon button is pressed.
+
+First install, in this order:
+1. **Parts**: the four parts with a tick each. Without Word the add-in row is greyed and says why.
+2. **A Microsoft component is missing** (only then): .NET Framework 4.8 or the VSTO runtime, before anything is written.
+3. **Progress**: one bar and the current step. Word being open is asked about here.
+4. **Library** (only with Kitvei Hakodesh): a library already on this computer (Otzaria, Zayit, Pardes), a download, or a file.
+   The size is read from the server. The download is done by the Kitvei service in the background; the catalog page shows it.
+5. **Options**: saved only on Finish (`Action::SaveOptions`). The allowed sites have a page of their own.
+6. **Done**: a row that opens each installed part.
+
+Installed already: **Update** (what is new, parts, options, clean install) or **Change** (parts, options, repair, remove) opens the
+same pages. **Remove** offers the indexes and folders that stand outside the install folder, each with its path.
+
+`src/ui/scenes.rs` + `--shot` make a picture of every screen.
 
 ## Build and CI
 - `cargo build --release --target x86_64-pc-windows-msvc`, static CRT (`+crt-static`), one exe.

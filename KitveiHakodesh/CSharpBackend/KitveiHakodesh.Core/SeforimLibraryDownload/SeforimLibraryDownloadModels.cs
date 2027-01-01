@@ -96,6 +96,10 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         /// <summary>True from the user's request until the database is in place — survives restarts.</summary>
         public bool Pending { get; set; }
 
+        /// <summary>The library in use (Otzaria's, Zayit's, a picked file) that the download the user asked for takes
+        /// the place of. Empty when there is none, and for an update of our own copy.</summary>
+        public string ReplacedPath { get; set; } = "";
+
         /// <summary>True while a run is executing in this process.</summary>
         public bool Running { get; set; }
     }

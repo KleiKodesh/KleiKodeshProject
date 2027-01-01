@@ -12,12 +12,15 @@ export interface FastDocViewRefusedKeysFunctions {
   noteKeyLost: (isRepeat: boolean, count?: number) => void
   noteRefused: () => void
   deselect: () => void
+  placeLost: (moves: number) => void
+  isPlaceLost: (moves: number) => boolean
+  placeFound: () => void
 }
 
 export function useFastDocViewRefusedKeys({
-  host, hostWindow, caretState, isKeyRepeat, tellKeysDropped,
+  host, hostWindow, caretState, isKeyRepeat, tellKeysDropped, caretMoves, noCaret,
 }: Pick<EditorFunctions,
-  'host' | 'hostWindow' | 'caretState' | 'isKeyRepeat' | 'tellKeysDropped'>) {
+  'host' | 'hostWindow' | 'caretState' | 'isKeyRepeat' | 'tellKeysDropped' | 'caretMoves' | 'noCaret'>) {
   /** How many such refusals were told. */
   let refusals = 0
   let keysLost = 0
@@ -52,5 +55,18 @@ export function useFastDocViewRefusedKeys({
     }
   }
 
-  return { refusals: () => refusals, noteRefused, deselect, noteKeyLost, unlessRefused }
+  /** The caret moves counted when a key was pressed whose place is not known in the file opened again. */
+  let lostAt = -1
+  /**
+   * Such a key is refused: there is no caret till the user puts one, and whatever else was pressed before they do is refused with it (isPlaceLost, asked where every edit has its turn: editHere). Each was meant
+   * for what the key before it left. VS Code has no such case: its edits are made at the key.
+   */
+  function placeLost(moves: number): void {
+    lostAt = Math.max(lostAt, moves)
+    if (caretMoves() !== moves) return      // (they have put one since)
+    caretState.modelCaret = caretState.lastCaret = caretState.typedCaret = null
+    noCaret()
+  }
+
+  return { placeLost, placeFound: () => { lostAt = -1 }, isPlaceLost: (moves: number) => moves <= lostAt, refusals: () => refusals, noteRefused, deselect, noteKeyLost, unlessRefused }
 }

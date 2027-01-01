@@ -49,9 +49,9 @@ pub fn run_hidden(exe: &Path, args: &[&str]) -> std::io::Result<i32> {
     Ok(status.code().unwrap_or(-1))
 }
 
-/// Starts a program and does not wait (the "Open" buttons on the last screen).
-pub fn open(exe: &Path, args: &[&str]) -> std::io::Result<()> {
-    Command::new(exe).args(args).spawn().map(|_| ())
+/// Starts a program with no window and does not wait.
+pub fn spawn_hidden(exe: &Path, folder: &Path, variables: &[(&str, &str)]) -> std::io::Result<()> {
+    Command::new(exe).current_dir(folder).envs(variables.iter().copied()).creation_flags(CREATE_NO_WINDOW).spawn().map(|_| ())
 }
 
 /// A hidden cmd.exe that outlives this process: used to remove the install folder,

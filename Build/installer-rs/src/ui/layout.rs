@@ -1,11 +1,12 @@
-//! Box layouts that size and place things exactly as the Slint version of this window did:
-//! the same minimum / maximum / preferred / stretch rules (i-slint-core `layout.rs`), so the
-//! screens keep the measurements of the .slint files they replace.
+//! Box layouts: rows and columns that size and place what is in them by its minimum, maximum and
+//! preferred size and its stretch (the rules of i-slint-core's `layout.rs`).
 
 use super::gfx::{Canvas, TextStyle, R};
 use super::Act;
 
 pub const MAX: f32 = f32::MAX;
+/// The width of a scroll bar.
+pub const BAR: f32 = 14.0;
 
 /// What a cell asks of its layout along one axis.
 #[derive(Clone, Copy, Debug)]
@@ -99,15 +100,13 @@ pub struct Node<'a> {
     pub overlay: Option<Paint<'a>>,
     pub hit: Option<Act>,
     pub opacity: f32,
-    /// Text colour while the mouse is over it.
-    pub hover_color: Option<super::gfx::Color>,
-    /// `height: self.preferred-height`.
-    pub pref_height: bool,
+    /// At least this wide and high, and more when what is in it needs more.
+    pub at_least: (f32, f32),
 }
 
 impl<'a> Node<'a> {
     pub fn new(kind: Kind<'a>) -> Self {
-        Node { kind, w: Lim::default(), h: Lim::default(), paint: None, overlay: None, hit: None, opacity: 1.0, hover_color: None, pref_height: false }
+        Node { kind, w: Lim::default(), h: Lim::default(), paint: None, overlay: None, hit: None, opacity: 1.0, at_least: (0.0, 0.0) }
     }
     /// An empty Rectangle: grows with stretch 1.
     pub fn rect() -> Self {
@@ -144,11 +143,11 @@ impl<'a> Node<'a> {
         self
     }
     pub fn min_width(mut self, v: f32) -> Self {
-        self.w.min = Some(v);
+        self.at_least.0 = v;
         self
     }
     pub fn min_height(mut self, v: f32) -> Self {
-        self.h.min = Some(v);
+        self.at_least.1 = v;
         self
     }
     pub fn hstretch(mut self, v: f32) -> Self {
@@ -175,14 +174,6 @@ impl<'a> Node<'a> {
         self.opacity = v;
         self
     }
-    pub fn hover_color(mut self, c: super::gfx::Color) -> Self {
-        self.hover_color = Some(c);
-        self
-    }
-    pub fn fixed_to_preferred_height(mut self) -> Self {
-        self.pref_height = true;
-        self
-    }
 
     /// The horizontal layout info.
     pub fn hinfo(&self, c: &mut Canvas) -> Info {
@@ -191,8 +182,7 @@ impl<'a> Node<'a> {
             Kind::Text { text, style } => {
                 let (w, _) = c.measure(text, style.font, 0.0, false);
                 let min = if style.wrap {
-                    // The longest word.
-                    text.split_whitespace().map(|word| c.measure(word, style.font, 0.0, false).0).fold(0.0, f32::max)
+                    0.0
                 } else if style.elide {
                     w.min(c.measure("…", style.font, 0.0, false).0)
                 } else {
@@ -210,7 +200,9 @@ impl<'a> Node<'a> {
             }
             Kind::Scroll { .. } => Info::new(0.0, MAX, 0.0, 1.0),
         };
-        self.w.apply(i)
+        let mut i = self.w.apply(i);
+        (i.min, i.pref) = (i.min.max(self.at_least.0), i.pref.max(self.at_least.0));
+        i
     }
 
     /// The vertical layout info at width `w`.
@@ -241,10 +233,7 @@ impl<'a> Node<'a> {
             Kind::Scroll { .. } => Info::new(0.0, MAX, 0.0, 1.0),
         };
         let mut i = self.h.apply(i);
-        if self.pref_height {
-            let p = i.bounded();
-            (i.min, i.max) = (p, p);
-        }
+        (i.min, i.pref) = (i.min.max(self.at_least.1), i.pref.max(self.at_least.1));
         i
     }
 }
@@ -382,6 +371,14 @@ pub struct ScrollState {
     pub view: R,
 }
 
+impl ScrollState {
+    /// Where its scroll bar stands.
+    pub fn bar(&self, left: bool) -> R {
+        let v = self.view;
+        R::new(if left { v.x } else { v.right() - BAR }, v.y, BAR, v.h)
+    }
+}
+
 /// What a paint pass leaves behind: the clickable areas, top first last, and the scroll views.
 #[derive(Default)]
 pub struct Frame {
@@ -391,7 +388,8 @@ pub struct Frame {
 
 pub struct Ctx<'f> {
     pub frame: &'f mut Frame,
-    pub mouse: (f32, f32),
+    /// Scroll bars stand on the left (the page reads right to left).
+    pub bars_left: bool,
     /// Scroll offsets by id (from the previous frames).
     pub offsets: &'f [f32],
     /// Draws a scroll bar for a view: (canvas, bar box, state).
@@ -412,10 +410,7 @@ pub fn draw(node: &Node, c: &mut Canvas, r: R, ctx: &mut Ctx) {
     }
     match &node.kind {
         Kind::Leaf { .. } => {}
-        Kind::Text { text, style } => match node.hover_color {
-            Some(color) if r.contains(ctx.mouse.0, ctx.mouse.1) => c.text(r, text, &TextStyle { color, ..*style }),
-            _ => c.text(r, text, style),
-        },
+        Kind::Text { text, style } => c.text(r, text, style),
         Kind::Layout { vertical, spacing, pad, align, children } => {
             if *vertical {
                 let inner_w = r.w - pad[0] - pad[2];
@@ -454,7 +449,7 @@ pub fn draw(node: &Node, c: &mut Canvas, r: R, ctx: &mut Ctx) {
             draw(child, c, R::new(r.x, r.y - offset, cw, ch_h), ctx);
             c.pop_clip(token);
             if maximum > 0.0 {
-                (ctx.scrollbar)(c, R::new(r.right() - 14.0, r.y, 14.0, r.h), &state);
+                (ctx.scrollbar)(c, state.bar(ctx.bars_left), &state);
             }
         }
     }

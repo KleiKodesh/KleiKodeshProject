@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using KitveiHakodesh.Core.SeforimLibraryDownload;
+using KitveiHakodesh.Core.Settings;
 using Microsoft.Data.Sqlite;
 using ZstdSharp;
 
@@ -10,7 +11,8 @@ namespace KitveiHakodeshService.Tests;
 /// The library download, import and update planning.
 ///   --library-selftest              offline fixtures: release-asset pick (single / split / no manifest / gap),
 ///                                   patch route across schemas, import of a small synthetic .zst (single and
-///                                   split, with and without manifest), a 6 -> 7 patch applied and verified.
+///                                   split, with and without manifest), a download in place of the library in
+///                                   use (on a registry key of its own), a 6 -> 7 patch applied and verified.
 ///   --library-feed-live             the live GitHub releases: what a download picks, and the update routes.
 ///   --library-pages-vs-api          the release pages path (Atom feed, releases/latest, manifests, HEAD) against
 ///                                   the GitHub API path (GH_TOKEN) for the newest library, every patch into it,
@@ -43,6 +45,7 @@ internal static class SeforimLibraryDownloadCheck
             Routes();
             Import(dir).GetAwaiter().GetResult();
             ReviewFixes(dir).GetAwaiter().GetResult();
+            ReplacesLibraryInUse(dir).GetAwaiter().GetResult();
             PatchSchema6To7(dir);
         }
         finally
@@ -235,6 +238,115 @@ internal static class SeforimLibraryDownloadCheck
                 ? new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) }
                 : new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
             return Task.FromResult(response);
+        }
+    }
+
+    /// <summary>The user asks for the library while another one is in use: that one stays until the download is whole, then
+    /// ours is the choice. The registry is a scratch key: a real service on this computer never sees the request.</summary>
+    private static async Task ReplacesLibraryInUse(string dir)
+    {
+        Console.WriteLine("in place of the library in use");
+        string scratchKey = @"Software\KitveiHakodeshSelfTest-" + Guid.NewGuid().ToString("N");
+        var hive = typeof(UserProfile).GetField("_hive", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        object? realHive = hive.GetValue(null);
+        using var scratch = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(scratchKey);
+        hive.SetValue(null, scratch);
+        string ours = SeforimLibraryDownloadLocations.DatabasePath;
+        try
+        {
+            string theirs = Path.Combine(dir, "theirs", "seforim.db");
+            Directory.CreateDirectory(Path.GetDirectoryName(theirs)!);
+            MakeSqlite(theirs, 10);
+            SeforimDbPathResolver.SavePath(theirs);
+
+            byte[] db = MakeSqlite(Path.Combine(dir, "replace-source.db"), 500);
+            byte[] zst;
+            using (var compressor = new Compressor(3)) zst = compressor.Wrap(db).ToArray();
+            const string a = "seforim-schema7.db.zst";
+            var fake = new FakeGithub();
+
+            // No release answers: it fails, and the library in use stays.
+            using var downloader = new SeforimLibraryDownloader(new HttpClient(fake));
+            int completed = 0;
+            bool heardBeforeSwitch = false;
+            downloader.Completed += () => completed++;
+            downloader.Changed += p =>
+            {
+                if (p.Phase == SeforimLibraryDownloadPhase.Completed && p.ReplacedPath == theirs && p.Pending && SeforimDbPathResolver.Resolve().Path == theirs)
+                    heardBeforeSwitch = true;
+            };
+            await downloader.StartAsync(default);
+            var f = downloader.Progress;
+            Check(f.Phase == SeforimLibraryDownloadPhase.Failed && f.ReplacedPath == theirs && SeforimDbPathResolver.Resolve().Path == theirs,
+                $"a failed download leaves the library in use (got {f.Phase}/{f.Failure})");
+
+            fake.Files["releases"] = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[]
+            {
+                new
+                {
+                    tag_name = "v99-1", draft = false, prerelease = false,
+                    assets = new[] { new { name = a, size = (long)zst.Length, browser_download_url = "https://github.com/Otzaria/SeforimLibrary/releases/download/v99-1/" + a } },
+                },
+            }));
+            fake.Files[a] = zst;
+            await downloader.StartAsync(default);
+            f = downloader.Progress;
+            Check(File.Exists(ours) && File.ReadAllBytes(ours).AsSpan().SequenceEqual(db), $"downloaded beside another library (got {f.Phase}/{f.Failure} {f.Detail})");
+            Check(heardBeforeSwitch, "the apps hear of it, with the library it replaces, before the switch");
+            Check(SeforimLibraryDownloader.IsOwnLibraryInUse && SeforimDbPathResolver.HasUserChoice(), "ours is the library in use, as the user's choice");
+            Check(completed == 1 && !SeforimLibraryDownloadPendingFlag.IsSet && File.Exists(theirs), "the request is answered; the other library's file is still there");
+
+            // Ours in use: nothing to download.
+            int hits = fake.Hits.Values.Sum();
+            await downloader.StartAsync(default);
+            Check(fake.Hits.Values.Sum() == hits && !SeforimLibraryDownloadPendingFlag.IsSet, "asked again with ours in use: nothing is fetched");
+
+            // Stopped just before the switch: the next start finishes it from the file on disk.
+            SeforimDbPathResolver.SavePath(theirs);
+            SeforimLibraryDownloadPendingFlag.Set();
+            using (var next = new SeforimLibraryDownloader(new HttpClient(fake)))
+                await next.WatchPendingFlagAsync(default);
+            Check(SeforimLibraryDownloader.IsOwnLibraryInUse && fake.Hits.Values.Sum() == hits, "a start after a stop before the switch makes it, without a download");
+
+            // Another library chosen (or the download cancelled) between the end and the switch: that choice stays.
+            SeforimDbPathResolver.SavePath(theirs);
+            using (var cancelled = new SeforimLibraryDownloader(new HttpClient(fake)))
+            {
+                cancelled.Changed += p => { if (p.Phase == SeforimLibraryDownloadPhase.Completed) cancelled.Cancel(); };
+                await cancelled.StartAsync(default);
+                Check(SeforimDbPathResolver.Resolve().Path == theirs && !SeforimLibraryDownloadPendingFlag.IsSet, "cancelled just before the switch: the library in use stays");
+            }
+
+            // Asked for while the Talmud scans are on their way: it follows them, and their progress is not shown as its own.
+            SqliteConnection.ClearAllPools();
+            File.Delete(ours);
+            var empty = new FakeGithub();
+            using (var busy = new SeforimLibraryDownloader(new HttpClient(empty)))
+            {
+                await busy.StartAsync(default); // fails: nothing answers
+                Check(busy.Progress.ReplacedPath == theirs, "a failed download still says which library it was for");
+                foreach (var file in fake.Files) empty.Files[file.Key] = file.Value;
+                bool scansFailed = false, scansAsReplacement = false;
+                busy.Changed += p =>
+                {
+                    if (p.Failure != SeforimLibraryDownloadFailure.TalmudPdfs) return;
+                    scansFailed = true;
+                    if (p.ReplacedPath.Length > 0) scansAsReplacement = true;
+                };
+                SeforimLibraryDownloadPendingFlag.Set();
+                await busy.StartTalmudPdfsAsync(default);
+                for (int i = 0; i < 100 && !SeforimLibraryDownloader.IsOwnLibraryInUse; i++) await Task.Delay(100);
+                for (int i = 0; i < 50 && busy.IsBusy; i++) await Task.Delay(100);
+                Check(scansFailed && !scansAsReplacement, "the scans are not shown as the library's download");
+                Check(SeforimLibraryDownloader.IsOwnLibraryInUse, "asked for during another download: it starts when that one ends");
+            }
+        }
+        finally
+        {
+            hive.SetValue(null, realHive);
+            SqliteConnection.ClearAllPools();
+            try { File.Delete(ours); } catch (IOException) { /* scratch */ }
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(scratchKey, throwOnMissingSubKey: false);
         }
     }
 

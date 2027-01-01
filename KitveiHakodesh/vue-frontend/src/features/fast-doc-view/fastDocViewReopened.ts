@@ -76,6 +76,30 @@ export async function alikeParagraphs({ drawn, count: countBefore }: ViewBefore,
   }))
 }
 
+/**
+ * `drawn`, of `count` paragraphs, by the numbers of the file, which has not the `edits` the page has drawn and the letters it has not sent (`typing`): each taken back out of it, the last one first. No count of
+ * the file's paragraphs and no texts where that is not told (a delete over several). Behind an Enter the letters before it are not told by their paragraph any more.
+ */
+export function withoutDrawnEdits(drawn: DrawnBefore, count: number, edits: readonly { action: FastDocViewEditAction; joinedAt?: { block: number; offset: number } }[], typing: { block: number; sentText: string } | null): Pick<ViewBefore, 'drawn' | 'count'> {
+  const letters = (texts: readonly string[], from: number, to?: number) => texts.map((text) => text.slice(from, to))
+  let rows = [...drawn].map(([at, texts]): [number, readonly string[]] => [at, [texts[0]!, typing?.block === at ? typing.sentText : texts[0]!]])
+  for (const { action, joinedAt } of [...edits].reverse()) {
+    if (action.action === 'text') {      // (what it took out is not told: then its paragraph is left out)
+      const { block, offset, length, text } = action
+      rows = rows.flatMap(([at, texts]) => at !== block ? [[at, texts]] : length === 0 && texts[1]!.startsWith(text, offset) ? [[at, [texts[0]!, texts[1]!.slice(0, offset) + texts[1]!.slice(offset + text.length)]]] : [])
+    } else if (action.action === 'join' && joinedAt?.block === action.block + 1) {
+      const { block } = action
+      rows = rows.flatMap(([at, texts]) => at !== block ? [[at > block ? at + 1 : at, texts]] : [[at, letters(texts, 0, joinedAt.offset)], [at + 1, letters(texts, joinedAt.offset)]])
+      count++
+    } else if (action.action === 'split') {
+      const { block } = action, [first, second] = [block, block + 1].map((half) => rows.find(([at]) => at === half)?.[1])
+      rows = rows.flatMap(([at, texts]) => at === block + 1 ? [] : at !== block ? [[at > block ? at - 1 : at, texts]] : second ? [[at, first!.map((text, k) => text + second[k]!)]] : [])
+      count--
+    } else return { count }
+  }
+  return { drawn: new Map(rows), count }
+}
+
 /** The edit puts something in at a place and takes nothing out: a letter, an Enter, lines pasted at the caret, a note, a table. */
 export function isPutIn(action: FastDocViewEditAction): boolean {
   if (action.action === 'split' || action.action === 'insertTable' || action.action === 'insertNote') return true

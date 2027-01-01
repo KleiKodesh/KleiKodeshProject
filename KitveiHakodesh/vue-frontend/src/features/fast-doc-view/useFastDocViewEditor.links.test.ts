@@ -13,7 +13,7 @@ vi.mock('@/features/notebooks/notebookDomText', async (original) => {
 
 import { COPIED, installTestClipboard } from './testClipboard'
 import { COPY_ID_TYPE, copyUnderWay, isCopyUnderWay } from './fastDocViewClipboardWriting'
-import { FastDocViewTextChanged, RefusedEdit, type FastDocViewBeforeEdit, type FastDocViewEditorHooks } from './fastDocViewEditing'
+import { FastDocViewPlaceChanged, FastDocViewTextChanged, RefusedEdit, type FastDocViewBeforeEdit, type FastDocViewEditorHooks } from './fastDocViewEditing'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import { paragraphNow, type ParagraphsNow } from './fastDocViewReopened'
 
@@ -47,7 +47,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
   let refuses = false
   const others: (() => void)[] = []
   let spliced: (first: number, oldLast: number, newLast: number, own: boolean) => void = () => {}, whole: (own: boolean) => void = () => {}
-  let opensAgain: NonNullable<FastDocViewEditorHooks['opensAgain']> = () => ({ asked: [], count: 0 })
+  let opensAgain: NonNullable<FastDocViewEditorHooks['opensAgain']> = () => ({ asked: [], count: 0 }), placeLost = () => {}
   const session = {
     filePath: 'x.docx',
     edit: vi.fn(async (action: Record<string, unknown>, _drawn?: unknown, _madeBy?: unknown, atTurn?: () => Record<string, unknown> | null, beforeEdit?: FastDocViewBeforeEdit) => {
@@ -63,7 +63,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     knownText: (block: number): string | undefined => texts[block],
     save: vi.fn(async (_ready?: Promise<unknown>) => {}), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(async (..._range: unknown[]) => COPIED), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(),
-    attachEditor: (hooks: FastDocViewEditorHooks) => { opensAgain = hooks.opensAgain! },
+    attachEditor: (hooks: FastDocViewEditorHooks) => { opensAgain = hooks.opensAgain!; placeLost = hooks.placeLost! },
   }
   const fastDocument = {
     blockAt: (index: number) => index < html.length ? { kind: typeof kind === 'string' ? kind : kind[index], html: html[index] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length),
@@ -108,7 +108,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     told(new Map(paragraphs.map(([block, now]) => [block, { now }])))
     await new Promise((resolve) => setTimeout(resolve, 60))
   }
-  return { openAgain, others, fastDocument, drawLocally: fastDocument.drawLocally, addParagraph, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
+  return { openAgain, placeLost: () => placeLost(), others, fastDocument, drawLocally: fastDocument.drawLocally, addParagraph, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
     settled: async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 1)) } }
 }
 
@@ -791,6 +791,79 @@ describe('the file opened again (another program wrote it, the service was start
   ])('%s', async (_, now, caret, was = WAS) => expect(await after(now, was as string[])).toBe(caret))
   it('one of many alike, one more put in among them: by what is the same from the start (modelService.ts _computeEdits: the common start goes first)', async () => {
     expect(await after(['same', 'same', 'same', 'same', 'same', 'same'], ['same', 'same', 'same', 'same', 'same'])).toBe('sam|e')
+  })
+})
+
+describe('a key whose place is not known in the file opened again is refused: whatever else was pressed before the user puts a caret is refused with it', () => {
+  const input = (t: ReturnType<typeof setUp>, inputType: string, data: string | null = null) => { t.host.dispatchEvent(Object.assign(new InputEvent('beforeinput', { inputType, data, bubbles: true, cancelable: true }), { getTargetRanges: () => [] })) }
+  const KINDS: Record<string, (t: ReturnType<typeof setUp>) => void> = {
+    'a letter': (t) => input(t, 'insertText', 'y'),
+    'Enter': (t) => input(t, 'insertParagraph'),
+    'Backspace': (t) => input(t, 'deleteContentBackward'),
+    'Delete': (t) => input(t, 'deleteContentForward'),
+    'a word deleted': (t) => input(t, 'deleteWordBackward'),
+    'a paste': (t) => void t.editor.pasteContent(['P']),
+    'a paste of lines': (t) => void t.editor.pasteContent(['P', 'Q']),
+    'centred': (t) => void t.editor.applyParagraphFormat(t.editor.captureFormatTarget(), { alignment: 'center' } as never),
+    'undo': (t) => { t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true })) },
+  }
+  const NOW = ['one', '', '', 'three']
+  it.each(Object.keys(KINDS).flatMap((kind) => [[kind, true], [kind, false]] as const))('%s (refused before it: %s)', async (kind, isRefused) => {
+    const t = setUp(NOW.map((text) => `<p>${text}</p>`), [...NOW])
+    t.select([t.row(2).querySelector('p')!, 0], [t.row(2).querySelector('p')!, 0])
+    document.dispatchEvent(new Event('selectionchange'))
+    await t.openAgain(NOW)
+    let answer!: () => void
+    const answered = new Promise<void>((resolve) => { answer = resolve })
+    const make = t.session.edit.getMockImplementation()!
+    t.session.edit.mockImplementationOnce(async (...asked: unknown[]) => {
+      await answered
+      if (!isRefused) return make(...asked as Parameters<typeof make>)
+      ;(asked.find((one, at) => at > 1 && typeof one === 'function') as () => unknown)()
+      t.placeLost()
+      throw new FastDocViewPlaceChanged('')
+    })
+    void t.editor.pasteContent(['X'])
+    KINDS[kind]!(t)
+    await t.settled()
+    expect(t.edits).toEqual([])
+    answer()
+    await t.settled()
+    await t.settled()
+    if (!isRefused) return expect(t.edits.length).toBeGreaterThan(1)
+    expect(t.edits).toEqual([])
+    // the user puts a caret: made again
+    t.row(0).dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    t.select(t.at(0, 'one', 1), t.at(0, 'one', 1))
+    document.dispatchEvent(new Event('selectionchange'))
+    window.dispatchEvent(new Event('pointerup'))
+    void t.editor.pasteContent(['z'])
+    await vi.waitFor(() => expect(t.edits.length).toBe(1), 2000)
+  })
+})
+
+describe('undo and redo after a key was refused and told, its place not known', () => {
+  const press = (t: ReturnType<typeof setUp>, code: string) => t.host.dispatchEvent(new KeyboardEvent('keydown', { key: code.slice(3).toLowerCase(), code, ctrlKey: true, bubbles: true, cancelable: true }))
+  it.each([['KeyZ', 'undo'], ['KeyY', 'redo']])('%s is made, no caret put before it, and what is pressed behind it goes where it leaves the caret', async (code, action) => {
+    const t = setUp(['<p>one</p>', '<p>two</p>'], ['one', 'two'])
+    t.select(t.at(1, 'two', 1), t.at(1, 'two', 1))
+    document.dispatchEvent(new Event('selectionchange'))
+    await t.openAgain(['one', 'two'])
+    t.session.edit.mockImplementationOnce(async (...asked: unknown[]) => {
+      ;(asked.find((one, at) => at > 1 && typeof one === 'function') as () => unknown)()
+      t.placeLost()
+      throw new FastDocViewPlaceChanged('')
+    })
+    void t.editor.pasteContent(['X'])
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalled())
+    void t.editor.pasteContent(['Y'])
+    await t.settled()
+    expect(t.edits).toEqual([])
+    const make = t.session.edit.getMockImplementation()!
+    t.session.edit.mockImplementationOnce(async (...asked) => ({ ...await make(...asked), caretBlock: 0, caretOffset: 2 }))
+    press(t, code)
+    void t.editor.pasteContent(['Z'])
+    await vi.waitFor(() => expect(t.edits.map((edit) => [edit.action, edit.block, edit.offset])).toEqual([[action, undefined, undefined], ['text', 0, 2]]), 2000)
   })
 })
 
