@@ -41,9 +41,13 @@ describe('useFastDocViewPictures', () => {
     expect(requested).toEqual(['d1/p:Pictures/a&b.png'])
     expect(pictures.withPictureSources(html)).toContain('data-word-picture="p:Pictures/a&amp;b.png" src="/p/d1/p%3APictures%2Fa%26b.png"')
     expect(pictures.withPictureSources('<p>no pictures</p>')).toBe('<p>no pictures</p>')
-    documentId.value = 'd2'                                       // another document: sources start over
+    documentId.value = 'd2'                                       // the file under another id: asked again, the one it had shown till then
     await flush()
     expect(pictures.sourceCount()).toBe(0)
+    expect(pictures.withPictureSources(html)).toContain('src="/p/d1/')
+    await flush()
+    await flush()
+    expect(pictures.withPictureSources(html)).toContain('src="/p/d2/')
     scope.stop()
   })
 

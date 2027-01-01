@@ -17,7 +17,8 @@ describe('a table in a cell: no caret beside it', () => {
     expect(stepOverTableEdge(root, empty!, 0, false)).toEqual({ paragraph: m, isEnd: true })
     expect(stepOverTableEdge(root, n!.firstChild!, 0, false)).toEqual({ paragraph: k, isEnd: true })
     // within one table, and inside a paragraph: the browser's own
-    expect([stepOverTableEdge(root, n!.firstChild!, 1, true), stepOverTableEdge(root, empty!, 0, true), stepOverTableEdge(root, m!.firstChild!, 0, true), stepOverTableEdge(root, z!.firstChild!, 1, true)]).toEqual([null, null, null, null])
+    expect([stepOverTableEdge(root, n!.firstChild!, 1, true), stepOverTableEdge(root, empty!, 0, true), stepOverTableEdge(root, m!.firstChild!, 0, true)]).toEqual([null, null, null])
+    expect(stepOverTableEdge(root, z!.firstChild!, 1, true)).toEqual({ paragraph: null, isEnd: false })
   })
   it('a table that stands first in the first cell: a step back from its first letter leaves the whole block', () => {
     const root = document.createElement('div')
@@ -27,9 +28,9 @@ describe('a table in a cell: no caret beside it', () => {
     expect([stepOverTableEdge(root, n!.firstChild!, 1, false), stepOverTableEdge(root, m!.firstChild!, 0, false)]).toEqual([null, null])
     // the browser's step into it stops before the whole table
     expect(paragraphBesideTable(root, root, 0)).toBe(n)
-    // the outer table's own first letter: the browser's own
+    // the outer table's own first letter: the same
     root.innerHTML = '<table><tbody><tr><td><p>a</p></td></tr></tbody></table>'
-    expect(stepOverTableEdge(root, root.querySelector('p')!.firstChild!, 0, false)).toBeNull()
+    expect(stepOverTableEdge(root, root.querySelector('p')!.firstChild!, 0, false)).toEqual({ paragraph: null, isEnd: true })
   })
   it('a caret beside it counts as being in the paragraph after the place', () => {
     const { root, cell, paragraphs: [, a, n, , t] } = draw(`<p>a</p>${INNER}<p>t</p>`)
