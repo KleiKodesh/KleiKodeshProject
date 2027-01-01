@@ -1,5 +1,6 @@
 /** The caret moved by a character or a word where the browser would go wrong: over a page's edge, into a table and out of it, over what is drawn only. By the rows as they are drawn. */
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
+import { isHiddenParagraph } from './fastDocViewHiddenParagraphs'
 import type { Place } from './fastDocViewCaretState'
 import { rowBlock, BLOCK_ROW, rowTextRoot } from './fastDocViewEditableParts'
 import { domPositionBeside, paragraphWithLocked, drawnCharacterBeside, domOffset, domText, placeOverThing, crossesCellParagraph, placeOverUndrawn, stepOverBreak } from '@/features/notebooks/notebookDomText'
@@ -33,7 +34,7 @@ export function useFastDocViewCaretSteps({
    */
   function kindDrawn(block: number): string | undefined {
     const kind = kindAt(block), drawn = blockElement(block)
-    if (kind === 'paragraph' && drawn && !drawn.matches(PARAGRAPH_SELECTOR) && !drawn.querySelector(PARAGRAPH_SELECTOR)) return 'other'
+    if (isHiddenParagraph(kind, drawn)) return 'other'
     if (kind !== undefined) return kind
     return drawn ? drawn.querySelector('td') ? 'table' : drawn.querySelector(PARAGRAPH_SELECTOR) ? 'paragraph' : 'other' : undefined
   }

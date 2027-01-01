@@ -15,8 +15,11 @@ const ACTIONS = [
   ['a letter at its end', [3, null], null, ['Q'], ['alfa', '~hidone', '~hidtwo', 'betaQ']],
   ['Enter in it, a letter', [3, 2], null, ['Enter', 'Q'], ['alfa', '~hidone', '~hidtwo', 'be', 'Qta']],
   ['a letter of it deleted', [3, 1], null, ['Backspace'], ['alfa', '~hidone', '~hidtwo', 'eta']],
-  ['Backspace at its start, a letter', [3, 0], null, ['Backspace', 'Q'], null],
-  ['Delete at the end of the one before, a letter', [0, null], null, ['Delete', 'Q'], null],
+  // (Word: FastDocView scripts/word-hidden-paragraph-keys-probe.ps1. Hidden text is never taken by a key beside it. After Delete Word keeps the hidden mark of the second, ours the first's)
+  ['Backspace at its start, a letter', [3, 0], null, ['Backspace', 'Q'], ['alfa', '~hidone', '~hidtwo', 'Qbeta']],
+  ['two Backspaces at its start, a letter', [3, 0], null, ['Backspace', 'Backspace', 'Q'], ['alfa', '~hidone', '~hidtwo', 'Qbeta']],
+  ['Delete at the end of the one before, a letter', [0, null], null, ['Delete', 'Q'], ['alfaQhidone', '~hidtwo', 'beta']],
+  ['Delete there, undone', [0, null], null, ['Delete', 'Control+z'], ['alfa', '~hidone', '~hidtwo', 'beta']],
   ['a letter over them', [0, 2], [3, 2], ['Q'], ['alQta']],
   ['arrow down and a letter', [0, 2], null, ['ArrowDown', 'Q'], ['alfa', '~hidone', '~hidtwo', 'bQeta']],
   ['arrow right and a letter', [0, null], null, ['ArrowRight', 'Q'], ['alfa', '~hidone', '~hidtwo', 'Qbeta']],
@@ -38,7 +41,7 @@ async function runIn(isPages, { page, check: checkNamed, waitFor, root, log }) {
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
     'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
     'word/styles.xml': `${head}<w:styles ${w}><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="HiddenTop"><w:name w:val="Hidden top"/><w:basedOn w:val="Normal"/><w:rPr>${HIDDEN}</w:rPr></w:style></w:styles>`,
-    'word/document.xml': `${head}<w:document ${w}><w:body>${body}${plain('group cell')}${cell}${plain('group end')}${plain('last')}${hidden('hidlast')}<w:sectPr/></w:body></w:document>`,
+    'word/document.xml': `${head}<w:document ${w}><w:body>${body}${plain('group cell')}${cell}${plain('group cell back')}${cell}${plain('group cell del')}${cell}${plain('group end')}${plain('last')}${hidden('hidlast')}<w:sectPr/></w:body></w:document>`,
   })
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   await check('hidden paragraphs: a plain document open for editing', async () => {
@@ -98,7 +101,9 @@ async function runIn(isPages, { page, check: checkNamed, waitFor, root, log }) {
   const told = {}
   const special = [
     ['cell: a letter in the one after', { block: cases.length * GROUP + 1, offset: 2, word: 'cbeta' }, null, ['Q'], 'group cell', ['calfa', '~{chid}', 'cbQeta']],
-    ['end: Delete before a hidden last one, a letter', { block: cases.length * GROUP + 3, offset: null }, null, ['Delete', 'Q'], 'group end', null],
+    ['cell: Backspace at the start of the one after, a letter', { block: cases.length * GROUP + 3, offset: 0, word: 'cbeta' }, null, ['Backspace', 'Q'], 'group cell back', ['calfa', '~{chid}', 'Qcbeta']],
+    ['cell: Delete at the end of the one before, a letter', { block: cases.length * GROUP + 5, offset: 5, word: 'calfa' }, null, ['Delete', 'Q'], 'group cell del', null],
+    ['end: Delete before a hidden last one, a letter', { block: cases.length * GROUP + 7, offset: null }, null, ['Delete', 'Q'], 'group end', null],
   ]
   // from the last to the first: an edit moves none that are still to come
   for (const [what, from, to, keys, group] of [...special].reverse()) await check(`hidden paragraphs: ${what}: keys`, async () => { await select(from, to); told[group] = await press(keys); return told[group].join(' | ') }, 60_000)
@@ -117,7 +122,7 @@ async function runIn(isPages, { page, check: checkNamed, waitFor, root, log }) {
     log(`HIDDEN ${view} ${what}: ${JSON.stringify(now)} ${(told[group] ?? []).join(' | ')}`)
     if (told[group]?.length) throw new Error(`told: ${told[group].join(' | ')}; ${JSON.stringify(now)}`)
     if (now.some(one => /\{[^}]*Q/.test(one) || one.startsWith('~') && one.includes('Q'))) throw new Error(`a letter that is not seen: ${JSON.stringify(now)}`)
-    if (!now.some(one => one.includes('Q')) && !what.includes('deleted')) throw new Error(`the letter is nowhere: ${JSON.stringify(now)}`)
+    if (!now.some(one => one.includes('Q')) && !what.includes('deleted') && !what.includes('undone')) throw new Error(`the letter is nowhere: ${JSON.stringify(now)}`)
     if (wanted && JSON.stringify(now.map(bare)) !== JSON.stringify(wanted.map(bare))) throw new Error(`${JSON.stringify(now)}, not ${JSON.stringify(wanted)}`)
     return JSON.stringify(now)
   })

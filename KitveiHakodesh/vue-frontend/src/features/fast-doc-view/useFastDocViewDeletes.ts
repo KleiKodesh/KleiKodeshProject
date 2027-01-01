@@ -7,6 +7,7 @@ import { pastedTextLines } from './fastDocViewPasteText'
 import { RefusedEdit } from './fastDocViewEditing'
 import { textChangesBetween } from './fastDocViewTextChange'
 import { placesAt } from '@/features/notebooks/notebookDomText'
+import { isHiddenParagraph, startsAfterHidden } from './fastDocViewHiddenParagraphs'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
 /** What the other parts take of this one. */
@@ -118,6 +119,8 @@ export function useFastDocViewDeletes({
   const deleteForward = (caret: Place): Promise<Place> => deleteBeside(caret, 'forward', deleteAfter)
 
   async function deleteBefore(at: Place): Promise<Place> {
+    const drawn = kindAt(at.block) === 'table' && at.offset > 0 && !at.places ? blockElement(at.block) : null
+    if (drawn && startsAfterHidden(drawn, at.offset)) return at
     if (at.offset > 0 || at.places) {
       const { shown, offset } = at
       await checkEditable(at)
@@ -136,7 +139,8 @@ export function useFastDocViewDeletes({
     // at a list item's start the marker goes first (LibreOffice edtwin.cxx KEY_BACKSPACE), the next Backspace joins
     if (await whereItIs(at, isListItem)) return leaveList(at.block)
     const previous = previousParagraph(at.block)
-    if (previous < 0 || kindAt(previous) === 'table' || kindAt(at.block) === 'table') return at      // a table is never joined to the text beside it
+    // (after a hidden paragraph: nothing, as Word; the letters typed next would stand in it unseen)
+    if (previous < 0 || isHiddenParagraph(kindAt(previous), blockElement(previous)) || kindAt(previous) === 'table' || kindAt(at.block) === 'table') return at      // a table is never joined to the text beside it
     const [to] = follow({ block: previous, offset: 0, inModel: at.inModel })
     to.offset = await checkEditable(to)
     await checkEditable(at)
@@ -158,7 +162,8 @@ export function useFastDocViewDeletes({
   async function joinNext(at: Place): Promise<Place> {
     const next = nextParagraph(at.block)
     if (next <= at.block || kindAt(next) === 'other' || kindAt(next) === 'table' || kindAt(at.block) === 'table') return at
-    await checkEditable({ block: next, offset: 0, inModel: at.inModel })
+    // (one hidden whole has no drawing to hold beside the file's text; it is joined as it is, its text hidden still, as Word)
+    if (!isHiddenParagraph(kindAt(next), blockElement(next))) await checkEditable({ block: next, offset: 0, inModel: at.inModel })
     await editHere({ action: 'join', block: at.block })
     return at
   }
