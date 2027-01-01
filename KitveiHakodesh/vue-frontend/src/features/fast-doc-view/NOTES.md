@@ -101,10 +101,15 @@ already queued; a key sooner is made by the service and drawn with its answer. M
 | 23-31 ms | 2-34 ms | 1-26 ms |
 | 54 ms and more | 2-4 ms | 1-2 ms |
 
-Open bug: Shift+End / Home / up / down (Home and End alone too) behind an edit that waits, then a click before the answer: the move is not made, and told; the user pressed it and would see it made in VS Code, which has no such
-wait (cursorMoveCommands.ts `_moveToLineEnd` works from the model's cursor and the lines it has laid out). Case: a letter, Shift+End, a click in another paragraph, all within some 30 ms of a jump. Such a move is read from
-the drawn lines with the page's own selection, which is the click's by then (`moveInTurn`: only what the text alone tells, `modelMove`, is made behind it). To mend: find the line's end from the drawn row without that
-selection, once the row shows the edit.
+Home, End, up, down and the page keys (Shift held too) behind an edit that waits, then a click before the answer (2027-01-01): the move is made from the caret of its own press, for the keys pressed behind it; the click's caret
+stays (`moveAsDrawn`, useFastDocViewMovesInTurn.ts). The line's end is read from the drawn row once that shows the edit, by the browser, with the page's selection given back in the same turn (VS Code: cursorMoveCommands.ts
+`_moveToLineEnd`, from the model's cursor and the lines laid out). Before: not made, and told. Still refused and told: up and down from a table's cell or into one, over a page's edge, and a row that is not drawn any more.
+
+A format that waited while the user put the caret elsewhere selected its text again over that, and the next letter took the text's place (`actsAtKey`, useFastDocViewFormatEdits.ts: userActs was counted in its turn, not at its
+key). Steps: Pages view, Enter, two letters selected, Ctrl+B, End, x, a click in the paragraph above, y, 5 to 10 ms apart. VS Code: a command changes the cursor it was given alone (cursor.ts `_executeEditOperation`).
+
+Ctrl+Y with nothing to redo, or Ctrl+Z with nothing to undo, as the file is read again, and a letter behind it: the undo left no caret, and the letter went to the caret's old number, the paragraph above or below. The caret stays
+now, moved with its paragraph (`caretAsItWas`, useFastDocViewUndo.ts; VS Code: no edit, no cursor set). Tests: live `keys-in-turn` ("a press ... behind"), `file-changed` ("nothing to redo").
 
 After Ctrl+A (or Ctrl+Shift+Home / End) a key that moves the caret (2026-12-31, live `select-all`):
 
@@ -131,6 +136,15 @@ elsewhere only once it was saved). The breaks of pages laid out from text not sa
 
 Seen while this was made, not mended (2026-12-29 to 31): a letter typed over several paragraphs and the letters after it are two undo steps, one in VS Code (LibreOffice not read); the styles gallery keeps the old name of a
 style renamed, until the document is read again (useFastDocViewStyles.ts refreshes on a whole change only); behind an undo over five paragraphs a table's cells are marked for some 8 ms.
+
+The service away for longer than a call waits for it (2027-01-01; `editsWaitForService.ts`): an edit that finds no service waits; the service alone is asked every half second whether it is there (`ping`), and the edit is sent
+once it is. Its letters stay drawn, what is typed after it waits behind it, and the app's own banner tells that the service is away. VS Code keeps what the other side did not acknowledge and sends it again when it is there, for
+3 hours (ipc.net.ts PersistentProtocol, `endAcceptReconnection`, `ProtocolConstants.ReconnectionGraceTime`). Before, the letters were taken back after the first call. A close does not wait for it: what waits fails then, at once,
+and is told as any edit that failed (`withoutWaiting`). A close while the first call that finds no service is still on its way waits for that call: up to 25 s in the app (pipe 5 s, start 20 s; KitveiHakodeshServiceLauncher.cs).
+Ended again while the file is opened again after it: the same is done once more (`onOpenCopy`), the carets and what waits stay.
+Limits: "try again" in the banner loads the whole page again (serviceAvailability.ts `retryService`), and what waits goes with it; App.vue's `beforeunload` has the browser ask first (in the app not checked). Nothing tells the service
+that an edit sent again is the same one; no layer stops waiting for an answer by time while the service lives (postRpc, ServiceRpcRelay.cs, KitveiHakodeshServicePipeChannel.cs: 5 s to connect alone; PipeServer.cs), so none is made twice.
+Later: VS Code tells of a lost connection at once ("Disconnected. Attempting to reconnect...", remote.ts `ConnectionLost`), our banner comes when the first call has failed, up to 25 s in the app.
 
 Work: a command that waits is one queued input; a step over a picture reads the caret's one paragraph (`thingsAt`), what changed in it since it was drawn worked out once (`MovedInText`). Nothing follows the document's size.
 Tests: live `keys-in-turn` (each case slowly, held back and 0-30 ms apart, both views), `file-changed`, `service-dies` (Linux rig alone).
@@ -417,6 +431,8 @@ VS Code: modelService.ts `updateModel` changes the one model by `_computeEdits`,
 reader, the same from the start first, then from the end; the held blocks and the pages move by it, and all else is read again in place: the pages shown now, the others when shown or idle, so the work goes by the screen.
 Where the change is above all those rows its place is not known: it is put right above them. Sections, headers, notes and pictures are read again too (`readAgain`, FastDocViewPagedView.vue). The text read stays at its height
 (`holdsReader`), also with the focus here, where VS Code's moves: our choice. The pages wait for the file's whole index. Only a document opened anew makes a new view (`documentsOpened`). Live: `pages-reread`, `file-changed-pages`.
+Once every page is laid out by the new file (`laidOutAnew`, PagedViewHost.vue) a page that only reads keeps its page breaks for the next opening, unless the text was changed elsewhere meanwhile, and the pictures of the
+file before are let go (`takeAnew`; they were kept till the view closed). A block that reads as before is drawn with the new file's pictures too. Tests: FastDocViewPagedView.readAgain.test.ts, live `pages-reread` ("only read").
 
 ## The caret in an empty paragraph (2027-01-01)
 
@@ -430,6 +446,9 @@ Chromium's arrows stop before such a table and after it, in the cell itself and 
 a text position, so there is no such place here (`fastDocViewNestedTableEdge.ts`): Left and Right go over the table's edge to the text beside it (`tableEdgeStepHere`), and a caret that comes there another
 way goes into the paragraph it counts as being in (`caretOffTableSide`, at the key and when the selection is told). Before: an arrow press more at each edge, a letter typed there was drawn in a
 line of its own until the answer, and Backspace right after it did not take it. Test: live `nested-end`.
+
+A table that stands first in the first cell has no text beside it in its block: the step back from its first letter goes to the text before the whole table (`stepOverTableEdge` gives no paragraph, `stepBeside`), and the
+step into it, where the browser stops before the whole table, goes to its first letter. Before, in the continuous view, Left did not move the caret there.
 
 ## The caret beside a picture and the like (2026-12-28)
 

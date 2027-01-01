@@ -12,12 +12,14 @@ const table = (rows, width) => `<w:tbl><w:tblPr><w:tblW w:w="${2 * width}" w:typ
 
 export async function runNestedEnd({ page, check, waitFor, root }) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  const contentTypes = `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`
+  const relationships = `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   for (const isPaged of [false, true]) {
     const view = isPaged ? 'Pages view' : 'continuous view', file = path.join(root, `nested-end-${isPaged ? 'pages' : 'flow'}.docx`)
     writeDocxParts(file, {
-      '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
-      '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+      '[Content_Types].xml': contentTypes,
+      '_rels/.rels': relationships,
       'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${p('before')}${table([[p('k'), p('plain')], [table([[p('n'), p('m')]], 900) + p(''), p('nested')], [p('k'), p('last')]], 3000)}${p('end')}</w:body></w:document>`,
     })
     /** The height of each outer row, what the caret stands in, and the text of the paragraph after the inner table. */
@@ -95,5 +97,33 @@ export async function runNestedEnd({ page, check, waitFor, root }) {
       }
       if (wrong.length) throw new Error(`${wrong.length} wrong:\n      ${wrong.join('\n      ')}`)
     }, 60_000)
+    // the table first in the first cell: the browser stops beside it, a place that counts as the letter's own, so the arrow back did not move
+    await check(`nested end, ${view}: the arrow back from the first letter of a table a table begins with, and there again`, async () => {
+      const begins = path.join(root, `nested-begin-${isPaged ? 'pages' : 'flow'}.docx`), wrong = []
+      writeDocxParts(begins, {
+        '[Content_Types].xml': contentTypes, '_rels/.rels': relationships,
+        'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${p('above')}${table([[table([[p('b'), p('c')]], 900) + p('t'), p('side')]], 3000)}${p('below')}</w:body></w:document>`,
+      })
+      await page.evaluate((p) => { const name = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p }) }, begins)
+      await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+      await waitFor('the index', () => page.evaluate(() => window.__fastDocViewTest?.state()?.isIndexComplete === true), 60_000)
+      await page.evaluate((isPaged) => window.__fastDocViewTest.setPagesView(isPaged), isPaged)
+      const first = page.locator('td table td:visible', { hasText: /^b$/ }).first()
+      await first.waitFor({ timeout: 30_000 })
+      await page.waitForTimeout(500)
+      const caret = () => page.evaluate(() => { const { anchorNode, anchorOffset } = getSelection(); return `${anchorNode?.textContent} ${anchorOffset}` })
+      for (const gap of [0, 200]) {
+        await first.click()
+        await page.keyboard.press('Home')
+        await page.waitForTimeout(200)
+        for (const [key, want] of [['ArrowLeft', 'above 5'], ['ArrowRight', gap && 'b 0'], ['ArrowLeft', 'above 5'], ['ArrowLeft', 'above 4']]) {      // (into the table: put in its first letter a moment later, or at the next key)
+          await page.keyboard.press(key)
+          await page.waitForTimeout(gap)
+          const now = await caret()
+          if (want && now !== want) wrong.push(`${gap} ms, ${key}: the caret at "${now}", wanted "${want}"`)
+        }
+      }
+      if (wrong.length) throw new Error(`${wrong.length} wrong:\n      ${wrong.join('\n      ')}`)
+    }, 90_000)
   }
 }

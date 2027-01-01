@@ -906,7 +906,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     textOfCaretBlock, sendTyping, textKnownHere, queue, placeCaretWhenDrawn, caretSoon, waiting, selectionMade, caretOutOfBodyMarkup, caretOutOfLabel, selectionRests,
     inputs: () => inputs(), modelCaretFor, modelSelectionFor, modelRangeFor, caretMoves: () => caretMoves(), leftAt, leaveAt, leftPlaces, selectionIsDrawn,
     isSelectedBackward, run, isRtlAt, lockedAtCaret, caretStepHere, wordMoveHere, cellMoveHere, lineMoveHere, pageMoveHere, pageLines,
-    
+    shownRoot, placeOf, drawnOffset, nextFrame,
   })
 
   const {
@@ -1116,7 +1116,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     session, fastDocument, host, hostWindow, caretState, kindAt, blockElement, opensNow, opensOfPlaces, isWholeDocument, opensOf, isOfThisFile, placeInFile, placeToFormat,
     isDrawnAsFetched, formatRefusal, rangeOf, viewSent, pendingInputs: () => pendingInputs(), replay, editHere, follow, commandRange, placesNow, modelRangeFor,
     caretMoves: () => caretMoves(), leftPlaces, run, rangeInTurn, inTurn, isBlockHeld, drawingsOf, untilDrawn, putSelectionBack,
-    keepSelected, focusBackSoon, reselect, caretFormatVersion, setCaretFormat, caretFormatHere,
+    keepSelected, focusBackSoon, reselect, caretFormatVersion, setCaretFormat, caretFormatHere, movesPressed,
   })
   const {
     othersEdits, splices,
@@ -1130,7 +1130,8 @@ export function useFastDocViewEditor(options: EditorOptions) {
     untoldChange, settleChanges, readBesideLater, undoOrRedo,
   } = useFastDocViewUndo({
     options, caretState, kindAt, count, blockElement, selectionPlaces, textOfCaretBlock, rangeOf, othersEdits: () => othersEdits(), textKnownHere, viewSent, movesPressed,
-    editHere, waiting, running: () => running(), undrawnIn, modelCaretFor, caretMoves: () => caretMoves(), run, continuingTyping, sentFormats, isPlaceLost, placeFound,
+    editHere, waiting, running: () => running(), undrawnIn, modelCaretFor, caretMoves: () => caretMoves(), run, continuingTyping, sentFormats, isPlaceLost, placeFound, modelSelectionFor,
+    host, hostWindow, selectedNow, placeLost, reopenedAt: () => reopenedAt(),
   })
 
   session.attachEditor({ shapeOf, shownRange: () => fastDocument.shownRange?.() ?? options.pagesRange?.() ?? null, beforeRedraw: () => {

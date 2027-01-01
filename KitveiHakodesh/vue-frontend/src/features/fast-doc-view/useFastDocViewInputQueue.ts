@@ -92,7 +92,7 @@ export function useFastDocViewInputQueue({
     editsDone = new Promise<void>((resolve) => { workEnded = () => { workOpens = null; resolve() } })
     const inTurn = async () => {
       if (!keepsTyping) caretState.modelTypedTo = null
-      const now: RunningInput = running = { moves, isUndo: made.isUndo, changes: [], texts: new Map(), opens: at.places?.[0]?.opens }
+      const now: RunningInput = running = { moves, isUndo: made.isUndo, changes: [], texts: new Map(), opens: made.isUndo ? undefined : at.places?.[0]?.opens }
       refusedOver = null
       try {
         const caret = await workNow(now)

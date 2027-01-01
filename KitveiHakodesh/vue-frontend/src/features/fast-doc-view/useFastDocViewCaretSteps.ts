@@ -75,8 +75,9 @@ export function useFastDocViewCaretSteps({
   function tableEdgeStepHere(direction: 'left' | 'right'): boolean {
     const selection = hostWindow.getSelection(), root = caretRoot()
     if (!root || !selection?.focusNode || !selection.isCollapsed) return false
-    const to = stepOverTableEdge(root, selection.focusNode, selection.focusOffset, (direction === 'right') !== isRtlAt(root, selection.focusNode))
+    const forward = (direction === 'right') !== isRtlAt(root, selection.focusNode), to = stepOverTableEdge(root, selection.focusNode, selection.focusOffset, forward)
     if (!to) return false
+    if (!to.paragraph) return stepBeside(rowBlock(root.closest<HTMLElement>(BLOCK_ROW)!), forward, false)
     placeCaret(to.paragraph, to.isEnd ? domText(to.paragraph).length : 0, to.isEnd ? ALL_PLACES : 0)
     revealCaretLine()
     return true
