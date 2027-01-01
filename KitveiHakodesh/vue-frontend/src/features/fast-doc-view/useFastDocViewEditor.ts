@@ -465,7 +465,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
   }
   const commandRangeOf = (places: [Place, Place] | null) => places && commandRange(places)
   const {
-    caretBeforeMark, caretOutOfBodyMarkup, caretOffMarkup, caretOutOfLabel, caretOffSectionBreak,
+    caretOffTableSide, caretBeforeMark, caretOutOfBodyMarkup, caretOffMarkup, caretOutOfLabel, caretOffSectionBreak,
   } = useFastDocViewCaretOffMarkup({
     host, hostWindow, caretState, kindAt, blockElement, previousParagraph, isEmptySectionEnd, selectionRests: (...all) => selectionRests(...all), placeCaret: (...all) => placeCaret(...all), textKnownHere: (...all) => textKnownHere(...all),
   })
@@ -533,7 +533,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
   } = useFastDocViewSelectionRead({
     session, fastDocument, host, hostWindow, caretState, kindAt, count, blockElement, elementShowing, placeOf, seenRange: () => seenRange, selectionPlaces, isNothing,
     previousParagraph, pendingInputs: () => pendingInputs(), replay, landingPlace, caretPlace, selectionMade, textRange, cells, commandRange, caretBeforeMark,
-    caretOutOfBodyMarkup, caretOutOfLabel, notRenumbered: () => notRenumbered(), rowOf, lostTypingCaret, caretMoves: () => caretMoves(), usersSelection, virtualShown, virtualEnds,
+    caretOffTableSide, caretOutOfBodyMarkup, caretOutOfLabel, notRenumbered: () => notRenumbered(), rowOf, lostTypingCaret, caretMoves: () => caretMoves(), usersSelection, virtualShown, virtualEnds,
     hasVirtualFallen, keepVirtual, selectPlaces, drawnSelection, userMovedCaret, isSelectedBackward, rangeNow, selectFromUndrawn: (...all) => selectFromUndrawn(...all),
     dropCaretFormatAwayFrom: (...all) => dropCaretFormatAwayFrom(...all),
   })
@@ -946,6 +946,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     }
     if (event.key === 'Enter' && !event.shiftKey) caretOffSectionBreak()
     caretOutOfLabel(!NAVIGATION_KEYS.has(event.key))      // (a key may come before the last move's selectionchange ran)
+    caretOffTableSide()      // (so too)
     if (!NAVIGATION_KEYS.has(event.key)) caretOffMarkup()      // (so too)
     // the keys that move the caret or the selection, or edit without a beforeinput (typing counts in onBeforeInput): Ctrl+S,
     // Ctrl+C, Escape or a modifier alone leave a selection waiting to be put back after a format

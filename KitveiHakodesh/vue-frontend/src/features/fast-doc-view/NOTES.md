@@ -417,6 +417,13 @@ It is put in the paragraph itself (`placeCaret`, notebookDomText.ts), as a click
 paragraph (tried in bare Chromium: with it, rows 2 -> 4; without it, or with a `<br>` beside it, 2 -> 3). One was left behind in each empty paragraph the caret had been put in. Steps, continuous
 view: Enter, Enter, Up, Up, Down, a letter: it went into the paragraph before. Test: keys-in-turn, "arrows over blank paragraphs the caret was in".
 
+## The caret beside a table that stands in a cell (2027-01-01)
+
+Chromium's arrows stop before such a table and after it, in the cell itself and in no paragraph (tried in bare Chromium: k1, beside, n0 ... m1, beside, the next paragraph). VS Code's cursor is always on
+a text position, so there is no such place here (`fastDocViewNestedTableEdge.ts`): Left and Right go over the table's edge to the text beside it (`tableEdgeStepHere`), and a caret that comes there another
+way goes into the paragraph it counts as being in (`caretOffTableSide`, at the key and when the selection is told). Before: an arrow press more at each edge, a letter typed there was drawn in a
+line of its own until the answer, and Backspace right after it did not take it. Test: live `nested-end`.
+
 ## The caret beside a picture and the like (2026-12-28)
 
 A picture in the line, a symbol, a note's mark, a content control, ... has a place but no letter in the text the offsets count (FastDocView NOTES.md, "The caret beside what counts no text"). The drawing marks each

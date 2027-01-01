@@ -21,13 +21,13 @@ export interface FastDocViewSelectionReadFunctions {
 
 export function useFastDocViewSelectionRead({
   session, fastDocument, host, hostWindow, caretState, kindAt, count, blockElement, elementShowing, placeOf, seenRange, selectionPlaces, isNothing, previousParagraph,
-  pendingInputs, replay, landingPlace, caretPlace, selectionMade, textRange, cells, commandRange, caretBeforeMark, caretOutOfBodyMarkup, caretOutOfLabel, notRenumbered,
+  pendingInputs, replay, landingPlace, caretPlace, selectionMade, textRange, cells, commandRange, caretOffTableSide, caretBeforeMark, caretOutOfBodyMarkup, caretOutOfLabel, notRenumbered,
   rowOf, lostTypingCaret, caretMoves, usersSelection, virtualShown, virtualEnds, hasVirtualFallen, keepVirtual, selectPlaces, drawnSelection, userMovedCaret,
   isSelectedBackward, rangeNow, selectFromUndrawn, dropCaretFormatAwayFrom,
 }: Pick<EditorFunctions,
   'session' | 'fastDocument' | 'host' | 'hostWindow' | 'caretState' | 'kindAt' | 'count' | 'blockElement' | 'elementShowing' | 'placeOf' | 'seenRange' | 'selectionPlaces' |
   'isNothing' | 'previousParagraph' | 'pendingInputs' | 'replay' | 'landingPlace' | 'caretPlace' | 'selectionMade' | 'textRange' | 'cells' | 'commandRange' |
-  'caretBeforeMark' | 'caretOutOfBodyMarkup' | 'caretOutOfLabel' | 'notRenumbered' | 'rowOf' | 'lostTypingCaret' | 'caretMoves' | 'usersSelection' | 'virtualShown' |
+  'caretOffTableSide' | 'caretBeforeMark' | 'caretOutOfBodyMarkup' | 'caretOutOfLabel' | 'notRenumbered' | 'rowOf' | 'lostTypingCaret' | 'caretMoves' | 'usersSelection' | 'virtualShown' |
   'virtualEnds' | 'hasVirtualFallen' | 'keepVirtual' | 'selectPlaces' | 'drawnSelection' | 'userMovedCaret' | 'isSelectedBackward' | 'rangeNow' | 'selectFromUndrawn' |
   'dropCaretFormatAwayFrom'>) {
   /**
@@ -127,7 +127,7 @@ export function useFastDocViewSelectionRead({
       keepVirtual(caretState.virtual!)
       return      // (this runs again for what is shown now)
     }
-    if (caretOutOfLabel() || caretBeforeMark()) return       // the selection moved: this runs again for the new place
+    if (caretOutOfLabel() || caretOffTableSide() || caretBeforeMark()) return       // the selection moved: this runs again for the new place
     if (isMovedUntold()) {
       caretState.isUsersSelection = true
       selectionMade.value = null
