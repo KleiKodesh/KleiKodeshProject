@@ -842,6 +842,31 @@ describe('a key whose place is not known in the file opened again is refused: wh
   })
 })
 
+describe('undo and redo after a key was refused and told, its place not known', () => {
+  const press = (t: ReturnType<typeof setUp>, code: string) => t.host.dispatchEvent(new KeyboardEvent('keydown', { key: code.slice(3).toLowerCase(), code, ctrlKey: true, bubbles: true, cancelable: true }))
+  it.each([['KeyZ', 'undo'], ['KeyY', 'redo']])('%s is made, no caret put before it, and what is pressed behind it goes where it leaves the caret', async (code, action) => {
+    const t = setUp(['<p>one</p>', '<p>two</p>'], ['one', 'two'])
+    t.select(t.at(1, 'two', 1), t.at(1, 'two', 1))
+    document.dispatchEvent(new Event('selectionchange'))
+    await t.openAgain(['one', 'two'])
+    t.session.edit.mockImplementationOnce(async (...asked: unknown[]) => {
+      ;(asked.find((one, at) => at > 1 && typeof one === 'function') as () => unknown)()
+      t.placeLost()
+      throw new FastDocViewPlaceChanged('')
+    })
+    void t.editor.pasteContent(['X'])
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalled())
+    void t.editor.pasteContent(['Y'])
+    await t.settled()
+    expect(t.edits).toEqual([])
+    const make = t.session.edit.getMockImplementation()!
+    t.session.edit.mockImplementationOnce(async (...asked) => ({ ...await make(...asked), caretBlock: 0, caretOffset: 2 }))
+    press(t, code)
+    void t.editor.pasteContent(['Z'])
+    await vi.waitFor(() => expect(t.edits.map((edit) => [edit.action, edit.block, edit.offset])).toEqual([[action, undefined, undefined], ['text', 0, 2]]), 2000)
+  })
+})
+
 describe('a command on what is selected (commandInTurn)', () => {
   const type = (t: ReturnType<typeof setUp>, data: string) => t.host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data, bubbles: true, cancelable: true }))
   /** The next edit is on its way till it is answered: made, or refused. */

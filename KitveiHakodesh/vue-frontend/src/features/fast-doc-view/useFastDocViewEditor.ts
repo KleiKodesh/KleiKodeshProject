@@ -241,7 +241,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
   /** The key pressed last is a held one's repeat. */
   let isKeyRepeat = false
   const {
-    refusals, noteRefused, deselect, noteKeyLost, unlessRefused, placeLost, isPlaceLost,
+    refusals, noteRefused, deselect, noteKeyLost, unlessRefused, placeLost, isPlaceLost, placeFound,
   } = useFastDocViewRefusedKeys({
     host, hostWindow, caretState, isKeyRepeat: () => isKeyRepeat, tellKeysDropped: (...all) => tellKeysDropped(...all), caretMoves: () => caretMoves(), noCaret: () => noCaret(),
   })
@@ -288,7 +288,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
    * `opens`: session.opens when its place was chosen: the file opened again since (another program saved it), it takes no text there.
    */
   function editHere(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown; takeBack?: TakeBack },
-                    { ownTyping = false, isInRow = !drawn && running()?.word?.drawnIn !== undefined, moves = running()?.moves, joinedAt, opens = drawn ? 'block' in action ? opensOfRow(action.block) : opensNow() : workOpens() ?? opensNow(), isChanged = () => false, beforeEdit, format }: { beforeEdit?: FastDocViewBeforeEdit; format?: DrawnFormat; ownTyping?: boolean; isInRow?: boolean; moves?: number; joinedAt?: Place; opens?: number; isChanged?: () => boolean } = {}): Promise<FastDocViewEditResult> {
+                    { ownTyping = false, isInRow = !drawn && running()?.word?.drawnIn !== undefined, moves = running()?.moves, joinedAt, opens = drawn ? 'block' in action ? opensOfRow(action.block) : opensNow() : workOpens() ?? opensNow(), isChanged = () => false, isToldLost = false, beforeEdit, format }: { isToldLost?: boolean; beforeEdit?: FastDocViewBeforeEdit; format?: DrawnFormat; ownTyping?: boolean; isInRow?: boolean; moves?: number; joinedAt?: Place; opens?: number; isChanged?: () => boolean } = {}): Promise<FastDocViewEditResult> {
     // any edit but the page's own typing changes the typed row's truth other than the drawing did: read it again
     if (!ownTyping) typedRootDirty()
     const sent: SentEdit = { action, isShown: !!drawn || ownTyping, isInRow, word: running()?.word, moves, joinedAt, isLost: false, given: opensNow(), format }
@@ -305,7 +305,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
       // its turn: moved no more (asked again when the file was opened again: the same edit, for text of the old file none)
       edited = session.edit(action, drawn && { ...drawn, takeBack: takeBack && (() => !sent.isAllChanged && opensNow() === sent.given && (sent.isLost ? takeBackLost : takeBack)(sent.action)) }, fastDocument.origin, () => {
         sentEdits.delete(sent)
-        if (isPlaceLost(pressed) && ('block' in action || action.action === 'undo' || action.action === 'redo')) throw new RefusedAsChanged()
+        if (isPlaceLost(pressed) && !isToldLost && ('block' in action || action.action === 'undo' || action.action === 'redo')) throw new RefusedAsChanged()
         if (isChanged()) return null
         if (isForText(sent.action) && opensNow() !== opens) { if (isAtCaret) placeLost(pressed); return null }
         // (the file opened again since it was given is that change: what is put in at a caret the owner checks, isForText)
@@ -978,7 +978,8 @@ export function useFastDocViewEditor(options: EditorOptions) {
       event.stopPropagation()
       const redo = event.code === 'KeyY' || event.shiftKey, sent = viewSent()
       const word = redo ? null : takeComposed()
-      inTurn(() => undoOrRedo(redo, 1, sent, word))
+      const isToldLost = isPlaceLost(caretMoves())
+      inTurn(() => undoOrRedo(redo, 1, sent, word, isToldLost))
     } else if (control && !event.altKey && event.code === 'KeyS') {
       event.preventDefault()
       event.stopPropagation()
@@ -1128,7 +1129,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     untoldChange, settleChanges, readBesideLater, undoOrRedo,
   } = useFastDocViewUndo({
     options, caretState, kindAt, count, blockElement, selectionPlaces, textOfCaretBlock, rangeOf, othersEdits: () => othersEdits(), textKnownHere, viewSent, movesPressed,
-    editHere, waiting, running: () => running(), undrawnIn, modelCaretFor, caretMoves: () => caretMoves(), run, continuingTyping, sentFormats,
+    editHere, waiting, running: () => running(), undrawnIn, modelCaretFor, caretMoves: () => caretMoves(), run, continuingTyping, sentFormats, isPlaceLost, placeFound,
   })
 
   session.attachEditor({ shapeOf, shownRange: () => fastDocument.shownRange?.() ?? options.pagesRange?.() ?? null, beforeRedraw: () => {
@@ -1263,7 +1264,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     /** Undo, as Ctrl+Z (the paste options take a paste back before they make it again another way, VS Code postEditWidget.ts). */
     undo: () => undoOrRedo(false, 1, viewSent(), takeComposed()),
     /** The ribbon's Undo / Redo: as Ctrl+Z / Ctrl+Y, after the keys typed before the press. */
-    undoInTurn: (redo: boolean, steps = 1) => { caretState.userActs++; const sent = viewSent(), word = redo ? null : takeComposed(); inTurn(() => undoOrRedo(redo, steps, sent, word)) },
+    undoInTurn: (redo: boolean, steps = 1) => { caretState.userActs++; const sent = viewSent(), word = redo ? null : takeComposed(), isToldLost = isPlaceLost(caretMoves()); inTurn(() => undoOrRedo(redo, steps, sent, word, isToldLost)) },
     /** The undo and redo steps, the keys typed before the press among them. */
     editHistory: () => new Promise<FastDocViewEditHistory>((resolve, reject) => inTurn(() => {
       sendTyping()
