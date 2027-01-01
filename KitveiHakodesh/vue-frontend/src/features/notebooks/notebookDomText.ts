@@ -673,7 +673,10 @@ export function placeCaret(root: HTMLElement, offset: number, places = 0): numbe
     let last: Element = found?.emptyParagraph ?? cellParagraphs(root).at(-1) ?? root
     while (last.lastElementChild && lockedText(last.lastElementChild) === null && last.lastElementChild.nodeName !== 'BR') last = last.lastElementChild
     let text = last.lastChild?.nodeType === Node.TEXT_NODE ? last.lastChild as Text : null
-    if (!text) {
+    // a bare empty paragraph: in it itself, as a click puts it. A text node with no letter left alone there makes Chromium's arrows go over the paragraph
+    const isBare = !last.hasChildNodes() && (last === root || last.matches(PARAGRAPHS))
+    if (isBare) range.setStart(last, 0)
+    else if (!text) {
       text = root.ownerDocument.createTextNode('')
       const lastChild = last.lastChild
       // after a break that ends the paragraph there is no line for the caret, the browser would put it in the next
@@ -688,7 +691,7 @@ export function placeCaret(root: HTMLElement, offset: number, places = 0): numbe
       if (lastChild?.nodeName === 'BR') last.insertBefore(text, lastChild)
       else last.appendChild(text)
     }
-    range.setStart(text, text.data.length)
+    if (text) range.setStart(text, text.data.length)
   }
   // a drawn part with no place of its own (a floating picture): the caret stands before it, never after (positionBeforeEmptyDrawnPart)
   for (let before; (before = positionBeforeEmptyDrawnPart(root, range.startContainer, range.startOffset));) range.setStart(before.node, before.offset)
