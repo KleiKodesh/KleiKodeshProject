@@ -50,7 +50,7 @@ const SCENARIOS = {
   // words beside an object: whole in a column of 160 pt or more, broken in a narrower one, whatever makes it narrow
   'file-watch': { rig: '--file-watch', minutes: 12 },
   // the service ended while the user types, and started again by the app itself: every edit made once
-  'service-dies': { rig: '--service-dies', minutes: 22 },
+  'service-dies': { rig: '--service-dies', minutes: 25 },
   'narrow-column': { rig: '--narrow-column', minutes: 12 },
   // headers and footers typed on the page, what each page shows; timing: a letter typed in one, beside a letter in Monaco
   'header-footer': { before: 'monaco-held-enter.mjs $monaco "$env:RUNNER_TEMP/monaco-typed.json" typed', rig: '--header-footer --monaco "$env:RUNNER_TEMP/monaco-typed.json"', minutes: 15 },
@@ -62,6 +62,9 @@ const SCENARIOS = {
   'keys-in-turn-2': { rig: '--keys-in-turn-2', minutes: 15 },
   // another program writes the open file while the caret stands in it: typing goes on in the same paragraph, or in none and it is told
   'file-changed': { rig: '--file-changed', minutes: 28 },
+  // the same file written by another program while it is read in the Pages view: the pages stay, another page size, font and header are taken in
+  'pages-reread': { rig: '--pages-reread', minutes: 10 },
+  'file-changed-pages': { rig: '--file-changed-pages', minutes: 28 },
   // everything selected, then a key that moves the caret, and letters at once or later: at the right end of the document
   'select-all': { rig: '--select-all', minutes: 8 },
   // a paragraph that holds only a picture: letters typed beside it, one after the other, stand in their order

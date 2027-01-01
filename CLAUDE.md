@@ -179,6 +179,9 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 
 - No work on Friday after candle lighting (הדלקת נרות) in Jerusalem (user, 2026-12-04), nor on Shabbat until it ends.
   Check `TZ=Asia/Jerusalem date` before long runs on Fridays; stop and report before that time.
+- It is a pause, not an end (user, 2027-01-01): whoever is working (coordinator, worker session, reviewer) sets, just before pausing, a one-time
+  timer for itself (`send_later` / `create_trigger`) for after Shabbat ends in Jerusalem, and then goes on by itself where it paused. Not set earlier
+  than that. Before pausing: work pushed, state and next step written down; a recurring wake of its own is off until the timer fires.
 
 # Replies
 
