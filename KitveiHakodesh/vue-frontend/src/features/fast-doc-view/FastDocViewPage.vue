@@ -115,6 +115,7 @@ import { documentRefusal, editRefusalReason, isNotRead, isStopped } from './fast
 import { editorInlineCompletionTarget, noteInlineCompletionTarget, useFastDocViewInlineCompletion } from './useFastDocViewInlineCompletion'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
+import { useFastDocViewPagedFollowing } from './useFastDocViewPagedFollowing'
 
 const props = defineProps<{
   /** Editing mode (a notebook): the session's file, its blocks drawn editable (fastDocViewEditing). Absent: a reader tab. */
@@ -197,6 +198,7 @@ const pagedEditing = props.editing ? useFastDocViewPagedEditing({
   onBlocksChanged: fastDocument.onBlocksChanged,
   isFileBehind: () => fastDocument.unacknowledgedDraws() > 0,
 }) : null
+if (!props.editing) useFastDocViewPagedFollowing({ pages: () => pagesView.value ? pagedView.value : null, onBlocksChanged: fastDocument.onBlocksChanged })
 if (props.editing) {
   editor = useFastDocViewEditor({
     session: props.editing,
@@ -2825,7 +2827,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
         <FastDocViewPagedView
           v-else-if="pagesView && fastDocument.summary.value"
           ref="pagedView"
-          :key="`${pagedEditing ? fastDocument.openedTimes.value : fastDocument.summary.value.documentId}|${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`"
+          :key="`${fastDocument.openedTimes.value}|${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`"
           :api="fastDocViewApi"
           :read-blocks="fastDocument.readBlocks"
           :read-notes="fastNotes.readNotes"

@@ -125,9 +125,8 @@ between the two with no press or key (as in the table's row above) is lost, and 
 Ctrl+S (`save`), Save As (`saveAs`) and deleting a notebook (`remove`, useNotebookDocument.ts) wait for what waits in the OTHER windows of the same document too, as the file menu's Save does (`sendTyped`); a letter that cannot be
 sent fails the save. VS Code has one model for all its windows' editors.
 
-Open, older: a window that only reads the document in the Pages view does not show what is typed in another window or tab till it is saved (FastDocViewPage.vue makes `useFastDocViewPagedEditing`, which tells the pages of an
-edit, for an edited page alone; read in the continuous view it follows at once). Steps: open a .docx, Pages view, move its tab to a window of its own; open the same file in a tab, press edit, type a letter: the window keeps
-the old text. VS Code: one model, every editor of it follows.
+A window that only reads the document in the Pages view is told of every change as the continuous view is, and stays as it is over a save (`useFastDocViewPagedFollowing`; until 2027-01-01 it showed what was typed
+elsewhere only once it was saved). The breaks of pages laid out from text not saved are not kept as the file's (`isChanged`, FastDocViewPagedView.vue). VS Code: one model, every editor of it follows.
 
 Seen while this was made, not mended (2026-12-29 to 31): a letter typed over several paragraphs and the letters after it are two undo steps, one in VS Code (LibreOffice not read); the styles gallery keeps the old name of a
 style renamed, until the document is read again (useFastDocViewStyles.ts refreshes on a whole change only); behind an undo over five paragraphs a table's cells are marked for some 8 ms.

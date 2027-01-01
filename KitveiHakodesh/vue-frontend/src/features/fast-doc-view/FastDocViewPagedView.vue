@@ -92,9 +92,11 @@ const MAX_PER_CALL = 100
 const settingsStore = useSettingsStore()
 /** The clean-text and divine-name settings change line lengths: each combination keeps its own saved page breaks. */
 const textKey = (key: string) => `${key}|${settingsStore.cleanTextFlags}|${settingsStore.censorCacheKey}`
+/** Another view changed the text since the pages opened: their breaks are not the file's, and not kept as its. */
+let isChanged = false
 // editing: the pages change with the text, so no page index is saved or loaded
 const layoutStore: PagedLayoutStore | undefined = !props.editable && props.api.pagedLayout && props.api.savePagedLayout
-  ? { load: key => props.api.pagedLayout!(documentId(), textKey(key)), save: (key, data) => props.api.savePagedLayout!(documentId(), textKey(key), data) }
+  ? { load: key => props.api.pagedLayout!(documentId(), textKey(key)), save: async (key, data) => { if (!isChanged) await props.api.savePagedLayout!(documentId(), textKey(key), data) } }
   : undefined
 
 // ── Pictures: the pages keep their HTML (measured once), so each picture keeps its source while the view is open ──
@@ -392,9 +394,13 @@ defineExpose({
   /** The browser changed the drawn block `node` is in (typing): it is drawn anew with its page. */
   typedInto: (node: Node) => host.value?.typedInto(node),
   /** Blocks changed in place, the count kept ([first, last] pairs): only those laid out again, the shown pages now, the rest when idle. */
-  blocksChangedInPlace: (pairs: readonly number[], reach: PagedEditReach) => host.value?.blocksChangedInPlace(pairs, reach) ?? Promise.resolve(),
+  blocksChangedInPlace: (pairs: readonly number[], reach: PagedEditReach) => {
+    isChanged = true
+    return host.value?.blocksChangedInPlace(pairs, reach) ?? Promise.resolve()
+  },
   /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. `reach`: what else reads otherwise. */
   blocksChanged: (first: number, oldLast: number, newLast: number, reach: PagedEditReach, keep: HTMLElement | null = null, drawnHtml?: string) => {
+    isChanged = true
     source?.renumber(first, oldLast, newLast)
     return host.value?.blocksChanged(first, oldLast, newLast, reach, keep, drawnHtml) ?? Promise.resolve()
   },

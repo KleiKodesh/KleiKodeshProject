@@ -493,17 +493,17 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
     }
   }, 90_000)
 
-  for (const isTakenBack of [false, true]) await check(`file changed: read in a window of its own, edited in a tab${isTakenBack ? ', a letter taken back before' : ''}: both follow, and our own save is no such change`, async () => {
-    const file = path.join(root, `file-changed-two-${isTakenBack}.docx`)
+  for (const isPaged of [false, true]) for (const isTakenBack of [false, true]) await check(`file changed: read in a window of its own${isPaged ? ' in the Pages view' : ''}, edited in a tab${isTakenBack ? ', a letter taken back before' : ''}: both follow, and our own save is no such change`, async () => {
+    const file = path.join(root, `file-changed-two-${isPaged}-${isTakenBack}.docx`)
     write(file, WAS)
     const open = () => page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); return window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p, windowKey: '' }).id }, file)
     const rowsOf = (where) => where.evaluate(() => [...document.querySelectorAll('[data-index] .fast-doc-view-block-text, .paged-page:not([data-retiring]) .paged-block[data-block]')].filter((one) => one.offsetParent !== null).map((one) => one.textContent.replace(/\u200b/g, '').trim()))
     const reads = await open()
     await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000)
-    await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), false)      // (read in the Pages view it does not follow letters till they are saved: NOTES.md, open)
+    await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), isPaged)
     await page.waitForTimeout(700)
     await page.evaluate((id) => { window.__khTest.tabStore.moveTabToWindow(id, null) }, reads)
-    await inWindowOfApp({ connectAgain, waitFor }, 'the reader\'s window', `() => document.title.includes('two-${isTakenBack}') && !!document.querySelector('.fast-doc-view-block-text, .paged-block')`, async (other) => {
+    await inWindowOfApp({ connectAgain, waitFor }, 'the reader\'s window', `() => document.title.includes('two-${isPaged}-${isTakenBack}') && !!document.querySelector('.fast-doc-view-block-text, .paged-block')`, async (other) => {
       await open()
       await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
       await waitFor('its text to edit', async () => (await state())?.isIndexComplete && (await state()).editorIdle === true, 60_000)
