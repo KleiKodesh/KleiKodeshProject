@@ -3,7 +3,7 @@ import { useSeforimLibraryDownload } from '@/composables/useSeforimLibraryDownlo
 import MessageBanner from '@/components/MessageBanner.vue'
 
 // A library being downloaded: how far it is, or why it stopped. The catalog's content while there is no library yet;
-// `strip`: one line above the books, when it comes in place of the library in use.
+// `strip`: one line, above the books when it comes in place of the library in use, and in the settings page.
 // The service runs the download (started here, in the setup wizard or by the installer).
 defineProps<{ strip?: boolean }>()
 const { statusText, percent, hasFailed, start, dismissFailure } = useSeforimLibraryDownload()

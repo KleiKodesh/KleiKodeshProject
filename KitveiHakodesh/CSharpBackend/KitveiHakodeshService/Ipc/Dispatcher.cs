@@ -822,6 +822,8 @@ public sealed class Dispatcher(
                         UpdateInterrupted = SeforimDbLibrarySwitcher.IsUpdateInterrupted(p),
                         Readable = readState == SeforimDbService.ReadState.Readable,
                         ReadBusy = readState == SeforimDbService.ReadState.Busy,
+                        IsOwn = SeforimLibraryDownloader.IsOwnLibraryInUse,
+                        ChoiceAway = global::KitveiHakodesh.Core.Settings.SeforimDbPathResolver.IsChoiceAway(),
                     }));
                 }
 
@@ -1194,6 +1196,18 @@ public sealed class Dispatcher(
                     // pointless: stop it first. Core itself refuses while ours is in use.
                     bool deleted = await libraryDownload.CancelAndWaitAsync(ct) && OwnSeforimLibrary.TryDelete();
                     return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = deleted }));
+                }
+
+                // Settings page: the user deletes our library, also while it is the one in use (the service then restarts
+                // and deletes it before anything opens it) or still on its way.
+                case "removeOwnSeforimLibrary":
+                {
+                    var (ok, needsRestart) = await libraryDownload.RemoveOwnLibraryAsync(ct);
+                    if (needsRestart) RestartSoon();
+                    return RpcResponse.Ok(MsgPack.Ser(new DbPathResult
+                    {
+                        InstanceId = InstanceId, Restarting = needsRestart, Error = ok ? null : "in use",
+                    }));
                 }
 
                 // Poll the live byte progress of an in-flight HB download (streamed in the service).

@@ -9,7 +9,8 @@ const onDbPathChanged = vi.fn(async (_previous: string, _next: string) => { dbRe
 const expectServiceRestart = vi.fn(async () => {})
 
 vi.mock('@/i18n', () => ({ t: (key: string, values?: Record<string, unknown>) => (values ? `${key} ${values.percent}` : key) }))
-vi.mock('@/webview-host/seforimDb', () => ({ dbReady, onDbPathChanged: (previous: string, next: string) => onDbPathChanged(previous, next) }))
+const probeDbReady = vi.fn(async () => true)
+vi.mock('@/webview-host/seforimDb', () => ({ dbReady, probeDbReady: () => probeDbReady(), onDbPathChanged: (previous: string, next: string) => onDbPathChanged(previous, next) }))
 vi.mock('@/webview-host/bridge', () => ({ expectServiceRestart: () => expectServiceRestart() }))
 vi.mock('@/webview-host/serviceClient', () => ({
   serviceCall: vi.fn(),

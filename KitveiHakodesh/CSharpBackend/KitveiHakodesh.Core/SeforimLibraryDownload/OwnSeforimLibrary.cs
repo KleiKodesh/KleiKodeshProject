@@ -24,6 +24,9 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         /// <summary>The user was asked while another library was in use and chose to keep it. Asked
         /// again only after this copy has been the one in use again.</summary>
         public bool Declined { get; set; }
+
+        /// <summary>Another library is on this computer, and is read once ours is deleted.</summary>
+        public bool HasOther { get; set; }
     }
 
     /// <summary>
@@ -48,6 +51,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                 SizeBytes = SizeOnDisk(),
                 InUse = inUse,
                 Declined = Declined,
+                HasOther = SeforimDbPathResolver.ResolveOtherThan(database) != null,
             };
         }
 
@@ -58,6 +62,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         private const string RegistryApp = "KitveiHakodesh";
         private const string RegistrySection = "OwnLibrary";
         private const string RegistryDeclinedName = "KeepChosen";
+        private const string RegistryDeleteName = "DeleteAtStart";
 
         private static bool Declined
         {
@@ -83,12 +88,50 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             return allDeleted;
         }
 
-        private static bool IsInUse()
+        /// <summary>
+        /// The user deletes the library in use (settings page). It is open now, so the files go at the host's next start
+        /// (<see cref="DeleteIfAsked"/>); the host restarts right after this. The user's notes stay: they are copied into
+        /// the library read from then on, when there is one, and their own file in our folder is never deleted.
+        /// Returns that library, or null when none is left. Throws, with nothing asked, when the notes could not be
+        /// copied: that needs this library's file, so it cannot be done later.
+        /// </summary>
+        public static string? AskDeleteAtStart()
         {
-            string? inUse = SeforimDbPathResolver.Resolve().Path;
-            return inUse != null && string.Equals(
-                Path.GetFullPath(inUse), Path.GetFullPath(SeforimLibraryDownloadLocations.DatabasePath), StringComparison.OrdinalIgnoreCase);
+            string ours = SeforimLibraryDownloadLocations.DatabasePath;
+            string? next = SeforimDbPathResolver.ResolveOtherThan(ours);
+            if (next != null) UserAnnotations.UserAnnotationDbCarryOver.MergeInto(ours, next);
+            // By its path: another copy of the app on this computer (a portable one) has a library of its own.
+            AppSettingsRegistry.Set(RegistryApp, RegistrySection, RegistryDeleteName, ours);
+            return next;
         }
+
+        /// <summary>
+        /// Deletes the library when the user asked for it. Call at host start-up, before the database is opened. Asked once:
+        /// when another program still holds the file after a few seconds the library stays whole, and the page says so.
+        /// </summary>
+        public static void DeleteIfAsked()
+        {
+            string database = SeforimLibraryDownloadLocations.DatabasePath;
+            if (!IsSame(AppSettingsRegistry.Get(RegistryApp, RegistrySection, RegistryDeleteName, ""), database)) return;
+            AppSettingsRegistry.Set(RegistryApp, RegistrySection, RegistryDeleteName, "");
+            for (int attempt = 0; File.Exists(database); attempt++)
+            {
+                try { File.Delete(database); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt == 20) return;
+                    System.Threading.Thread.Sleep(200); // the stopped host lets go of it
+                }
+            }
+            TryDelete(); // what stood beside it
+            // No longer the choice: a later download must come as a change of library, which brings the notes along.
+            if (IsSame(SeforimDbPathResolver.GetSavedPath(), database)) SeforimDbPathResolver.ClearSavedPath();
+        }
+
+        private static bool IsSame(string? path, string database) =>
+            !string.IsNullOrWhiteSpace(path) && string.Equals(Path.GetFullPath(path!), Path.GetFullPath(database), StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsInUse() => IsSame(SeforimDbPathResolver.Resolve().Path, SeforimLibraryDownloadLocations.DatabasePath);
 
         private static long SizeOnDisk()
         {

@@ -192,6 +192,14 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             }
         }
 
+        /// <summary>Our library was deleted: how its last download ended says nothing any more.</summary>
+        public void ForgetLastRun()
+        {
+            if (IsBusy) return;
+            _progress.SetReplacedPath("");
+            _progress.Phase(SeforimLibraryDownloadPhase.Idle);
+        }
+
         // ── Update ──────────────────────────────────────────────────────────────────
 
         /// <summary>Updates the library this app downloaded, when it is the one in use and a day

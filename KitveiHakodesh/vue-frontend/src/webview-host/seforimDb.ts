@@ -30,6 +30,8 @@ export async function probeDbReady(): Promise<boolean> {
   const info = await getDbPathInfo()
   // null = service unreachable: leave the optimistic value; the data calls will report it.
   if (info) dbReady.value = !!info.exists
+  // Found on another library than the stored tabs and recent books are of.
+  if (info?.exists) void import('./knownLibrary').then((m) => m.startCleanOnAnotherLibrary(info))
   return dbReady.value
 }
 
@@ -81,6 +83,7 @@ let _schemaDetecting: Promise<void> | null = null
 export async function onDbPathChanged(previousPath: string, newPath: string) {
   dbReady.value = true
   const switched = !!previousPath && previousPath !== newPath
+  ;(await import('./knownLibrary')).libraryIsSwitching()
   const ownLibrary = await import('./ownLibraryOffer')
   const freeOwnLibrary = switched && (await ownLibrary.askToFreeOwnLibrary(previousPath, newPath))
   // Awaited, not fire-and-forget: reloading mid-wipe would leave stale data behind.

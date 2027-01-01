@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { IconArrowSync20Regular, IconDatabaseLink20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
 import SettingRow from './SettingRow.vue'
@@ -8,6 +8,10 @@ import { extensionLibraryColor } from '@/utils/extensionLibrary'
 import SettingsPagePathField from './SettingsPagePathField.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import LibraryDownloadProgress from '@/components/LibraryDownloadProgress.vue'
+import { deleteOwnLibrary, ownLibraryInfo } from '@/webview-host/ownLibraryOffer'
+import { showToast } from '@/composables/useToast'
+import { logError } from '@/utils/errorLog'
 import { onDbPathChanged } from '@/webview-host/seforimDb'
 import {
   listAdditionalLibraries,
@@ -113,6 +117,32 @@ async function importLibraryFile() {
   if (path) await libraryDownload.importArchive(path)
 }
 
+// Our own copy only: its download or update on its way here, and deleting it (which stops that too).
+const isOwnOnTheWay = computed(() => libraryDownload.isLibraryOnTheWay.value || libraryDownload.isReplacementOnTheWay.value)
+const isProgressShown = computed(
+  () => isOwnOnTheWay.value || (isOwnLibrary.value && libraryDownload.isRunning.value && libraryDownload.statusText.value !== ''),
+)
+const deletion = ref<{ gigabytes: string; hasOther: boolean } | null>(null)
+const isDeleting = ref(false)
+
+async function askToDelete() {
+  const own = await ownLibraryInfo().catch(() => null)
+  deletion.value = { gigabytes: ((own?.sizeBytes ?? 0) / 1024 ** 3).toFixed(1), hasOther: own?.hasOther ?? false }
+}
+
+async function deleteLibrary() {
+  deletion.value = null
+  isDeleting.value = true
+  let isDeleted = false
+  try {
+    isDeleted = await deleteOwnLibrary()
+  } catch (e) {
+    logError('settings: delete the library', e)
+  } finally {
+    isDeleting.value = false
+  }
+  if (!isDeleted) showToast(t('settings.advanced.libraryDeleteFailed'), { variant: 'error' })
+}
 
 // ── More book libraries ───────────────────────────────────────────────────────
 // Extra book databases (files like the main seforim.db), listed right here. The service keeps
@@ -384,10 +414,13 @@ async function finishRemoval(deleteData: boolean) {
       :hint="$t('settings.advanced.libraryMissingHint')"
     >
       <button class="settings-btn" :disabled="libraryDownload.isRunning.value" @click="libraryDownload.start()">
-        {{ libraryDownload.statusText.value || $t('settings.db.downloadLibrary') }}
+        {{ $t('settings.db.downloadLibrary') }}
       </button>
       <button class="settings-btn" :disabled="libraryDownload.isRunning.value" @click="importLibraryFile">
         {{ $t('settings.db.importLibrary') }}
+      </button>
+      <button v-if="isOwnOnTheWay" class="settings-btn library-delete" :disabled="isDeleting" @click="askToDelete">
+        {{ $t('settings.advanced.libraryCancelDownload') }}
       </button>
     </SettingRow>
 
@@ -400,10 +433,23 @@ async function finishRemoval(deleteData: boolean) {
         <button class="settings-btn" :disabled="isChecking || libraryDownload.isRunning.value" @click="checkNow">
           {{ isChecking ? $t('settings.advanced.libraryChecking') : $t('settings.advanced.libraryCheckNow') }}
         </button>
-        <span v-if="libraryDownload.isRunning.value && libraryDownload.statusText.value" class="library-check-result">{{ libraryDownload.statusText.value }}</span>
-        <span v-else-if="checkResult" class="library-check-result">{{ $t(`settings.advanced.libraryCheck${checkResult}`) }}</span>
+        <span v-if="checkResult && !isProgressShown" class="library-check-result">{{ $t(`settings.advanced.libraryCheck${checkResult}`) }}</span>
       </template>
+      <button v-if="isOwnLibrary || isOwnOnTheWay" class="settings-btn library-delete" :disabled="isDeleting" @click="askToDelete">
+        {{ isDeleting ? $t('settings.advanced.libraryDeleting') : isOwnLibrary ? $t('settings.advanced.libraryDelete') : $t('settings.advanced.libraryCancelDownload') }}
+      </button>
     </SettingRow>
+
+    <div v-if="isProgressShown" class="setting-row-item"><LibraryDownloadProgress strip /></div>
+
+    <ConfirmDialog
+      v-if="deletion"
+      :title="isOwnLibrary ? $t('settings.advanced.libraryDeleteTitle') : $t('settings.advanced.libraryCancelTitle')"
+      :desc="isOwnLibrary ? $t(deletion.hasOther ? 'settings.advanced.libraryDeleteDescOther' : 'settings.advanced.libraryDeleteDesc', { size: deletion.gigabytes }) : $t('settings.advanced.libraryCancelDesc')"
+      :confirm-label="isOwnLibrary ? $t('settings.advanced.libraryDeleteConfirm') : $t('settings.advanced.libraryCancelDownload')"
+      @confirm="deleteLibrary"
+      @cancel="deletion = null"
+    />
 
     <SettingRow :label="$t('settings.advanced.dbPath')" :title="$t('settings.advanced.dbPathHint')">
       <SettingsPagePathField
@@ -526,6 +572,9 @@ async function finishRemoval(deleteData: boolean) {
 </template>
 
 <style scoped>
+.library-delete {
+  color: var(--status-danger);
+}
 .library-check-result {
   display: block;
   margin-top: 8px;

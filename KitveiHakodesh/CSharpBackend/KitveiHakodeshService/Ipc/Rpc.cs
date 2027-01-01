@@ -461,6 +461,10 @@ public sealed class DbPathResult
     /// page shows no "unreadable" banner.</summary>
     public bool ReadBusy { get; set; }
     public bool Restarting { get; set; }
+    /// <summary><c>getSeforimDbPath</c> only: the library is the one this app downloaded.</summary>
+    public bool IsOwn { get; set; }
+    /// <summary><c>getSeforimDbPath</c> only: the user's choice is on a drive that is not connected, and this one is read meanwhile.</summary>
+    public bool ChoiceAway { get; set; }
     /// <summary>Identifies the service instance that answered. A path change restarts the
     /// service, but the old instance keeps answering (with the OLD database) for a few seconds
     /// after it said <see cref="Restarting"/>; the page compares this against later

@@ -340,6 +340,30 @@ internal static class SeforimLibraryDownloadCheck
                 Check(scansFailed && !scansAsReplacement, "the scans are not shown as the library's download");
                 Check(SeforimLibraryDownloader.IsOwnLibraryInUse, "asked for during another download: it starts when that one ends");
             }
+
+            // Deleted from the settings page while in use: gone at the next start, before anything opens it; the notes' folder stays.
+            string notes = Path.Combine(Path.GetDirectoryName(ours)!, "Settings", "kept.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(notes)!);
+            File.WriteAllText(notes, "x");
+            File.WriteAllText(ours + ".next", "x");
+            SqliteConnection.ClearAllPools();
+            OwnSeforimLibrary.DeleteIfAsked();
+            Check(File.Exists(ours), "a start without the request deletes nothing");
+            SeforimDbPathResolver.SavePath(ours);
+            Check(OwnSeforimLibrary.AskDeleteAtStart() is null or { Length: > 0 }, "the request is taken");
+            Check(File.Exists(ours), "the library in use stays until the restart");
+            SqliteConnection.ClearAllPools();
+            OwnSeforimLibrary.DeleteIfAsked();
+            Check(!File.Exists(ours) && !File.Exists(ours + ".next") && File.Exists(notes), "deleted at the start, with what stood beside it; the notes stay");
+            Check(SeforimDbPathResolver.GetSavedPath() is null, "it is no longer the user's choice");
+            MakeSqlite(ours, 5);
+            SqliteConnection.ClearAllPools();
+            OwnSeforimLibrary.DeleteIfAsked();
+            Check(File.Exists(ours), "asked once: a library downloaded later stays");
+            AppSettingsRegistry.Set("KitveiHakodesh", "OwnLibrary", "DeleteAtStart", theirs);
+            OwnSeforimLibrary.DeleteIfAsked();
+            Check(File.Exists(ours) && File.Exists(theirs), "a request of another copy of the app deletes nothing here");
+            File.Delete(notes);
         }
         finally
         {

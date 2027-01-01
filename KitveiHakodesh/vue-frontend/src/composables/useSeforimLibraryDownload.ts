@@ -1,6 +1,6 @@
 import { computed, readonly, ref } from 'vue'
 import { serviceCall, serviceStream } from '@/webview-host/serviceClient'
-import { dbReady, onDbPathChanged } from '@/webview-host/seforimDb'
+import { dbReady, onDbPathChanged, probeDbReady } from '@/webview-host/seforimDb'
 import { t } from '@/i18n'
 
 /** Core's SeforimLibraryDownloadPhase, by value. */
@@ -59,10 +59,14 @@ function watchSeforimLibraryDownload(): void {
   if (isWatching) return
   isWatching = true
   const consume = async () => {
-    for (;;) {
+    for (let isReconnect = false; ; isReconnect = true) {
+      let isFirst = true
       try {
         for await (const f of serviceStream<SeforimLibraryDownloadFrame>('seforimLibraryDownloadStream', {})) {
           frame.value = f
+          // The service restarted: it may have gone over to the downloaded library without this page hearing of it.
+          if (isReconnect && isFirst) void probeDbReady()
+          isFirst = false
           if (f.phase === SeforimLibraryDownloadPhase.Completed) {
             // In place of another library: what was kept of its books goes, and the reload waits for the service to change over.
             if (f.replacedPath) await (await import('@/webview-host/bridge')).expectServiceRestart()

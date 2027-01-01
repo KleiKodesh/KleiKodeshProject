@@ -10,7 +10,7 @@ import { useBookCatalog } from './useBookCatalog'
 import { useCatalogPageShell } from './useCatalogPageShell'
 import BookCatalogTitleBar from './BookCatalogTitleBar.vue'
 import BookCatalogSearch from './BookCatalogSearch.vue'
-import CatalogLibraryDownload from './CatalogLibraryDownload.vue'
+import LibraryDownloadProgress from '@/components/LibraryDownloadProgress.vue'
 import { useSeforimLibraryDownload } from '@/composables/useSeforimLibraryDownload'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import InputSpinner from '@/components/InputSpinner.vue'
@@ -363,9 +363,9 @@ defineExpose({ path })
       item-test-id="catalog-root-pill"
     />
     <MessageBanner v-if="addLibraryError" class="error-msg" :message="addLibraryError" @dismiss="addLibraryError = ''" />
-    <CatalogLibraryDownload v-if="isReplacementOnTheWay && !embedded" strip />
+    <LibraryDownloadProgress v-if="isReplacementOnTheWay && !embedded" strip />
     <div ref="contentRef" class="books-content" :class="{ 'is-opening': openingFolder }">
-      <CatalogLibraryDownload v-if="isLibraryOnTheWay" />
+      <LibraryDownloadProgress v-if="isLibraryOnTheWay" />
       <LoadingAnimation v-else-if="loading" />
       <div v-else-if="error" class="state error">
         <MessageBanner class="error-msg" :message="error" :dismissible="false" />

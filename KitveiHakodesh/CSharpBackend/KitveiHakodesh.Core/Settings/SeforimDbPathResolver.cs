@@ -86,6 +86,27 @@ namespace KitveiHakodesh.Core.Settings
             return SeforimDbLocation.NotFound;
         }
 
+        /// <summary>The library the user chose is on a drive that is not connected now: another one may be read meanwhile.</summary>
+        public static bool IsChoiceAway()
+        {
+            try
+            {
+                string? root = Path.GetPathRoot(GetSavedPath() ?? "");
+                return !string.IsNullOrEmpty(root) && !Directory.Exists(root);
+            }
+            catch (ArgumentException) { return false; }
+        }
+
+        /// <summary>What <see cref="Resolve"/> would find if this library were gone; null when nothing.</summary>
+        public static string? ResolveOtherThan(string path)
+        {
+            bool IsOther(string? candidate) =>
+                !string.IsNullOrWhiteSpace(candidate) && FileExists(candidate!)
+                && !string.Equals(Path.GetFullPath(candidate!), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
+            string? saved = GetSavedPath();
+            return IsOther(saved) ? saved : Array.Find(DefaultLocations(), IsOther);
+        }
+
         /// <summary>
         /// True when the user has explicitly chosen a database AND that file is still there.
         /// A saved path pointing at a file that has since gone is NOT a custom choice — the
