@@ -309,7 +309,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       // attach to it again); open it again, once
       if (acquired && isFastDocViewSourceChangedError(caught) && (scannedId == null || acquired.documentId === scannedId)) {
         // editing mode: the owner brings its copy back (the retry below attaches to it); else this view retires it
-        if (options.recoverCopy) await options.recoverCopy(acquired.documentId).catch(logged('useFastDocViewDocument: recoverCopy'))
+        const recoverCopy = options.recoverCopy ?? acquired.bringsBack
+        if (recoverCopy) await recoverCopy(acquired.documentId).catch(logged('useFastDocViewDocument: recoverCopy'))
         else acquired.retire()
       }
       void acquired?.release().catch(logged('useFastDocViewDocument: api.close'))
@@ -349,13 +350,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       held.onReplaced((saved) => followSavedCopy(held, saved)),
       held.onContentChanged((change) => followContentChange(held, change)),
       // after the retiring holder's own open began (it opens right after retiring): this view attaches to that copy
-      held.onRetired((isByEditor) => { void Promise.resolve().then(async () => {
+      held.onRetired(() => { void Promise.resolve().then(async () => {
         if (copy !== held) return
-        // a view that only reads found it: the one who edits it is asked, and this view follows when that one leaves it (VS Code: one model for all the views of a file)
-        if (!isByEditor && options.recoverCopy) {
-          await options.recoverCopy(held.documentId).catch(logged('useFastDocViewDocument: recoverCopy'))
-          return
-        }
         await reopenOrShowFailure(reopenCopy)
         // not opened again: the edits drawn here went with the copy, nothing waits for them
         if (copy === held) allDrawsSettled()
@@ -883,7 +879,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * copy's owner brings it back (recoverCopy) and this view follows the copy it then holds.
    */
   function reopen(): Promise<void> {
-    const recoverCopy = options.recoverCopy
+    const recoverCopy = options.recoverCopy ?? copy?.bringsBack
     const documentId = summary.value?.documentId
     if (!recoverCopy || !documentId) return reopenCopy()
     return (async () => {

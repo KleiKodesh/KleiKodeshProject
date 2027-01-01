@@ -31,6 +31,10 @@ public sealed class FastDocViewEditArgs
 {
     public string DocumentId { get; set; } = "";
     public string Action { get; set; } = "";
+    /// <summary>"start" of a file the page had open when the service ended: the <see cref="FastDocViewEditResult.JournalPlace"/> of the last answer it had. The edits after it are not brought back: the page sends them again.</summary>
+    public string? JournalPlace { get; set; }
+    /// <summary>With <see cref="JournalPlace"/>: the <see cref="FastDocViewBlocks.Version"/> the page's blocks are of. The journal ends at that place: the copy holds those blocks, and the count goes on from there, as after a save.</summary>
+    public int? Version { get; set; }
     /// <summary>"insertNote" / "noteProperties": "footnote" (default) or "endnote".</summary>
     public string? NoteKind { get; set; }
     /// <summary>"noteProperties": a footnote's "pageBottom" / "beneathText", an endnote's "sectEnd" / "docEnd" (ST_FtnPos / ST_EdnPos).</summary>
@@ -653,6 +657,8 @@ public sealed class FastDocViewEditResult
     public string? RescuedPath { get; set; }
     /// <summary>"start": the file the copy reads (<see cref="FastDocViewSummary.FileStamp"/>), its index complete now.</summary>
     public string? FileStamp { get; set; }
+    /// <summary>Where the journal of unsaved edits ends (DocxWindowedDocument.JournalPlace), for a "start" after the service ended.</summary>
+    public string JournalPlace { get; set; } = "";
     /// <summary>"start": the other versions of the document kept beside it (DocxSetAside.KeptFilesOf: a save cut short, or another program saving just then),
     /// newest first, until the page says the user was told (<see cref="FastDocViewKeptVersions"/>).</summary>
     public string[] KeptVersionPaths { get; set; } = [];
@@ -1105,6 +1111,7 @@ public sealed partial class FastDocViewOpenDocuments
             {
                 edited = edit(document);
                 isChanged = args.Action switch { "flush" or "revert" => false, "start" => edited.Recovered, "undo" or "redo" => edited.BlocksChanged.Length > 0, _ => true };
+                if (args is { Action: "start", Version: { } shown } && edited.JournalPlace == args.JournalPlace) (isChanged, _versions[args.DocumentId]) = (false, version = shown);
                 edited.Version = isChanged ? version + 1 : version;
             }
             catch (Exception exception) when (exception is DocxEditRefusedException or global::FastDocView.Docx.DocxPlaceOutsideParagraphException)
@@ -1173,7 +1180,7 @@ public sealed partial class FastDocViewOpenDocuments
                 case "start":
                     // A copy already editing (the notebook reopened while a reader tab kept the copy) attaches nothing
                     // again: Empty comes back, nothing is replayed, the held edits stay.
-                    DocxEditJournalState state = docx.AttachJournal(EditJournalDirectory);
+                    DocxEditJournalState state = docx.AttachJournal(EditJournalDirectory, args.JournalPlace);
                     // Edits of another version of the file (it was changed outside, in Word, after a crash): the file wins.
                     // Told to the page: the user learns their old unsaved edits are gone (they cannot apply to another file).
                     if (state == DocxEditJournalState.ChangedOutside) docx.DiscardJournal();
@@ -1448,7 +1455,7 @@ public sealed partial class FastDocViewOpenDocuments
                 HasListItem = outcome.HasListItem, DeletedLength = deletedLength, DeletedEndPlacesBefore = deletedEndPlaces, HasOtherHeaders = otherHeaders, HeaderStories = stories, KeepsCaret = undone?.KeepsCaret ?? false,
                 StorySelection = undone?.InStory is ({ } storyCaret, var storyFrom) ? [(storyFrom ?? storyCaret).Block, (storyFrom ?? storyCaret).Offset, storyCaret.Block, storyCaret.Offset, (storyFrom ?? storyCaret).PlacesBefore ?? 0, storyCaret.PlacesBefore ?? 0] : null,
                 OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
-                FileStamp = args.Action == "start" ? docx.FileStamp : null,
+                FileStamp = args.Action == "start" ? docx.FileStamp : null, JournalPlace = docx.JournalPlace,
             };
         });
         if (flushed is not null)
