@@ -209,7 +209,7 @@ if (props.editing) {
     isShownAt: (node, offset, endsLine) => !pagesView.value || (pagedEditing?.isShownAt(node, offset, endsLine) ?? true),
     revealIndex: (index, offset) => {
       // no Pages view yet: it opens at the reader's place, an edit's caret does not move that (only a jump asked for does: jumpInPages)
-      if (pagesView.value) return pagedView.value?.revealBlock(index, offset && pagedEditing?.pageOffset(index, offset), offset === undefined ? undefined : (page) => pagedEditing?.sideOf(page, index, offset) ?? null)
+      if (pagesView.value) return revealPlace(index, offset)
       windowedScroller.value?.revealIndex(index)
     },
     scrollToIndex: (index, align) => {
@@ -842,7 +842,7 @@ async function landInEditor(match: FastDocViewMatch) {
   const places = await findReplace.matchPlaces(match)
   if (mine !== landings) return                 // a newer landing (the user stepped on)
   editor.landOnMatch(places)
-  revealInCenterIfOutsideViewport(places)
+  await revealFound(places, mine)
 }
 /** The notebook find's selection: put on `range`, and with `reveal` brought into view the same way. */
 async function selectFound(range: FindRange, reveal: boolean) {
@@ -852,8 +852,22 @@ async function selectFound(range: FindRange, reveal: boolean) {
   if (mine !== landings) return
   const places: [FindRange['start'], FindRange['end']] = [range.start, range.end]
   editor.landOnMatch(places)
-  if (reveal) revealInCenterIfOutsideViewport(places)
+  if (reveal) await revealFound(places, mine)
 }
+/** What landing `mine` found, brought into view. The Pages view: of a table over pages a copy may be drawn and not the match's row, which has no box then: its page first, as for an edit's caret. */
+async function revealFound(places: [FindRange['start'], FindRange['end']], mine: number) {
+  const { block, offset } = places[0]
+  if (pagesView.value && pagedEditing && !pagedEditing.copyShowing(block, offset)) {
+    viewSent++
+    await revealPlace(block, offset)
+    if (mine !== landings) return
+    editor?.drawHeld()
+  }
+  revealInCenterIfOutsideViewport(places)
+}
+/** The Pages view to the page that shows the place. */
+const revealPlace = (index: number, offset?: number) =>
+  pagedView.value?.revealBlock(index, offset && pagedEditing?.pageOffset(index, offset), offset === undefined ? undefined : (page) => pagedEditing?.sideOf(page, index, offset) ?? null)
 /** The block not drawn: brought into the view first (the Pages view through its block lookup), to be measured then. */
 async function drawBlockOf(match: { block: number }) {
   if (!editingHostElementOf(match.block)) {
@@ -886,7 +900,8 @@ function editingHostElementOf(block: number): HTMLElement | null {
 function revealInCenterIfOutsideViewport(places: [{ block: number; offset: number }, { block: number; offset: number }]) {
   viewSent++       // an edit from before it does not take the view back to its caret
   const viewport = editingHost.value
-  const startElement = editingHostElementOf(places[0].block)
+  const shownStart = pagesView.value ? pagedEditing?.copyShowing(places[0].block, places[0].offset) : null
+  const startElement = shownStart ?? editingHostElementOf(places[0].block)
   if (!viewport || !startElement) return
   const endElement = places[1].block === places[0].block ? startElement : editingHostElementOf(places[1].block) ?? startElement
   const root = startElement.querySelector<HTMLElement>('[data-fast-doc-view-text-root]') ?? startElement

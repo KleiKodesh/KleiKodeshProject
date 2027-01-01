@@ -29,13 +29,13 @@ import {
 import { inCopyEvent } from './fastDocViewClipboardWriting'
 import { isPutIn } from './fastDocViewReopened'
 import { newCaretState, type Edge, type Place, type VirtualSelection } from './fastDocViewCaretState'
-import { placesAt, placesBefore, fieldPartsBefore, crossesCellParagraph, domOffset, domText, readDrawing, rangeFieldBeside, takeOwnLineOfTyped, moveToLineEnd } from '@/features/notebooks/notebookDomText'
+import { placesAt, placesBefore, fieldPartsBefore, crossesCellParagraph, domOffset, domPosition, domText, readDrawing, rangeFieldBeside, takeOwnLineOfTyped, moveToLineEnd } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
 import { editTrail } from './editTrail'
 import { RefusedAsChanged, RefusedEdit, type FastDocViewBeforeEdit } from './fastDocViewEditing'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { useFastDocViewCellSelection } from './useFastDocViewCellSelection'
-import { type EditorOptions, type TypedTextFields, type CapturedSelection, type WaitingRange, elementOfNode, ALL_PLACES, NAVIGATION_KEYS, MODIFIER_KEYS, type DrawnFormat, type TakeBack, type SentEdit } from './fastDocViewEditorParts'
+import { type EditorOptions, type TypedTextFields, type CapturedSelection, type WaitingRange, elementOfNode, ROW_ELSEWHERE, ALL_PLACES, NAVIGATION_KEYS, MODIFIER_KEYS, type DrawnFormat, type TakeBack, type SentEdit } from './fastDocViewEditorParts'
 import { samePlace, placeOnly, sidesOfRange, isEmptiedAt, caretOf } from './fastDocViewPlaces'
 import { useFastDocViewPlacesInFile } from './useFastDocViewPlacesInFile'
 import { useFastDocViewDeletes } from './useFastDocViewDeletes'
@@ -154,8 +154,15 @@ export function useFastDocViewEditor(options: EditorOptions) {
   /**
    * The element is in a row kept mounted out of the window for the selection's sake: a box of no size at the content's top (the scroller's
    * pinned-out-of-window). A caret there is not on the screen, and a letter the browser types there scrolls the view to that box.
+   * So too a row of a long table that stands on a page not drawn now, in the copy another page has (FastDocView pagedOwnRows.ts): it has no box at all,
+   * and the browser's caret steps from there out of the table. `offset`: the place in the block `element` shows, that row's.
    */
-  function isKeptOutOfWindow(element: Element): boolean { return element.closest('.pinned-out-of-window') !== null }
+  function isKeptOutOfWindow(element: Element, offset?: number): boolean {
+    const at = offset !== undefined && element.querySelector(ROW_ELSEWHERE) ? domPosition(element as HTMLElement, offset) : null
+    return ((at && elementOfNode(at.node)) ?? element).closest(`.pinned-out-of-window, ${ROW_ELSEWHERE}`) !== null
+  }
+  /** The selection's moving end is in a row of a long table whose page is not drawn. */
+  const isCaretInRowElsewhere = () => !!host.value?.contains(hostWindow.getSelection()?.focusNode ?? null) && !!elementOfNode(hostWindow.getSelection()!.focusNode!)?.closest(ROW_ELSEWHERE)
 
   /** The place of a drawn caret whose row the view was scrolled away from. */
   function caretOutOfWindow(): Place | null {
@@ -530,9 +537,9 @@ export function useFastDocViewEditor(options: EditorOptions) {
     dropCaretFormatAwayFrom: (...all) => dropCaretFormatAwayFrom(...all),
   })
   const {
-    selectionIsDrawn, landedSelection, isSelectionFound, landOnMatch, holdSelection, moveHeldCells, findSelection,
+    selectionIsDrawn, landedSelection, isSelectionFound, landOnMatch, drawHeld, holdSelection, moveHeldCells, findSelection,
   } = useFastDocViewFoundSelection({
-    host, hostWindow, caretState, blockElement, caretAway, selectionPlaces, placeOfEdge, caretPlace, selectionMade, selectPlaces, userMovedCaret, isSelectedBackward,
+    host, hostWindow, caretState, elementShowing, caretAway, selectionPlaces, placeOfEdge, caretPlace, selectionMade, selectPlaces, userMovedCaret, isSelectedBackward,
   })
 
   function isSelectedBackward(): boolean {
@@ -955,6 +962,20 @@ export function useFastDocViewEditor(options: EditorOptions) {
     }
     if (NAVIGATION_KEYS.has(event.key)) userMovedCaret()      // the user moves the caret: the drawing's is the caret
     const control = event.ctrlKey || event.metaKey
+    // from a row whose page is not drawn: the page brought in with the caret, and the move made there (VS Code: a move goes by the model and then shows the cursor, coreCommands.ts CursorMoveImpl.runCoreEditorCommand: setCursorStates, revealAllCursors)
+    const fromElsewhere = !event.altKey && !caretState.virtual && !caretState.compositionStart && isCaretInRowElsewhere() ? caretMoveOf(event) : null
+    const selected = fromElsewhere && selectionPlaces(false)
+    if (selected) {
+      event.preventDefault()
+      event.stopPropagation()
+      const moves = caretMoves(), [from, caret] = selected[0].isPoint ? [selected[1], selected[0]] : selected
+      const place: Place = { ...placeOnly(caret), ...(!samePlace(from, caret) && { from: placeOnly(from) }) }
+      caretState.modelCaret = place
+      caretState.modelCaretMoves = moves
+      caretSoon(place)
+      queue({ type: 'action', data: null, action: () => moveInTurn(fromElsewhere, moves) })
+      return
+    }
     const fromVirtual = caretState.virtual && !event.shiftKey && !event.altKey ? caretMoveOf(event) : null
     if (fromVirtual) {
       event.preventDefault()
@@ -1174,6 +1195,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     /** No key waiting (a caret landing, keys queued for replay, an edit running): the test hook's settle flag. */
     inputIdle,
     landOnMatch,
+    drawHeld,
     holdSelection,
     moveHeldCells,
     findSelection,

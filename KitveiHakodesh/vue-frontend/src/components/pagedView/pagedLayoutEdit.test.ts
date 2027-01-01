@@ -51,7 +51,7 @@ function setUp(paragraphs: Paragraph[]) {
         }
         used += lines
       }
-      return { starts, footnotes: new Map(), isComplete: isEnd, trailingBlanks: 0, milliseconds: 0, laidOutHeight: 0, laidOutColumnsHeight: 0 }
+      return { starts, footnotes: new Map(), isComplete: isEnd, isCutByRow: false, trailingBlanks: 0, milliseconds: 0, laidOutHeight: 0, laidOutColumnsHeight: 0 }
     },
   } as unknown as PagedMeasurer
   const cache = new PagedBlockCache(source)

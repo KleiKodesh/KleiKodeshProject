@@ -82,7 +82,9 @@ export function useFastDocViewCaretLanding({
           const from = place.from?.isLost ? undefined : place.from
           const isOneBlock = from?.block === place.block, fromElement = from && (isOneBlock ? element : elementShowing(from))
           const fromOffset = from && fromElement ? drawnOffset(from, fromElement, isOneBlock ? text : fromText, tries) : from?.offset ?? 0
-          if (element && offset !== null && fromOffset !== null && from) {
+          const isShown = !!element && !isKeptOutOfWindow(element, place.offset)
+          // (its caret in a row of a page not drawn yet: that page first; a drawing put back waits for none)
+          if (element && offset !== null && fromOffset !== null && from && (isShown || place.isKept)) {
             const start: Place = { block: from.block, offset: fromOffset, places: from.places, ...((from.isCell ?? place.isCell) && { isCell: true }) }, end: Place = { block: place.block, offset, places: place.places }
             if (!selectPlaces(start, end)) {
               const model = caretState.modelCaret
@@ -97,7 +99,6 @@ export function useFastDocViewCaretLanding({
             if (viewSent() === sent && !place.isKept) revealCaretLine()
             return true
           }
-          const isShown = !!element && !isKeptOutOfWindow(element)
           // put back in a row the reader scrolled away from: it comes with the next key (onBeforeInput)
           if (element && !isShown && offset !== null && place.isKept) { leaveCaretUndrawn(place); return false }
           // (the row the selection was begun in shows its text later: one more frame, not a bare caret; gone from the window meanwhile, it is selected without it, above)
@@ -117,7 +118,7 @@ export function useFastDocViewCaretLanding({
           await nextFrame()
         }
         const element = blockElement(place.block)
-        if (viewSent() !== sent && (!element || isKeptOutOfWindow(element))) { leaveCaretUndrawn(place); return false }
+        if (viewSent() !== sent && (!element || isKeptOutOfWindow(element, place.offset))) { leaveCaretUndrawn(place); return false }
         console.warn('[FastDocView] the caret was not placed: its row was not drawn within 60 frames', {
           place, expectedText: text, mounted: !!element, shownText: element ? domText(element) : undefined })
         return false
@@ -158,15 +159,17 @@ export function useFastDocViewCaretLanding({
    */
   function revealCaretLine(): void {
     caretUndrawn = null
-    const root = host.value, rect = caretRect()
-    if (!root || !rect) return
-    // Pages: the line is on a page not drawn now, the caret in what another holds hidden: that page brought in (caretShown goes on)
-    const selection = hostWindow.getSelection()!, node = selection.focusNode!, at = selection.focusOffset
+    const root = host.value, selection = hostWindow.getSelection(), node = selection?.focusNode
+    if (!root || !selection?.rangeCount || !node || !root.contains(node)) return
+    // Pages: the line is on a page not drawn now, the caret in what another holds hidden (or does not lay out: no box): that page brought in (caretShown goes on)
+    const at = selection.focusOffset
     if (options.isShownAt?.(node, at, true) === false) {
       const place = placeOf(node, at)
       if (place) { caretUndrawn = viewSent(); bringIn(place.block, place.offset) }
       return
     }
+    const rect = caretRect()
+    if (!rect) return
     lineShownAt = bringsRunning > 0 ? viewSent() : null
     const view = root.getBoundingClientRect()
     if (rect.bottom > view.bottom) root.scrollTop += rect.bottom - view.bottom + 8

@@ -7,10 +7,9 @@ import type { Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { caretBox, drawnCaretBox } from './fastDocViewCaretLines'
+import { ROW_ELSEWHERE } from './fastDocViewEditorParts'
 
 const PAGE_BLOCK = '.paged-block[data-block]'
-/** A row of a long table that a page has but does not lay out: it stands on another one (FastDocView pagedOwnRows.ts). */
-const ROW_ELSEWHERE = '.paged-row-elsewhere'
 /** Where such a row with `node` in it stands: on a page before (-1) or after (1); null: `node` is in none. */
 export function sideOfRowElsewhere(node: Node | null | undefined): number | null {
   const row = elementOf(node)?.closest(ROW_ELSEWHERE)

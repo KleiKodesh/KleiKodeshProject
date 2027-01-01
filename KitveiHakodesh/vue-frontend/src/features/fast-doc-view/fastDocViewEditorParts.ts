@@ -136,4 +136,6 @@ export type LeftRange = WaitingRange & { places: [Place, Place]; isBackward: boo
 /** The input whose edits are made now: the count it was pressed at; `word`: the word it puts in; `changes`: what its undo changed. */
 /** `opens`: the Place's it is made at. */
 export interface RunningInput { opens?: number; moves: number; word?: ModelComposition; isUndo?: boolean; caret?: { block: number; offset: number }; over?: readonly [Place, Place]; changes: UntoldChange[]; texts: Map<number, string> }
+/** A row of a long table that a page has but does not lay out: it stands on another one (FastDocView pagedOwnRows.ts). */
+export const ROW_ELSEWHERE = '.paged-row-elsewhere'
 export const ROOT_SELECTOR = `[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`

@@ -23,12 +23,25 @@ export async function runLongTable({ page, check, waitFor, root, log }) {
   const told = (name, value) => console.log(`RESULT long-table ${name}: ${JSON.stringify(value)}`)
   const wanted = (name, got, right) => { told(name, got); if (JSON.stringify(got) !== JSON.stringify(right)) throw new Error(`${JSON.stringify(got)}, wanted ${JSON.stringify(right)}`) }
 
-  // no spelling dictionary on Linux: here the word "two" is wrong everywhere
+  // WebView2 asks the user before the clipboard is read, and waits for the answer: allowed, as the user would
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  // no spelling dictionary on Linux, nor a Hebrew one on GitHub's Windows: here the word "two" is wrong everywhere (answered in the page's own fetch: WebView2's host takes a request before page.route sees it)
   const asked = []
-  await page.route(/\/rpc\?op=spellCheck/, async (route) => {
-    const { Texts: texts } = decode(decode(route.request().postDataBuffer()).Args)
+  await page.exposeFunction('__spellingAnswer', (request) => {
+    const { Texts: texts } = decode(decode(Buffer.from(request, 'base64')).Args)
     asked.push(texts.length)
-    await route.fulfill({ contentType: 'application/x-msgpack', body: Buffer.from(encode({ Ok: true, Result: encode({ Paragraphs: texts.map((text) => ({ Errors: [...text.matchAll(/two/g)].map((match) => ({ Start: match.index, Length: 3 })) })) }) })) })
+    return Buffer.from(encode({ Ok: true, Result: encode({ Paragraphs: texts.map((text) => ({ Errors: [...text.matchAll(/two/g)].map((match) => ({ Start: match.index, Length: 3 })) })) }) })).toString('base64')
+  })
+  await page.evaluate(() => {
+    const real = window.fetch
+    window.fetch = async function (url, init) {
+      if (!/\/rpc\?op=spellCheck/.test(String(url))) return real.apply(this, arguments)
+      const bytes = new Uint8Array(init.body)
+      let request = ''
+      for (const byte of bytes) request += String.fromCharCode(byte)
+      const answer = atob(await window.__spellingAnswer(btoa(request)))
+      return new Response(Uint8Array.from(answer, (one) => one.charCodeAt(0)))
+    }
   })
   await check('long table: opened in the Pages view', async () => {
     await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
@@ -162,9 +175,13 @@ export async function runLongTable({ page, check, waitFor, root, log }) {
 
   await check('long table: Find, its marks in rows of other pages', async () => {
     await toEdge()
+    // (nothing selected: selected cells would be what it searches in)
+    const at = await page.evaluate((word) => window.__long.place(word), `a${last}`)
+    await page.mouse.click(at.x, at.y); await settled()
     await page.keyboard.press('Control+f')
     await page.locator('[data-test="find-input"]:visible').first().fill('needle')
     await waitFor('the count', async () => /6/.test(await page.locator('[data-test="find-count"]').first().textContent()), 20_000, 50)
+      .catch(async (error) => { throw new Error(`${error.message}: "${await page.locator('[data-test="find-count"]').first().textContent()}"`) })
     const seen = []
     for (let i = 0; i < 7; i++) {
       await page.keyboard.press('Enter'); await page.waitForTimeout(600)
@@ -275,6 +292,16 @@ export async function runLongTable({ page, check, waitFor, root, log }) {
       const shown = await page.evaluate(() => [document.querySelector('.paged-page')?.closest('[class*="scroller"]')?.scrollTop, [...document.querySelectorAll('.paged-page')].map((one) => { const box = one.getBoundingClientRect(); return `${Math.round(box.top)}+${Math.round(box.height)} ${[...one.querySelectorAll('tr')].filter((row) => row.checkVisibility()).map((row) => row.cells[row.cells.length - 1].textContent).filter((_, i, all) => i === 0 || i === all.length - 1).join('..')}` })])
       throw new Error(`${word} does not come into the window: ${JSON.stringify(shown)}; before it ${JSON.stringify(seen)}`)
     }
+    /** Row `word` in the window, whichever way it is. */
+    const toRowEither = async (word) => {
+      for (let step = 0; step < 120; step++) {
+        const at = await placeOf(word)
+        if (at) return at
+        const first = await page.evaluate(() => { for (const row of document.querySelectorAll('.paged-page:not(.paged-page-loading) .paged-block tr')) { const box = row.getClientRects()[0]; if (box && box.top > 150 && box.top < innerHeight) return Number(row.cells[row.cells.length - 1].textContent.match(/r(\d+)c/)?.[1] ?? -1) } return -1 })
+        await page.mouse.move(640, 450); await page.mouse.wheel(0, first > Number(word.match(/\d+/)[0]) ? -300 : 300); await page.waitForTimeout(90)
+      }
+      throw new Error(`${word} does not come into the window`)
+    }
     const rest = async () => { await settled(); await page.waitForTimeout(450) }
     const where = async (name) => {
       const now = await page.evaluate(() => {
@@ -307,6 +334,38 @@ export async function runLongTable({ page, check, waitFor, root, log }) {
       await act(); await rest(); await page.waitForTimeout(600); await where(`${name} from away`)
       const inView = await page.evaluate(() => { const row = getSelection().focusNode?.parentElement?.closest('tr')?.getClientRects()[0]; return !!row && row.top > 100 && row.bottom < innerHeight })
       if (away || !inView) seen.push(`${name}: ${away ? 'the row was in view before' : 'NOT BROUGHT INTO VIEW'}`)
+    }
+    // Find from a page far from the caret's row and from the match: what is typed next goes to the match
+    for (const word of ['r250b', 'r60b', 'r180b']) {
+      const there = await toRowEither('r160c'); await page.mouse.click(there.x, there.y); await page.keyboard.type('abcdefghijklmnopqrstuvwxyzabcdefghijk'); await rest()
+      await wheel(-420, 24); await page.waitForTimeout(900)
+      await page.keyboard.press('Control+f'); await page.waitForTimeout(300)
+      await page.locator('[data-test="find-input"]:visible').first().fill(word); await page.waitForTimeout(900)
+      await page.keyboard.press('Enter'); await page.waitForTimeout(900); await page.keyboard.press('Escape'); await page.keyboard.press('ArrowRight'); await page.keyboard.type('V'); await rest(); await where(`find ${word}`)
+      const text = await page.evaluate(() => getSelection().focusNode?.parentElement?.closest('p')?.textContent.slice(0, 20) ?? '')
+      if (!text.startsWith(`${word}V`) && !text.includes(`${word}V`)) seen.push(`find ${word}: NOT ON the match but in "${text}"`)
+      for (let i = 0; i < 2; i++) { await page.keyboard.press('Control+z'); await rest() }
+    }
+    // a key from a row whose page is gone, while another page has a copy of the table: made from that row
+    const textAt = () => page.evaluate(() => getSelection().focusNode?.parentElement?.closest('p')?.textContent ?? '')
+    const moves = [['ArrowRight', /^rZ110b$/], ['ArrowLeft', /^(r110a words of rowZ|r109c endZ)$/], ['Control+ArrowRight', /^r110bZ$/], ['Shift+ArrowRight', /^Z110b$/], ['ArrowDown', /^Zsecond110$/], ['End', /^r110bZ$/]]
+    for (const [key, wanted] of moves) {
+      const there = await toRowEither('r110b'); await page.mouse.click(there.x - 3, there.y); await rest()
+      await wheel(-420, 10); await page.waitForTimeout(900)
+      await page.keyboard.press(key); await page.keyboard.type('Z'); await rest(); await where(`${key} from away`)
+      const text = await textAt()
+      if (!wanted.test(text)) seen.push(`${key} from away: NOT where the key leads but "${text}"`)
+      await page.keyboard.press('Control+z'); await rest()
+    }
+    for (const [key, wanted] of [['Z', /^Z$/], ['Delete', /^$/], ['ArrowRight', /^r110bQ$/]]) {
+      const there = await toRowEither('r110b'); await page.mouse.dblclick(there.x + 3, there.y); await rest()
+      await wheel(-420, 10); await page.waitForTimeout(900)
+      await page.keyboard.press(key); await rest()
+      if (key === 'ArrowRight') { await page.keyboard.type('Q'); await rest() }
+      await where(`${key} over a word selected and away`)
+      const text = await textAt()
+      if (!wanted.test(text)) seen.push(`${key} over a word selected and away: NOT its row's text but "${text}"`)
+      await page.keyboard.press('Control+z'); await rest()
     }
     told(`walk ${merged}`, seen)
     if (seen.some((one) => /NO RECT|NOT ON|NOT BROUGHT|no caret/.test(one))) throw new Error('the caret is not where a page shows it')
