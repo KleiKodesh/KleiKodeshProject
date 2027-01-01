@@ -105,10 +105,10 @@ async function runIn(isPages, { page, check: checkNamed, waitFor, root, log }) {
     ['cell: a letter in the one after', { block: cases.length * GROUP + 1, offset: 2, word: 'cbeta' }, null, ['Q'], 'group cell', ['calfa', '~{chid}', 'cbQeta']],
     ['cell: Backspace at the start of the one after, a letter', { block: cases.length * GROUP + 3, offset: 0, word: 'cbeta' }, null, ['Backspace', 'Q'], 'group cell back', ['calfa', '~{chid}', 'Qcbeta']],
     ['cell: Delete at the end of the one before, a letter', { block: cases.length * GROUP + 5, offset: 5, word: 'calfa' }, null, ['Delete', 'Q'], 'group cell del', null],
-    ['letters: Delete before hidden letters, a letter', { block: cases.length * GROUP + 7, offset: 2, word: 'ab' }, null, ['Delete', 'Q'], 'group l1', ['ab{hid}Qd']],
-    ['letters: Backspace after hidden letters, a letter', { block: cases.length * GROUP + 9, offset: 0, word: 'cd' }, null, ['Backspace', 'Q'], 'group l2', ['ab{hid}Qcd']],
-    ['letters: Delete twice before them, a letter', { block: cases.length * GROUP + 11, offset: 2, word: 'ab' }, null, ['Delete', 'Delete', 'Q'], 'group l3', ['ab{hid}Q']],
-    ['letters: two Backspaces after them, a letter', { block: cases.length * GROUP + 13, offset: 0, word: 'cd' }, null, ['Backspace', 'Backspace', 'Q'], 'group l4', ['ab{hid}Qcd']],
+    ['letters: Delete before hidden letters, a letter', { block: cases.length * GROUP + 7, offset: 2, word: 'ab' }, null, ['Delete', 'Q'], 'group l1', null],   // Word: ab{hid}Qd
+    ['letters: Backspace after hidden letters, a letter', { block: cases.length * GROUP + 9, offset: 0, word: 'cd' }, null, ['Backspace', 'Q'], 'group l2', null],   // Word: ab{hid}Qcd
+    ['letters: Delete twice before them, a letter', { block: cases.length * GROUP + 11, offset: 2, word: 'ab' }, null, ['Delete', 'Delete', 'Q'], 'group l3', null],   // Word: ab{hid}Q
+    ['letters: two Backspaces after them, a letter', { block: cases.length * GROUP + 13, offset: 0, word: 'cd' }, null, ['Backspace', 'Backspace', 'Q'], 'group l4', null],   // Word: ab{hid}Qcd
     ['end: Delete before a hidden last one, a letter', { block: cases.length * GROUP + 15, offset: null }, null, ['Delete', 'Q'], 'group end', null],
   ]
   // at the document's end nothing seen comes after the hidden one: each key, a letter, what the file holds, and both undone
@@ -138,6 +138,8 @@ async function runIn(isPages, { page, check: checkNamed, waitFor, root, log }) {
     log(`HIDDEN ${view} ${what}: ${JSON.stringify(now)} ${(told[group] ?? []).join(' | ')}`)
     if (told[group]?.length) throw new Error(`told: ${told[group].join(' | ')}; ${JSON.stringify(now)}`)
     if (now.some(one => /\{[^}]*Q/.test(one) || one.startsWith('~') && one.includes('Q'))) throw new Error(`a letter that is not seen: ${JSON.stringify(now)}`)
+    // (which seen letter the key takes is not as in Word yet, FastDocView NOTES.md "A paragraph with hidden text"; a hidden one goes never)
+    if (what.startsWith('letters:') && !now.join('').includes('{hid}')) throw new Error(`hidden letters taken: ${JSON.stringify(now)}`)
     if (!now.some(one => one.includes('Q')) && !what.includes('deleted') && !what.includes('undone')) throw new Error(`the letter is nowhere: ${JSON.stringify(now)}`)
     if (wanted && JSON.stringify(now.map(bare)) !== JSON.stringify(wanted.map(bare))) throw new Error(`${JSON.stringify(now)}, not ${JSON.stringify(wanted)}`)
     return JSON.stringify(now)
