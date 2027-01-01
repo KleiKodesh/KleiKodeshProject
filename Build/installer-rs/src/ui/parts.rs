@@ -155,6 +155,8 @@ impl<'a> P<'a> {
             .paint(move |c, r| c.rrect(r, 4.0, Some(fill), border))
             .overlay(self.ring(act, 4.0))
             .hit(enabled.then_some(act))
+            // Removing, and the engine's questions, want a button that was chosen.
+            .default(primary && !matches!(act, Act::Remove | Act::Answer(_)))
     }
 
     pub fn primary(&self, text: &str, act: Act) -> Node<'a> {
@@ -323,7 +325,7 @@ impl<'a> P<'a> {
         let mut v = vec![self.middle(self.email()), Node::rect().width(0.0), self.middle(self.language_button()), self.middle(self.theme_button())];
         v.push(Node::rect().hstretch(1.0));
         v.extend(buttons.into_iter().map(|b| self.middle(b)));
-        Node::hbox(6.0, [SIDE, 0.0, SIDE, 0.0], Align::Stretch, self.row(v))
+        Node::hbox(8.0, [SIDE, 0.0, SIDE, 0.0], Align::Stretch, self.row(v))
             .height(BOTTOM_ROW)
             .paint(move |c, r| c.rrect(R::new(r.x, r.y, r.w, 1.0), 0.0, Some(line), None))
     }

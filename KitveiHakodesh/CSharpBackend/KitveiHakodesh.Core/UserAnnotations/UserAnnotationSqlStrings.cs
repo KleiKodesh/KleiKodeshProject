@@ -269,8 +269,8 @@ namespace KitveiHakodesh.Core.UserAnnotations
 
         internal const string SourceNotes =
             "SELECT bookId, lineId, startOffset, endOffset, note, quote, createdAt, updatedAt FROM src.user_notes ORDER BY id";
-        internal const string NoteExistsAt =
-            "SELECT 1 FROM main.user_notes WHERE bookId=@b AND lineId=@l AND startOffset=@s AND endOffset=@e AND note=@n";
+        internal const string NotesWithTextAt =
+            "SELECT startOffset, endOffset, quote FROM main.user_notes WHERE bookId=@b AND lineId=@l AND note=@n";
         internal const string CarryNote =
             "INSERT INTO main.user_notes (bookId, lineId, startOffset, endOffset, note, quote, createdAt, updatedAt) VALUES (@b,@l,@s,@e,@n,@q,@c,@u)";
 

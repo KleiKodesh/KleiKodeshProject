@@ -8,7 +8,7 @@ import { isNavPageRoute, isNavSidePanelAvailable } from './useNavSidePanel'
 import AppPageView from './AppPageView.vue'
 import { computed, defineAsyncComponent, provide, ref } from 'vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { openFileRequest } from '@/features/file-explorer/openFileDialog'
+import { openFileRequest } from '@/features/file-picker/openFilePicker'
 import { SPLIT_PANE_BAR_SLOT_KEY } from './splitPaneBarSlot'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { pageZoomForWidth } from '@/composables/usePageWidthZoom'
@@ -23,7 +23,7 @@ import TabSplitPane from './TabSplitPane.vue'
 import { watchFullTextSearchIndexStatus } from '@/features/full-text-search/useFullTextSearchIndexingStatus'
 
 
-const FileExplorerDialog = defineAsyncComponent(() => import('@/features/file-explorer/FileExplorerDialog.vue'))
+const FilePickerWindow = defineAsyncComponent(() => import('@/features/file-picker/FilePickerWindow.vue'))
 const hostWindow = useHostWindow()
 const pane = useAppShellPane()
 // App-wide: a failed full-text-search index build must toast even with its page closed.
@@ -120,7 +120,7 @@ function onFirstPaneEnter() {
         </SplitPane>
       </main>
     </div>
-    <FileExplorerDialog v-if="openFileRequest?.hostWindow === hostWindow" :request="openFileRequest" @close="openFileRequest = null" />
+    <FilePickerWindow v-if="openFileRequest?.hostWindow === hostWindow" :request="openFileRequest" @close="openFileRequest = null" />
   </div>
 </template>
 

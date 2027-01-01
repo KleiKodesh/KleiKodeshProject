@@ -56,6 +56,7 @@ pub fn start_engine(app: &mut App, action: Action) {
     }
     app.running = true;
     app.action = action;
+    app.show_may_close();
     app.question = None;
     app.trail.clear();
     // Saving the options takes a moment: the page stays until it is done.
@@ -92,6 +93,7 @@ fn request(app: &App, action: Action) -> Request {
         action,
         products,
         options,
+        stop_download: app.stop_download && matches!(action, Action::Apply | Action::SaveOptions),
         clean: action == Action::Apply && app.clean_install,
         clean_deletes: app.clean_indexes.iter().filter(|(_, on)| *on).map(|(k, _)| k.section).collect(),
         addin_settings: chosen.then(|| app.choices.addin.clone()),
@@ -103,6 +105,7 @@ fn request(app: &App, action: Action) -> Request {
 
 fn finish(app: &mut App, request: &Request, result: Result<(), install::Failure>) {
     app.running = false;
+    app.show_may_close();
     app.outcome = match result {
         Ok(()) => Outcome::Well,
         Err(f) if f.cancelled => Outcome::Cancelled,
@@ -110,6 +113,9 @@ fn finish(app: &mut App, request: &Request, result: Result<(), install::Failure>
     };
     let well = matches!(app.outcome, Outcome::Well);
     taskbar::finish(app.handle(), !well);
+    if well && request.stop_download {
+        app.stop_download = false;
+    }
     if well && request.action == Action::SaveOptions {
         app.keep_choices(request);
         app.set_page(Page::Done);
@@ -131,10 +137,13 @@ fn finish(app: &mut App, request: &Request, result: Result<(), install::Failure>
     if app.download != Download::No && (well || app.download == Download::Started) && app.installed(Product::KitveiApp) {
         app.start_download();
     }
-    app.webview2_old = well
-        && request.action != Action::Uninstall
-        && request.products.iter().any(|p| p.needs_core_files())
-        && !install::prereqs::webview2_ready(request.products.contains(&Product::KitveiApp));
+    // Saving the options failed or not: what the installation found stays true.
+    if request.action != Action::SaveOptions {
+        app.webview2_old = well
+            && request.action != Action::Uninstall
+            && request.products.iter().any(|p| p.needs_core_files())
+            && !install::prereqs::webview2_ready(request.products.contains(&Product::KitveiApp));
+    }
     taskbar::flash_until_seen(app.handle());
     // After a first install its library and options come before the last page.
     let steps = well && app.first && request.action == Action::Apply;

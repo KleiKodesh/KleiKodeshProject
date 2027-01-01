@@ -787,7 +787,7 @@ describe('the file opened again (another program wrote it, the service was start
   it.each([
     ['as it was', WAS, 'thr|ee words'], ['a paragraph right above', ['one', 'two', 'new', 'three words', 'four', 'five'], 'thr|ee words'], ['one at the start', ['new', ...WAS], 'thr|ee words'],
     ['one below', [...WAS, 'new'], 'thr|ee words'], ['one gone above', WAS.slice(1), 'thr|ee words'], ['its own words changed', ['one', 'two', 'my three words', 'four', 'five'], 'my thr|ee words'],
-    ['its paragraph gone', ['one', 'two', 'four', 'five'], null], ['its paragraph gone, the next one like the one before that', ['one', 'two', 'four', 'four', 'five'], null, ['one', 'two', 'three words', 'four', 'four', 'five']], ['paragraphs above and below', ['new', ...WAS, 'new'], null], ['another file altogether', ['a', 'b', 'c', 'd', 'e'], null],
+    ['its paragraph gone', ['one', 'two', 'four', 'five'], null], ['its paragraph gone, the next one like the one before that', ['one', 'two', 'four', 'four', 'five'], null, ['one', 'two', 'three words', 'four', 'four', 'five']], ['paragraphs above and below', ['new', ...WAS, 'new'], 'thr|ee words'], ['another file altogether', ['a', 'b', 'c', 'd', 'e'], null],
   ])('%s', async (_, now, caret, was = WAS) => expect(await after(now, was as string[])).toBe(caret))
   it('one of many alike, one more put in among them: by what is the same from the start (modelService.ts _computeEdits: the common start goes first)', async () => {
     expect(await after(['same', 'same', 'same', 'same', 'same', 'same'], ['same', 'same', 'same', 'same', 'same'])).toBe('sam|e')

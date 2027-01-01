@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using KitveiHakodesh.Core.SeforimDb;
+using Microsoft.Data.Sqlite;
 
 namespace KitveiHakodesh.Core.UserAnnotations;
 
@@ -10,12 +11,15 @@ namespace KitveiHakodesh.Core.UserAnnotations;
 /// independently, so the stable key is the book TITLE (must be unique in both libraries) plus
 /// the line's lineIndex within the book. Either database missing or unreadable = nothing maps.
 /// Notes-book (virtual) ids are decoded, translated by their source book/line, re-encoded.
+/// Ids of an extra library's books (<see cref="SeforimDbLibraryId"/>) are of its own slot, whichever main library is in
+/// use: they stay as they are.
 /// </summary>
 internal sealed class LibraryIdMap : IDisposable
 {
     private readonly SeforimDbQueries.ReadSession? _from;
     private readonly SeforimDbQueries.ReadSession? _to;
     private readonly Dictionary<long, long?> _books = new();
+    private readonly Dictionary<string, long?> _titles = new(StringComparer.Ordinal);
 
     public LibraryIdMap(string fromSeforimDbPath, string toSeforimDbPath)
     {
@@ -23,8 +27,33 @@ internal sealed class LibraryIdMap : IDisposable
         _to = SeforimDbQueries.ReadSession.TryOpenProbe(toSeforimDbPath);
     }
 
+    /// <summary>Both libraries can be read: what was not mapped is really not there. Opening alone does not tell: SQLite reads
+    /// the file only at the first query.</summary>
+    public bool IsReadable => CanRead(_from) && CanRead(_to);
+
+    private static bool CanRead(SeforimDbQueries.ReadSession? library)
+    {
+        try { return library?.ReadBookCountByTitle("") is not null; }
+        catch (SqliteException) { return false; }
+    }
+
+    public static bool IsOfExtraLibrary(long book) => SeforimDbNoteIds.SourceBookOf(book) >= SeforimDbLibraryId.SmallIdBand;
+
+    /// <summary>A line of the new library, by its book's title (unique there) and its lineIndex.</summary>
+    public bool TryMapPlace(string title, long lineIndex, out long toBook, out long toLine)
+    {
+        toBook = toLine = 0;
+        if (!_titles.TryGetValue(title, out long? book))
+            _titles[title] = book = _to?.ReadBookCountByTitle(title) == 1 ? _to.ReadBookIdByTitle(title) : null;
+        if (book is not long mapped || _to?.ReadLineIdAtIndex(mapped, lineIndex) is not long line) return false;
+        (toBook, toLine) = (mapped, line);
+        return true;
+    }
+
     public bool TryMapBook(long fromBook, out long toBook)
     {
+        toBook = fromBook;
+        if (IsOfExtraLibrary(fromBook)) return true;
         toBook = 0;
         bool notesBook = SeforimDbNoteIds.TryDecodeBook(fromBook, out long real);
         if (!notesBook) real = fromBook;
@@ -38,6 +67,9 @@ internal sealed class LibraryIdMap : IDisposable
     {
         toBook = toLine = 0;
         if (!TryMapBook(fromBook, out toBook)) return false;
+        toLine = fromLine;
+        if (IsOfExtraLibrary(fromBook)) return true;
+        toLine = 0;
         bool note = SeforimDbNoteIds.TryDecodeLine(fromLine, out long realLine, out int noteIndex);
         if (!note) realLine = fromLine;
         long realBook = SeforimDbNoteIds.SourceBookOf(fromBook);

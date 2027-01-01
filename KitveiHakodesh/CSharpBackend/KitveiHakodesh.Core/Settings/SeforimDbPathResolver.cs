@@ -86,6 +86,27 @@ namespace KitveiHakodesh.Core.Settings
             return SeforimDbLocation.NotFound;
         }
 
+        /// <summary>The library the user chose is on a drive that is not connected now: another one may be read meanwhile.</summary>
+        public static bool IsChoiceAway()
+        {
+            try
+            {
+                string? root = Path.GetPathRoot(GetSavedPath() ?? "");
+                return !string.IsNullOrEmpty(root) && !Directory.Exists(root);
+            }
+            catch (ArgumentException) { return false; }
+        }
+
+        /// <summary>What <see cref="Resolve"/> would find if this library were gone; null when nothing.</summary>
+        public static string? ResolveOtherThan(string path)
+        {
+            bool IsOther(string? candidate) =>
+                !string.IsNullOrWhiteSpace(candidate) && FileExists(candidate!)
+                && !string.Equals(Path.GetFullPath(candidate!), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
+            string? saved = GetSavedPath();
+            return IsOther(saved) ? saved : Array.Find(DefaultLocations(), IsOther);
+        }
+
         /// <summary>
         /// True when the user has explicitly chosen a database AND that file is still there.
         /// A saved path pointing at a file that has since gone is NOT a custom choice — the
@@ -125,9 +146,9 @@ namespace KitveiHakodesh.Core.Settings
         /// The install locations worth probing, in order. Otzaria first, then Zayit, then Pardes
         /// (<see cref="PardesDbLocation"/>, its own order) —
         /// Otzaria is the primary supported source, so it wins when both are installed.
-        /// Last, the copy this app downloads when neither is installed
-        /// (<see cref="SeforimLibraryDownload.SeforimLibraryDownloadLocations"/>) — last because
-        /// it exists only for a machine that had neither app.
+        /// Last, the copy this app downloads
+        /// (<see cref="SeforimLibraryDownload.SeforimLibraryDownloadLocations"/>) — last, so that
+        /// it is read beside another library only when the user chose it.
         /// This is the order the hosted app (AppSettings.ResolveDefaultDbPath) and the
         /// service (SeforimDbLocator.ResolveDefaultDbPath) already probe in; Core had it
         /// reversed, which made a settings reset settle on Zayit when both were present.

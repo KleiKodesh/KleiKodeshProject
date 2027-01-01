@@ -54,7 +54,7 @@ pub fn installed_version(layout: &Layout) -> Option<String> {
 }
 
 /// How big a step this update is, from the installed version to the one in this setup.
-/// 0 = patch or not newer (usual choice), 1 = minor (orange warning), 2 = major (red warning, ticked).
+/// 0 = patch or not newer (usual choice), 1 = minor (a clean install is recommended), 2 = major (recommended and ticked).
 pub fn update_kind(installed: &str, new: &str) -> i32 {
     fn parts(v: &str) -> [u32; 3] {
         let mut out = [0u32; 3];
@@ -88,15 +88,21 @@ pub fn write_uninstall_entry(layout: &Layout, version: &str, size_kb: u32, engli
     let setup = layout.installed_setup_exe();
     let setup = setup.display();
     reg.delete_tree(UNINSTALL_KEY); // drop values only the old NSIS entry had (NoModify...)
-    reg.set_str(UNINSTALL_KEY, "DisplayName", if english { DISPLAY_NAME_EN } else { DISPLAY_NAME_HE })?;
     reg.set_str(UNINSTALL_KEY, "DisplayVersion", version)?;
-    reg.set_str(UNINSTALL_KEY, "Publisher", if english { PUBLISHER_EN } else { PUBLISHER_HE })?;
+    name_uninstall_entry(layout, english)?;
     reg.set_str(UNINSTALL_KEY, "DisplayIcon", &format!("{setup},0"))?;
     reg.set_str(UNINSTALL_KEY, "InstallLocation", &layout.install_dir.display().to_string())?;
     reg.set_str(UNINSTALL_KEY, "UninstallString", &format!("\"{setup}\" --uninstall"))?;
     reg.set_str(UNINSTALL_KEY, "ModifyPath", &format!("\"{setup}\" --manage"))?;
     reg.set_dword(UNINSTALL_KEY, "EstimatedSize", size_kb)?;
     reg.set_dword(UNINSTALL_KEY, "NoRepair", 1) // Repair lives in our own Modify screen
+}
+
+/// The names in Windows's list of installed programs, in setup's language.
+pub fn name_uninstall_entry(layout: &Layout, english: bool) -> std::io::Result<()> {
+    let reg = Hkcu::new(layout);
+    reg.set_str(UNINSTALL_KEY, "DisplayName", if english { DISPLAY_NAME_EN } else { DISPLAY_NAME_HE })?;
+    reg.set_str(UNINSTALL_KEY, "Publisher", if english { PUBLISHER_EN } else { PUBLISHER_HE })
 }
 
 pub fn set_addin_language(layout: &Layout, english: bool) {

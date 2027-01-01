@@ -16,6 +16,11 @@ namespace KitveiHakodesh.Core.UserAnnotations
             "WHERE book_id = @b AND status = 'located' AND scope IS NULL AND pdf_page IS NULL " +
             "AND line_number BETWEEN @lo AND @hi ORDER BY line_number, rowid";
 
+        /// <summary>The placed notes of every book, each with its book's key.</summary>
+        internal const string PlacedNotes =
+            "SELECT " + NoteColumns + ", book_id FROM personal_notes " +
+            "WHERE status = 'located' AND scope IS NULL AND pdf_page IS NULL AND line_number >= 1 ORDER BY rowid";
+
         internal const string NoteByRowId = "SELECT " + NoteColumns + " FROM personal_notes WHERE rowid = @r";
 
         internal const string CountNotes = "SELECT count(*) FROM personal_notes";

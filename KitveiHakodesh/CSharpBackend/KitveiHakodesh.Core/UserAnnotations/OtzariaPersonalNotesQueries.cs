@@ -17,6 +17,8 @@ namespace KitveiHakodesh.Core.UserAnnotations
         public string Content { get; set; } = "";
         public string CreatedAt { get; set; } = "";
         public string UpdatedAt { get; set; } = "";
+        /// <summary>Only from <see cref="OtzariaPersonalNotesQueries.ReadPlacedNotes"/>.</summary>
+        public string BookKey { get; set; } = "";
     }
 
     /// <summary>A note to write into Otzaria's file.</summary>
@@ -48,6 +50,15 @@ namespace KitveiHakodesh.Core.UserAnnotations
             cmd.Parameters.AddWithValue("@b", bookKey);
             cmd.Parameters.AddWithValue("@lo", firstLine);
             cmd.Parameters.AddWithValue("@hi", lastLine);
+            return ReadRows(cmd);
+        }
+
+        /// <summary>The placed notes of every book.</summary>
+        public List<OtzariaPersonalNoteRow> ReadPlacedNotes()
+        {
+            using var connection = SqliteConnectionFactory.OpenForeignUserData(_path);
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = S.PlacedNotes;
             return ReadRows(cmd);
         }
 
@@ -203,6 +214,7 @@ namespace KitveiHakodesh.Core.UserAnnotations
                     Content = r.IsDBNull(4) ? "" : r.GetString(4),
                     CreatedAt = r.IsDBNull(5) ? "" : r.GetString(5),
                     UpdatedAt = r.IsDBNull(6) ? "" : r.GetString(6),
+                    BookKey = r.FieldCount > 7 && !r.IsDBNull(7) ? r.GetString(7) : "",
                 });
             return list;
         }

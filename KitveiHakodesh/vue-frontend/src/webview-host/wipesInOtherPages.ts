@@ -15,7 +15,7 @@ import { DB_SWITCH_LS_KEY, dbSwitchReleased, didStartDuringSwitch, sealForDbSwit
 const GIVE_UP_MS = 120_000
 
 /** Not over unsaved PDF or .docx edits: the browser would ask, and "stay" would leave this page saving nothing. It waits for them. */
-function reloadWhenSafe(): void {
+export function reloadWhenSafe(): void {
   const bookViewStore = useBookViewStore()
   if (bookViewStore.unsavedTabIds().length > 0 || bookViewStore.replacingTabIds().length > 0) setTimeout(reloadWhenSafe, 2000)
   else window.location.reload()

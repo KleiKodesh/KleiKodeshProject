@@ -1,6 +1,9 @@
 import { ref } from 'vue'
 import { serviceCall } from './serviceClient'
 import { logged } from '@/utils/errorLog'
+import { expectServiceRestart, getDbPathInfo, waitForServiceRestart } from './bridge'
+import { isSameLibrary, libraryIsSwitching } from './knownLibrary'
+import { onDbPathChanged } from './seforimDb'
 
 interface OwnLibraryInfo {
   path: string
@@ -8,12 +11,12 @@ interface OwnLibraryInfo {
   sizeBytes: number
   inUse: boolean
   declined: boolean
+  /** Another library is on this computer, and is read once ours is deleted. */
+  hasOther: boolean
 }
 
 /** The open question to the reader, or null. App.vue shows it; `answer` settles the promise. */
 export const ownLibraryOffer = ref<{ sizeBytes: number; answer: (freeIt: boolean) => void } | null>(null)
-
-const normalize = (path: string) => path.replace(/\//g, '\\').toLowerCase()
 
 /** Show the question. "Keep" is remembered, so the next launch does not ask again. */
 function ask(sizeBytes: number): Promise<boolean> {
@@ -40,8 +43,8 @@ export async function askToFreeOwnLibrary(previousPath: string, newPath: string)
   try {
     const own = await serviceCall<OwnLibraryInfo>('ownSeforimLibraryInfo', {})
     if (!own?.exists) return false
-    if (normalize(previousPath) !== normalize(own.path)) return false
-    if (normalize(newPath) === normalize(own.path)) return false
+    if (!isSameLibrary(previousPath, own.path)) return false
+    if (isSameLibrary(newPath, own.path)) return false
     return await ask(own.sizeBytes)
   } catch {
     return false
@@ -70,4 +73,31 @@ export async function freeOwnLibrary(): Promise<void> {
   } catch {
     /* the space stays used; nothing the reader needs depends on it */
   }
+}
+
+/** Our copy: the room it takes on the disk (with what a download or update left beside it), and whether another one is there. */
+export function ownLibraryInfo(): Promise<OwnLibraryInfo> {
+  return serviceCall<OwnLibraryInfo>('ownSeforimLibraryInfo', {})
+}
+
+/**
+ * The user deletes our copy from the settings page: a download or update of it stops, and the files go. While it is the
+ * library in use the service restarts to let go of it, and the page then starts clean on the library that is left, or on
+ * none. 'inUse' (another program holds the file) and 'notes' (they could not be copied) = not deleted, everything is as before.
+ */
+export async function deleteOwnLibrary(): Promise<'deleted' | 'inUse' | 'notes'> {
+  const before = (await getDbPathInfo())?.path ?? ''
+  await expectServiceRestart()
+  const reply = await serviceCall<{ restarting?: boolean; error?: string }>('removeOwnSeforimLibrary', {})
+  if (reply.error) return reply.error === 'notes' ? 'notes' : 'inUse'
+  if (!reply.restarting) return 'deleted'
+  libraryIsSwitching()
+  await waitForServiceRestart()
+  const info = await getDbPathInfo()
+  // No answer: nothing is wiped on a guess. The page that loads finds out (knownLibrary.ts).
+  if (!info) { window.location.reload(); return 'deleted' }
+  const now = info.path
+  if (isSameLibrary(before, now)) { libraryIsSwitching(false); return 'inUse' }
+  await onDbPathChanged(before, now)
+  return 'deleted'
 }

@@ -336,7 +336,7 @@ onMounted(async () => {
     // a finished layout from the disk is not saved again; a part-finished one is, once it completes
     const startSnapshot = saved
     // (a kept view left right after an edit has runs that have not met: not finished)
-    layoutSaved = startSnapshot !== undefined && startSnapshot.layout.regions.length > 0 && startSnapshot.layout.regions.every(region => region.kind === 'run' && region.run.next === null)
+    const isFinished = startSnapshot !== undefined && startSnapshot.layout.regions.length > 0 && startSnapshot.layout.regions.every(region => region.kind === 'run' && region.run.next === null)
     const shown = new PagedView(engineHost.value, source, {
       zoom: props.zoom / ZOOM_CONFIG.DEFAULT, decorate: props.decorate, levelColumnEnds: props.levelColumnEnds,
       fit: props.fit ?? null,
@@ -352,12 +352,15 @@ onMounted(async () => {
       onLayoutProgress: percent => {
         layoutPercent.value = percent
         reportPage()
+        tellLaidOut()
         // the whole document is laid out: save it (once per view) for the next opening
         if (percent === null && !layoutSaved && view.value) { layoutSaved = true; void saveLayout(view.value.snapshot()).catch(logged('PagedViewHost: save layout')) }
       },
     })
     // every way blocks are laid out later (shown, or an idle step): an edit of several paragraphs is one of them
     shown.onDirtyMeasured = dirtyMeasured
+    // (one made on a screen of another scale the view does not take: the one it makes is saved in its place)
+    layoutSaved = isFinished && shown.laidOutPageCount() > 0
     view.value = shown
     // the kept position is used only when the tab still is where it was left (a toggle to the continuous view and back, or a jump from
     // elsewhere, opens at its block); the kept pages are used either way
@@ -547,7 +550,13 @@ function dropThumbnails(changed: { fromPage: number; toPage: number } | null | u
 }
 
 /** Pages over changed blocks laid out again (shown, or an idle step): their thumbnails dropped, the page count told again. */
-const dirtyMeasured = (changed: Promise<{ fromPage: number; toPage: number } | null>) => { void changed.then((result) => { dropThumbnails(result); reportPage() }) }
+const dirtyMeasured = (changed: Promise<{ fromPage: number; toPage: number } | null>) => { void changed.then((result) => { dropThumbnails(result); reportPage(); tellLaidOut() }) }
+
+/** Who waits for every page to be laid out by the text as it is now. */
+let layoutWaiters: (() => void)[] = []
+function tellLaidOut() {
+  if (layoutWaiters.length > 0 && view.value?.pageInfo().isExact) for (const tell of layoutWaiters.splice(0)) tell()
+}
 
 defineExpose({
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */
@@ -560,6 +569,10 @@ defineExpose({
   /** A search step: the current match shown, its mark centred. */
   revealCurrentMatch,
   goToPage: (page: number) => view.value?.goToPage(page).catch(logged('PagedViewHost: goToPage')),
+  /** Resolves once no page is left to be laid out again (those not shown are when the app is idle). */
+  laidOutAnew: () => new Promise<void>((resolve) => { layoutWaiters.push(resolve); tellLaidOut() }),
+  /** The pages as they are laid out now, kept for the next opening. */
+  saveLayout: async () => { if (view.value) await saveLayout(view.value.snapshot()).catch(logged('PagedViewHost: save layout')) },
   /** The thumbnails panel's source (drawing, page sizes, labels, the drawn-thumbnail cache). */
   thumbnailSource: () => thumbnailSource,
   // until the view has opened at the reading position (the layout still on its way there) that position is its initial block, not 0

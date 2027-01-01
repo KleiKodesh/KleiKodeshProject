@@ -89,6 +89,9 @@ internal static partial class Program
     /// service mode). Built once per process - or, in service mode, once the user is known.</summary>
     public static IHost BuildDataHost(string[] args)
     {
+        // The user deleted the library this app downloaded; it was open until now.
+        KitveiHakodesh.Core.SeforimLibraryDownload.OwnSeforimLibrary.DeleteIfAsked();
+
         // A full library update downloaded last session waits beside the live file; swap it in
         // now, before anything opens the database. Here, not in Main: the library lives in the
         // user's profile, which a service only knows once it is bound to a user.

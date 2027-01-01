@@ -143,7 +143,15 @@ impl App {
         if self.shot.is_some() {
             return;
         }
-        self.libraries = seforim_db::found(&self.ctx.layout);
+        // Not on the window's thread: one of them may be on a network drive that is away.
+        let layout = self.ctx.layout.clone();
+        in_background(
+            self.handle(),
+            move || (seforim_db::found(&layout), seforim_db::read_without_choice(&layout)),
+            |app, (found, read)| {
+                (app.libraries, app.library_read) = (found, read);
+            },
+        );
         if matches!(self.download_size, DownloadSize::NotAsked | DownloadSize::Unreachable) {
             self.ask_download_size();
         }
@@ -161,11 +169,9 @@ impl App {
 
     /// Reads this library from now on, and goes on.
     fn use_library(&mut self, path: String) {
-        if self.download != Download::No {
-            self.download = Download::No;
-            let layout = self.ctx.layout.clone();
-            finish_before_exit(in_background(self.handle(), move || library_download::cancel(&layout), |_, ()| {}));
-        }
+        // The download goes on until the choice is saved: closing setup now changes nothing.
+        self.stop_download |= self.download == Download::Started;
+        self.download = Download::No;
         self.choices.seforim_db = path;
         if self.first {
             self.step_to(true);
@@ -179,6 +185,7 @@ impl App {
             return;
         }
         self.choices.seforim_db = self.saved.seforim_db.clone();
+        self.stop_download = false;
         self.download = Download::AfterInstall;
         if self.installed(Product::KitveiApp) {
             self.start_download();

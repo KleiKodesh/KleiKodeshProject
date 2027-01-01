@@ -31,6 +31,7 @@ import { useLocalFileStore } from './stores/localFileStore'
 import { useHostSearchStore } from './stores/hostSearchStore'
 import { checkAndExecPendingReset } from './features/settings/appResetState'
 import { checkAndExecPendingDbSwitchCleanup } from './webview-host/dbSwitchCleanup'
+import { takeLaunchEvents } from './webview-host/knownLibrary'
 import { followWipesInOtherPages } from './webview-host/wipesInOtherPages'
 import { installBrowserPersistenceFlush, installHostPersistenceFlush } from './webview-host/persistenceFlush'
 import { whenStartupContentDrawn } from './webview-host/serviceIdle'
@@ -96,7 +97,7 @@ initTabMirror()
 // document-created script (AppViewer.InjectStartupOpenEventsAsync), not pushed after
 // 'appReady': applied here, before the first render, the opened file is the active tab
 // that mounts, and the restored session's view does not render ahead of it.
-const startupEvents = (window as { __webviewStartupEvents?: Record<string, unknown>[] }).__webviewStartupEvents
+const startupEvents = takeLaunchEvents()
 if (Array.isArray(startupEvents)) {
   useLocalFileStore()
   for (const msg of startupEvents) emitWebviewEvent(msg)

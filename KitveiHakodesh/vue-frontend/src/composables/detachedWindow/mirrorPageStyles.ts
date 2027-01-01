@@ -7,6 +7,7 @@
  */
 
 const STYLE_SELECTOR = 'style, link[rel="stylesheet"]'
+const OVERLAY_AREA = ['--app-overlay-top', '--app-overlay-right', '--app-overlay-bottom', '--app-overlay-left']
 
 /** Returns the function that stops the mirroring. */
 export function mirrorPageStyles(source: Document, target: Document): () => void {
@@ -40,8 +41,12 @@ export function mirrorPageStyles(source: Document, target: Document): () => void
     }
   }
 
+  /** Where a dimming overlay may lie is each window's own (useAppOverlayArea), not the page's. */
   function syncRootAttributes() {
+    const style = target.documentElement.style
+    const own = OVERLAY_AREA.map((name) => style.getPropertyValue(name))
     syncAttributes(source.documentElement, target.documentElement)
+    OVERLAY_AREA.forEach((name, i) => (own[i] ? style.setProperty(name, own[i]) : style.removeProperty(name)))
     syncAttributes(source.body, target.body)
   }
 

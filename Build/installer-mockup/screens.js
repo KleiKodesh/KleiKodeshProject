@@ -211,7 +211,7 @@ class InstallerWindow {
   parts() {
     const leaves = this.product('kitvei').installed && !this.selected('kitvei');
     return this.page(['סמן את הרכיבים הרצויים', 'Select the parts you want'], this.partCards()
-      + (leaves ? this.tickCard('toggle:deleteKitvei', this.s.deleteKitvei, ['מחק גם את הקבצים ואינדקסי החיפוש של כתבי הקודש', 'Also delete the files and search indexes of Kitvei Hakodesh']) : ''), this.ok());
+      + (leaves ? this.tickCard('toggle:deleteKitvei', this.s.deleteKitvei, ['מחק גם את הקבצים ואינדקסי החיפוש של כתבי הקודש, ואת מאגר הספרים שהורד', 'Also delete the files and search indexes of Kitvei Hakodesh, and the downloaded library']) : ''), this.ok());
   }
 
   update() {

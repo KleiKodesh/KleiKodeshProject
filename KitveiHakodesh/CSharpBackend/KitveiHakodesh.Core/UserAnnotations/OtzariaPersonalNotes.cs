@@ -152,6 +152,11 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return result;
         }
 
+        /// <summary>Every placed note with its book's title and the line's lineIndex, for copying to another library
+        /// (<see cref="UserAnnotationDbCarryOver"/>); the ids in the notes are this library's and are left 0.</summary>
+        internal List<(string Title, long LineIndex, UserNote Note)> ReadPlacedNotes() =>
+            _queries.ReadPlacedNotes().Select(row => (row.BookKey, row.LineNumber - 1, ToNote(row, 0, 0))).ToList();
+
         public long CountNotes() => _queries.CountNotes();
 
         // -- Writes --------------------------------------------------------------------------

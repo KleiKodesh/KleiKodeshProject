@@ -2045,6 +2045,10 @@ export interface DbPathInfo {
   readable?: boolean
   /** With readable = false: the failure is transient (DB busy/locked by a writer). */
   readBusy?: boolean
+  /** The library this app downloaded itself. */
+  isOwn?: boolean
+  /** The user's choice is on a drive that is not connected; this library is read meanwhile. */
+  choiceAway?: boolean
   /** Which service instance answered. Changes when the service restarts after a path change. */
   instanceId?: string
 }

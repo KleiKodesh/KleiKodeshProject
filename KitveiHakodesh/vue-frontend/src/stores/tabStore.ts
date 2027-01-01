@@ -1122,7 +1122,7 @@ export const useTabStore = defineStore('tabs', () => {
     '/websites': t('stores.tabTitle.websites'),
     '/file-search': t('stores.tabTitle.fileSearch'),
     '/user-space': t('stores.tabTitle.userSpace'),
-    '/file-explorer': t('stores.tabTitle.fileExplorer'),
+    '/file-explorer': t('stores.tabTitle.filePicker'),
     '/user-space-search': t('stores.tabTitle.userSpaceSearch'),
     '/notebooks': t('stores.tabTitle.notebooks'),
     '/hebrewbooks-search': t('stores.tabTitle.hebrewBooksSearch'),

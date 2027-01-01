@@ -10,14 +10,14 @@ import type { EditorFunctions } from './fastDocViewEditorFunctions'
 /** What the other parts take of this one. */
 export interface FastDocViewSelectionBackFunctions {
   drawingsOf: (blocks: number[]) => (string | null)[]
-  restoreSelection: (target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number, sent: number) => Promise<void>
+  restoreSelection: (target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number | null, sent: number) => Promise<void>
   givesFocusBack: (active: Element) => boolean
   selectTarget: (target: CapturedSelection, range: [Place, Place] | null) => void
   untilDrawn: (sent: SentFormat) => (isChanged: boolean) => void
-  putSelectionBack: (target: CapturedSelection, range: [Place, Place], actsBefore: number) => void
+  putSelectionBack: (target: CapturedSelection, range: [Place, Place], actsBefore: number | null) => void
   keepSelected: (range: readonly [Place, Place]) => void
   focusBackSoon: (target: CapturedSelection) => void
-  reselect: (target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number, sent: number) => void
+  reselect: (target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number | null, sent: number) => void
   selectFromUndrawn: (from: Place, caret: Place) => void
 }
 
@@ -78,7 +78,7 @@ export function useFastDocViewSelectionBack({
    * edit's rows are drawn anew (`before`: their drawing before it; null when nothing was changed, as a refusal).
    * A virtual selection (select all) is drawn again from its ends.
    */
-  async function restoreSelection(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number, sent: number): Promise<void> {
+  async function restoreSelection(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number | null, sent: number): Promise<void> {
     if (!isOfThisFile(target)) return      // other text is there now
     // Keys are not held while the redraw is awaited (a format that changes nothing would hold them for nothing): a key
     // or a click since the format was asked for (`actsBefore`: userActs then) is the user's own move, and the selection is
@@ -101,7 +101,7 @@ export function useFastDocViewSelectionBack({
   }
 
   /** The focus and the selection over `range` again, in the rows as they are drawn now: not over a move of the user's own since (`actsBefore`). */
-  function putSelectionBack(target: CapturedSelection, range: [Place, Place], actsBefore: number): void {
+  function putSelectionBack(target: CapturedSelection, range: [Place, Place], actsBefore: number | null): void {
     // the document closed meanwhile: the selection is someone else's
     if (caretState.userActs !== actsBefore || !host.value?.isConnected) return
     // another control took the focus meanwhile (an input): it keeps it
@@ -198,7 +198,7 @@ export function useFastDocViewSelectionBack({
   }
 
   /** restoreSelection, not awaited: a failure logged. */
-  function reselect(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number, sent: number): void {
+  function reselect(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number | null, sent: number): void {
     restoreSelection(target, range, before, actsBefore, sent)
       .catch((error) => console.error('[FastDocView] putting the selection back after formatting failed', { range, error }))
   }

@@ -97,17 +97,83 @@ impl App {
         self.frame.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, a)| *a)
     }
 
-    /// What Tab goes through: the page from its start, then the bottom row's buttons.
+    /// What Tab goes through: the page from its start (also what is scrolled out of sight), then the bottom row's buttons.
     fn tab_order(&self) -> Vec<Act> {
         let bar = |a: &Act| matches!(a, Act::ToggleLang | Act::ToggleTheme);
         let mut order: Vec<Act> = Vec::new();
-        for (_, a) in &self.frame.hits {
-            if !matches!(a, Act::CopyEmail | Act::ScrollBar(_)) && !order.contains(a) {
+        for (_, a, _) in &self.frame.stops {
+            if *a != Act::CopyEmail && !order.contains(a) {
                 order.push(*a);
             }
         }
         order.sort_by_key(bar);
         order
+    }
+
+    /// Scrolls until the whole of what has the focus is seen.
+    fn show_focus(&mut self) {
+        let Some(&(r, _, Some(id))) = self.frame.stops.iter().find(|(_, a, _)| Some(*a) == self.focus) else { return };
+        let Some(sc) = self.frame.scrolls.get(id).copied() else { return };
+        const ROOM: f32 = 8.0;
+        let (above, below) = (sc.view.y + ROOM - r.y, r.bottom() + ROOM - sc.view.bottom());
+        if above > 0.0 {
+            self.scroll_to(id, sc.offset - above);
+        } else if below > 0.0 {
+            self.scroll_to(id, sc.offset + below);
+        }
+    }
+
+    fn scroll_to(&mut self, id: usize, offset: f32) {
+        let Some(sc) = self.frame.scrolls.get(id) else { return };
+        if self.scroll.len() <= id {
+            self.scroll.resize(id + 1, 0.0);
+        }
+        self.scroll[id] = offset.clamp(0.0, sc.maximum);
+        self.invalidate();
+    }
+
+    /// The arrows, Page Up and Page Down, Home and End move the page's list.
+    fn scroll_key(&mut self, key: usize) {
+        let Some(sc) = self.frame.scrolls.first().copied() else { return };
+        let to = match key {
+            0x26 => sc.offset - 40.0,
+            0x28 => sc.offset + 40.0,
+            0x21 => sc.offset - sc.view.h,
+            0x22 => sc.offset + sc.view.h,
+            0x24 => 0.0,
+            _ => sc.maximum,
+        };
+        self.scroll_to(0, to);
+    }
+
+    /// What Space or Enter does now: the control with the focus, or for Enter the page's default button.
+    fn key_act(&self, enter: bool) -> Option<Act> {
+        let focused = self.focus.filter(|f| self.frame.stops.iter().any(|(_, a, _)| a == f));
+        if enter {
+            focused.filter(|a| !a.ticks()).or(self.frame.default)
+        } else {
+            focused
+        }
+    }
+
+    /// Escape: no to the engine's question, or back to the page before.
+    fn escape(&self) -> Option<Act> {
+        if self.page == Page::Progress {
+            return self.question.is_some().then_some(Act::Answer(false));
+        }
+        (!self.trail.is_empty()).then_some(Act::Back)
+    }
+
+    /// While the engine changes the installation the window cannot be closed (its X is greyed, as in Inno Setup).
+    pub(super) fn may_close(&self) -> bool {
+        !self.running || self.action == Action::SaveOptions
+    }
+
+    pub(super) fn show_may_close(&self) {
+        let grey = if self.may_close() { MF_ENABLED } else { MF_GRAYED };
+        unsafe {
+            let _ = EnableMenuItem(GetSystemMenu(self.hwnd, false), SC_CLOSE, MF_BYCOMMAND | grey);
+        }
     }
 
     fn paint(&mut self, hdc: HDC) {
@@ -283,6 +349,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 const VK_TAB: usize = 0x09;
                 const VK_SPACE: usize = 0x20;
                 const VK_RETURN: usize = 0x0D;
+                const VK_ESCAPE: usize = 0x1B;
+                // A key held down does not press again on the page that opens.
+                let held = lp.0 & (1 << 30) != 0;
                 match wp.0 {
                     VK_TAB => {
                         with_app(|app| {
@@ -299,15 +368,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                                 (Some(i), true) => (i + order.len() - 1) % order.len(),
                             };
                             app.focus = Some(order[next]);
+                            app.show_focus();
                             app.invalidate();
                         });
                     }
-                    VK_SPACE | VK_RETURN => {
-                        if let Some(Some(a)) = with_app(|app| app.focus) {
-                            if wp.0 == VK_SPACE || !a.ticks() {
-                                act(a);
-                            }
+                    VK_SPACE | VK_RETURN | VK_ESCAPE if !held => {
+                        let chosen = with_app(|app| if wp.0 == VK_ESCAPE { app.escape() } else { app.key_act(wp.0 == VK_RETURN) });
+                        if let Some(Some(a)) = chosen {
+                            act(a);
                         }
+                    }
+                    // Page Up, Page Down, End, Home; the arrows up and down.
+                    0x21..=0x24 | 0x26 | 0x28 => {
+                        with_app(|app| app.scroll_key(wp.0));
                     }
                     _ => {}
                 }
@@ -348,6 +421,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
                 LRESULT(0)
             }
+            WM_CLOSE if with_app(|app| app.may_close()) == Some(false) => LRESULT(0),
             WM_DESTROY => {
                 PostQuitMessage(0);
                 LRESULT(0)
@@ -441,7 +515,9 @@ fn opening_state(mut ctx: Context, english: bool) -> App {
         pdf_preview: current.pdf_preview,
         choices,
         libraries: Vec::new(),
+        library_read: None,
         download: if downloading { Download::Started } else { Download::No },
+        stop_download: false,
         download_size: DownloadSize::NotAsked,
         running: false,
         action: Action::Apply,

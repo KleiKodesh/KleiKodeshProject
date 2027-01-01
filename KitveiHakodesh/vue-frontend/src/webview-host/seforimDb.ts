@@ -30,6 +30,8 @@ export async function probeDbReady(): Promise<boolean> {
   const info = await getDbPathInfo()
   // null = service unreachable: leave the optimistic value; the data calls will report it.
   if (info) dbReady.value = !!info.exists
+  // Found on another library than the stored tabs and recent books are of.
+  if (info?.exists) void import('./knownLibrary').then((m) => m.startCleanOnAnotherLibrary(info))
   return dbReady.value
 }
 
@@ -77,10 +79,13 @@ let _schemaDetecting: Promise<void> | null = null
  * Leaving the library this app downloaded itself offers to delete it (it is gigabytes). The
  * question comes first, while the page is alive; the delete waits for the restart, because
  * until then the service still has that file open.
+ *
+ * `byItself`: nobody did it just now (a download ended): the reload waits for unsaved PDF and .docx edits.
  */
-export async function onDbPathChanged(previousPath: string, newPath: string) {
+export async function onDbPathChanged(previousPath: string, newPath: string, byItself = false) {
   dbReady.value = true
   const switched = !!previousPath && previousPath !== newPath
+  ;(await import('./knownLibrary')).libraryIsSwitching()
   const ownLibrary = await import('./ownLibraryOffer')
   const freeOwnLibrary = switched && (await ownLibrary.askToFreeOwnLibrary(previousPath, newPath))
   // Awaited, not fire-and-forget: reloading mid-wipe would leave stale data behind.
@@ -95,7 +100,8 @@ export async function onDbPathChanged(previousPath: string, newPath: string) {
     if (switched) (await import('./dbSwitchCleanup')).finishDbSwitch(wiped)
   }
   if (freeOwnLibrary) await ownLibrary.freeOwnLibrary()
-  window.location.reload()
+  if (byItself) (await import('./wipesInOtherPages')).reloadWhenSafe()
+  else window.location.reload()
 }
 
 // ── Push event bus ────────────────────────────────────────────────────────────

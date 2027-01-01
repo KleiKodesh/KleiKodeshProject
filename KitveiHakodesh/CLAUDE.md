@@ -34,6 +34,15 @@ The page draws every window: the main one, extra app windows, widget and comment
   (measured, probe 2026-12-14): a handler must leave a request it can't answer unanswered
   (no 404), so WebView2 passes it to the next one.
 
+# Vue: components only draw (CANON, user 2027-01-01)
+
+- A component holds UI code only: its template, its styles, its props / events / `v-model`, what it focuses and measures. Everything else (reading and
+  changing data, commands, sorting, searching, what a key or a menu line does) is in a composable (`useX.ts`) or a plain module, one job each.
+- A part of the screen with a job of its own (a bar, a field, a row of buttons) is a component of its own. It is given what it shows and says what was
+  pressed; it does not reach into its parent's state. Look for an existing one in `components/` and in the feature first; one that two features need goes to `components/`.
+- The feature's main component only puts the parts together. When it begins to hold a second job, split before adding.
+- The example to follow: `features/file-picker/` (its README says which file has which job).
+
 # Overlays never cover the app's chrome (user, 2026-12-22, issue #455)
 
 A dimming overlay (dialog backdrop, popup scrim, busy screen) never covers the tab strip, title bar

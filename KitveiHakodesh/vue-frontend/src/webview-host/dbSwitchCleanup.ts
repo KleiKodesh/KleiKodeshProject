@@ -35,6 +35,9 @@ import {
  */
 export const DB_SWITCH_LS_KEY = '__pendingDbSwitch'
 
+/** The library (its path, or that it is our own) the stored book ids belong to (knownLibrary.ts). Gone with them; the next start writes the new one. */
+export const KNOWN_LIBRARY_LS_KEY = '__knownLibrary'
+
 /** Held by the switching page from before the flag goes up until the page is gone: a flag with no holder is from a page that died. */
 const SWITCH_LOCK = 'kitvei-hakodesh.dbSwitch'
 const locks = () => (typeof navigator === 'undefined' ? undefined : (navigator as { locks?: LockManager }).locks)
@@ -166,6 +169,7 @@ export async function clearStaleBookData(reloadFollows = true): Promise<void> {
   }
   lsDelete(HIDDEN_WORD_LINK_MARKERS_KEY)
   lsDelete(CATALOG_ROOT_ORDER_KEY)
+  lsDeleteRaw(KNOWN_LIBRARY_LS_KEY)
   // MUST come last, for the same reason as in appResetState: the flag is the only
   // record that a wipe was owed, so clearing it before the drops finish would mean
   // a crash mid-wipe leaves nothing for the next boot to pick up. With a reload to follow it stays up until

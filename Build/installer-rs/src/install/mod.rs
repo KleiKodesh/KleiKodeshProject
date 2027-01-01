@@ -87,6 +87,8 @@ pub struct Request {
     /// The products that should be installed when done (ignored for Uninstall).
     pub products: HashSet<Product>,
     pub options: Options,
+    /// Another library was chosen while one is being downloaded: the download stops when the choice is saved.
+    pub stop_download: bool,
     /// Remove the previous install first (files, caches, the library index, settings; see `clean_deletes`), then install.
     pub clean: bool,
     /// Clean install: the folder indexes to delete too, by section (the user's ticks, see
@@ -94,8 +96,8 @@ pub struct Request {
     pub clean_deletes: Vec<&'static str>,
     /// Word add-in options chosen in the installer; None = leave as they are.
     pub addin_settings: Option<addin_settings::AddinSettings>,
-    /// Kitvei Hakodesh was installed and is now unticked: also delete its files and indexes
-    /// (the user's choice). Otherwise they stay on disk, unused.
+    /// Kitvei Hakodesh was installed and is now unticked: also delete its files, indexes and
+    /// downloaded library (the user's choice). Otherwise they stay on disk, unused.
     pub delete_kitvei_files: bool,
     /// Uninstall: the data folders outside the install folder to delete (the user's ticks,
     /// see `state::external_data`); None = the defaults (silent uninstall).
@@ -165,13 +167,21 @@ pub fn run(layout: &Layout, payload: Option<&Payload>, request: &Request, report
             uninstall(layout, &outside, reporter)
         }
         Action::Apply | Action::Repair => apply(layout, payload, request, reporter),
-        Action::SaveOptions => register_products(layout, &request.products, request),
+        Action::SaveOptions => save_options(layout, request),
     };
     match &result {
         Ok(()) => crate::log::line("done"),
         Err(f) => crate::log::line(&format!("failed: {} ({})", f.text.en, f.detail)),
     }
     result
+}
+
+/// The options after a first install, and the language, which may have been changed since.
+fn save_options(layout: &Layout, request: &Request) -> Result<(), Failure> {
+    register_products(layout, &request.products, request)?;
+    state::set_addin_language(layout, request.options.english);
+    let named = state::name_uninstall_entry(layout, request.options.english);
+    named.map_err(|e| Failure::new(Text::new("שמירת פרטי ההתקנה נכשלה.", "Saving the install details failed."), e.to_string()))
 }
 
 fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter: &dyn Reporter) -> Result<(), Failure> {
@@ -228,7 +238,7 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
     register_products(layout, wanted, request)?;
     if core_before && !core {
         pdf_shell::move_aside(layout); // Explorer may hold the PDF DLL; gone at next sign-in then
-        remove_core_files(layout);
+        remove_core_files(layout, request.delete_kitvei_files);
     }
     reporter.progress(0.85);
 
@@ -247,6 +257,7 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
         if core && request.delete_kitvei_files {
             pdf_shell::move_aside(layout); // Explorer may hold the PDF DLL; gone at next sign-in then
             payload::delete_kitvei_files(&layout.install_dir);
+            delete_downloaded_library(layout);
         }
     }
 
@@ -280,8 +291,9 @@ fn remove_previous_install(layout: &Layout, request: &Request, reporter: &dyn Re
     let keep_inside = request.products.contains(&Product::KitveiApp) || !request.delete_kitvei_files;
     let mut keep: Vec<_> = if keep_inside { keep.into_iter().flat_map(|k| k.inside).collect() } else { Vec::new() };
     let library = layout.install_dir.join(DOWNLOADED_LIBRARY_DIR);
-    if keep_inside && library.is_dir() {
-        keep.push(library);
+    let kept = if keep_inside { library } else { library.join(NOTES_DIR) };
+    if kept.is_dir() {
+        keep.push(kept);
     }
     for dir in &keep {
         crate::log::line(&format!("clean: kept {}", dir.display()));
@@ -334,6 +346,8 @@ fn clear_install_folder(layout: &Layout, keep: &[std::path::PathBuf]) -> usize {
 
 /// The library the app downloaded, gigabytes of it, with the user's notes (Core SeforimLibraryDownloadLocations.Folder).
 const DOWNLOADED_LIBRARY_DIR: &str = "books";
+/// In it: the user's notes, highlights and bookmarks (Core's user_settings.db).
+const NOTES_DIR: &str = "Settings";
 
 /// Locked files a clean install moved aside.
 const ASIDE_DIR: &str = ".removed";
@@ -492,7 +506,7 @@ fn close_apps(layout: &Layout, candidates: &[RunningApp], reporter: &dyn Reporte
         let names = |english: bool| stuck.apps.iter().map(|a| a.name().get(english)).collect::<Vec<_>>().join(", ");
         let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
         let text = Text::new(
-            leak(format!("לא ניתן היה לסגור את: {}. סגרו ונסו שוב.", names(false))),
+            leak(format!("לא ניתן היה לסגור את: {}. סגור ונסה שוב.", names(false))),
             leak(format!("Could not close: {}. Close {} and try again.", names(true), if stuck.apps.len() > 1 { "them" } else { "it" })),
         );
         let exes = stuck.apps.iter().map(|a| a.exe_name()).collect::<Vec<_>>().join(", ");
@@ -510,9 +524,9 @@ fn copy_files(layout: &Layout, payload: Option<&Payload>, selection: Selection, 
         // registrations, not for adding files that are not there.
         if missing_core || missing_tutor || missing_calendar {
             let text = if repair {
-                Text::new("חסרים קבצים. כדי לתקן הריצו את קובץ ההתקנה המלא של כלי קודש.", "Files are missing. To repair, run the full Klei Kodesh setup file.")
+                Text::new("חסרים קבצים. כדי לתקן הפעל את קובץ ההתקנה המלא של כלי קודש.", "Files are missing. To repair, run the full Klei Kodesh setup file.")
             } else {
-                Text::new("כדי להוסיף רכיב זה הריצו את קובץ ההתקנה המלא של כלי קודש.", "To add this part, run the full Klei Kodesh setup file.")
+                Text::new("כדי להוסיף רכיב זה הפעל את קובץ ההתקנה המלא של כלי קודש.", "To add this part, run the full Klei Kodesh setup file.")
             };
             return Err(Failure::new(text, "no payload"));
         }
@@ -545,6 +559,9 @@ fn register_products(layout: &Layout, wanted: &HashSet<Product>, request: &Reque
         kitvei::unregister(layout);
     }
     if wanted.contains(&Product::KitveiApp) || wanted.contains(&Product::WordAddin) {
+        if request.stop_download {
+            library_download::cancel(layout);
+        }
         seforim_db::save(layout, &options.seforim_db).map_err(failed)?;
     }
     if wanted.contains(&Product::TypingTutor) {
@@ -581,8 +598,9 @@ fn finish(layout: &Layout, payload: Option<&Payload>, wanted: &HashSet<Product>,
 }
 
 /// Neither the add-in nor the app is wanted any more: remove their files, keep the
-/// tutor, the calendar (with its library), the setup copy and the log.
-fn remove_core_files(layout: &Layout) {
+/// tutor, the calendar (with its library), the setup copy and the log. Kitvei Hakodesh's files, indexes and
+/// downloaded library go only when the user ticked that.
+fn remove_core_files(layout: &Layout, delete_kitvei_files: bool) {
     let Ok(entries) = std::fs::read_dir(&layout.install_dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
@@ -593,8 +611,32 @@ fn remove_core_files(layout: &Layout) {
             continue;
         }
         let path = entry.path();
+        let library = name.eq_ignore_ascii_case(DOWNLOADED_LIBRARY_DIR);
+        // A folder's own files are told by what is under it.
+        let relative = if path.is_dir() { std::path::Path::new(&name).join("x") } else { std::path::PathBuf::from(&name) };
+        let kitveis = library || payload::is_kitvei_file(&relative);
+        if kitveis && !delete_kitvei_files {
+            continue;
+        }
+        if library {
+            delete_downloaded_library(layout);
+            continue;
+        }
         let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
     }
+}
+
+/// Deletes the library the app downloaded. The user's notes, highlights and bookmarks beside it stay, as when
+/// it is deleted in the app's settings: they come back with the next download.
+fn delete_downloaded_library(layout: &Layout) {
+    let folder = layout.install_dir.join(DOWNLOADED_LIBRARY_DIR);
+    for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if !entry.file_name().eq_ignore_ascii_case(NOTES_DIR) {
+            let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        }
+    }
+    let _ = std::fs::remove_dir(&folder); // only when now empty
 }
 
 /// Word loads the add-in's DLLs through .NET shadow copies in `%LOCALAPPDATA%\assembly\dl3`
@@ -709,6 +751,7 @@ mod tests {
             action: Action::Apply,
             products: products.iter().copied().collect(),
             options: Options { desktop_shortcut: false, open_with: false, pdf_preview: false, seforim_db: String::new(), english: true },
+            stop_download: false,
             clean: true,
             clean_deletes,
             addin_settings: None,
@@ -732,6 +775,34 @@ mod tests {
         Hkcu::new(&layout).delete_tree(settings);
         let _ = std::fs::remove_dir_all(&base);
         (left, saved)
+    }
+
+    /// The app and the add-in both go: what is left of the app is as the user ticked.
+    #[test]
+    fn removing_the_core_keeps_what_the_user_did_not_tick() {
+        for delete in [false, true] {
+            let base = std::env::temp_dir().join(format!("kks-core-{}-{delete}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&base);
+            let layout = Layout::sandbox(&base);
+            let paths = [
+                r"books\seforim.db",
+                r"books\Settings\user_settings.db",
+                r"KitveiHakodeshService\FtsIndex\x",
+                "כתבי הקודש.exe",
+                "KleiKodesh.dll",
+                "TypingTutor\\x",
+            ];
+            for path in paths {
+                let file = layout.install_dir.join(path);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, "x").unwrap();
+            }
+            remove_core_files(&layout, delete);
+            let left = paths.map(|path| layout.install_dir.join(path).exists());
+            // The notes stay either way; the add-in's own files go either way.
+            assert_eq!(left, [!delete, true, !delete, !delete, false, true]);
+            let _ = std::fs::remove_dir_all(&base);
+        }
     }
 
     #[test]

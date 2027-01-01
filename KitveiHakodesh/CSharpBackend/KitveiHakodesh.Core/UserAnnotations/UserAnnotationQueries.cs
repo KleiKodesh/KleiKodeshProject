@@ -707,8 +707,9 @@ namespace KitveiHakodesh.Core.UserAnnotations
         public void InsertHighlight(long book, long line, object?[] row) =>
             Run(S.CarryHighlight, ("@b", book), ("@l", line), ("@s", row[2]), ("@e", row[3]), ("@c", row[4]), ("@t", row[5]));
 
-        public bool NoteExists(long book, long line, object?[] row) =>
-            Exists(S.NoteExistsAt, ("@b", book), ("@l", line), ("@s", row[2]), ("@e", row[3]), ("@n", row[4]));
+        /// <summary>The new library's notes with this text on this line: start, end, quote.</summary>
+        public List<object?[]> NotesAt(long book, long line, object? text) =>
+            ReadAll(S.NotesWithTextAt, ("@b", book), ("@l", line), ("@n", text));
 
         public void InsertNote(long book, long line, object?[] row) =>
             Run(S.CarryNote, ("@b", book), ("@l", line), ("@s", row[2]), ("@e", row[3]), ("@n", row[4]), ("@q", row[5]), ("@c", row[6]), ("@u", row[7]));
@@ -750,11 +751,9 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return set;
         }
 
-        private List<object?[]> ReadAll(string sql)
+        private List<object?[]> ReadAll(string sql, params (string Name, object? Value)[] ps)
         {
-            using var cmd = _connection.CreateCommand();
-            cmd.Transaction = _transaction;
-            cmd.CommandText = sql;
+            using var cmd = Prepare(sql, ps);
             var rows = new List<object?[]>();
             using var r = cmd.ExecuteReader();
             while (r.Read())

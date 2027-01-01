@@ -99,6 +99,8 @@ pub struct Node<'a> {
     /// Drawn over the children (focus ring).
     pub overlay: Option<Paint<'a>>,
     pub hit: Option<Act>,
+    /// What Enter does while nothing else takes it.
+    pub default: bool,
     pub opacity: f32,
     /// At least this wide and high, and more when what is in it needs more.
     pub at_least: (f32, f32),
@@ -106,7 +108,7 @@ pub struct Node<'a> {
 
 impl<'a> Node<'a> {
     pub fn new(kind: Kind<'a>) -> Self {
-        Node { kind, w: Lim::default(), h: Lim::default(), paint: None, overlay: None, hit: None, opacity: 1.0, at_least: (0.0, 0.0) }
+        Node { kind, w: Lim::default(), h: Lim::default(), paint: None, overlay: None, hit: None, default: false, opacity: 1.0, at_least: (0.0, 0.0) }
     }
     /// An empty Rectangle: grows with stretch 1.
     pub fn rect() -> Self {
@@ -168,6 +170,10 @@ impl<'a> Node<'a> {
     }
     pub fn hit(mut self, a: Option<Act>) -> Self {
         self.hit = a;
+        self
+    }
+    pub fn default(mut self, on: bool) -> Self {
+        self.default = on;
         self
     }
     pub fn opacity(mut self, v: f32) -> Self {
@@ -320,10 +326,8 @@ pub fn solve(cells: &[Info], size: f32, pad_begin: f32, pad_end: f32, spacing: f
     }
     let inner = size - pad_begin - pad_end;
     let spacings = spacing * (cells.len() - 1) as f32;
-    let content = inner - spacings;
     let mut data: Vec<Data> =
         cells.iter().map(|c| Data { min: c.min, max: c.max, pref: c.pref.min(c.max).max(c.min), stretch: c.stretch, pos: 0.0, size: 0.0 }).collect();
-    let _ = content;
     let pref: f32 = data.iter().map(|d| d.pref).sum();
     let start = match align {
         Align::Stretch => None,
@@ -383,11 +387,17 @@ impl ScrollState {
 #[derive(Default)]
 pub struct Frame {
     pub hits: Vec<(R, Act)>,
+    /// What the keyboard reaches, also what is scrolled out of sight: its box, and the scroll view it is in.
+    pub stops: Vec<(R, Act, Option<usize>)>,
+    /// The page's default button.
+    pub default: Option<Act>,
     pub scrolls: Vec<ScrollState>,
 }
 
 pub struct Ctx<'f> {
     pub frame: &'f mut Frame,
+    /// The scroll view being drawn.
+    pub view: Option<usize>,
     /// Scroll bars stand on the left (the page reads right to left).
     pub bars_left: bool,
     /// Scroll offsets by id (from the previous frames).
@@ -403,6 +413,10 @@ pub fn draw(node: &Node, c: &mut Canvas, r: R, ctx: &mut Ctx) {
         p(c, r);
     }
     if let Some(a) = node.hit {
+        ctx.frame.stops.push((r, a, ctx.view));
+        if node.default {
+            ctx.frame.default = Some(a);
+        }
         let vis = r.intersect(&c.clip);
         if vis.w > 0.0 && vis.h > 0.0 {
             ctx.frame.hits.push((vis, a));
@@ -413,12 +427,10 @@ pub fn draw(node: &Node, c: &mut Canvas, r: R, ctx: &mut Ctx) {
         Kind::Text { text, style } => c.text(r, text, style),
         Kind::Layout { vertical, spacing, pad, align, children } => {
             if *vertical {
-                let inner_w = r.w - pad[0] - pad[2];
                 let his: Vec<Info> = children.iter().map(|ch| ch.hinfo(c)).collect();
                 let widths: Vec<(f32, f32)> = his.iter().map(|hi| solve_ortho(hi, r.w, pad[0], pad[2])).collect();
                 let vis: Vec<Info> = children.iter().zip(&widths).map(|(ch, wd)| ch.vinfo(c, wd.1)).collect();
                 let geo = solve(&vis, r.h, pad[1], pad[3], *spacing, *align);
-                let _ = inner_w;
                 for ((ch, (x, w)), (y, h)) in children.iter().zip(widths).zip(geo) {
                     draw(ch, c, R::new(r.x + x, r.y + y, w, h), ctx);
                 }
@@ -446,7 +458,9 @@ pub fn draw(node: &Node, c: &mut Canvas, r: R, ctx: &mut Ctx) {
             }
             ctx.frame.scrolls[*id] = state;
             let token = c.push_clip(r);
+            let outer = ctx.view.replace(*id);
             draw(child, c, R::new(r.x, r.y - offset, cw, ch_h), ctx);
+            ctx.view = outer;
             c.pop_clip(token);
             if maximum > 0.0 {
                 (ctx.scrollbar)(c, state.bar(ctx.bars_left), &state);

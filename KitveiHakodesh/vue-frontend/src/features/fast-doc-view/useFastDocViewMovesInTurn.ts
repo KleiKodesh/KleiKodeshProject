@@ -1,7 +1,8 @@
 /** A key that moves the caret taken in its turn, behind the edits still on their way: from the caret they leave in the text, not from the drawing's. And the caret to an end of the document or of a selection whose ends are not drawn. */
+import { nextTick } from 'vue'
 import type { VirtualSelection, Edge, Place } from './fastDocViewCaretState'
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
-import { domPosition, type MovedInText, stepOverThing, thingsNear, placesBehindAll, crossesCellParagraph, CELL_MARK, moveToLineEnd } from '@/features/notebooks/notebookDomText'
+import { domPosition, domPositionBeside, type MovedInText, stepOverThing, thingsNear, placesBehindAll, crossesCellParagraph, CELL_MARK, moveToLineEnd } from '@/features/notebooks/notebookDomText'
 import { elementOfNode, type WaitingRange } from './fastDocViewEditorParts'
 import { placeOnly, samePlace, isTextKind, inOrder, isBefore, isSavedWord } from './fastDocViewPlaces'
 import { FastDocViewStaleFetchError } from './useFastDocViewDocument'
@@ -23,13 +24,13 @@ export function useFastDocViewMovesInTurn({
   options, fastDocument, host, hostWindow, caretState, kindAt, count, blockElement, elementShowing, selectionPlaces, documentEnd, placeOfEdge, elementOfHtml,
   textOfCaretBlock, sendTyping, textKnownHere, queue, placeCaretWhenDrawn, caretSoon, waiting, selectionMade, caretOutOfBodyMarkup, caretOutOfLabel, selectionRests, inputs,
   modelCaretFor, modelSelectionFor, modelRangeFor, caretMoves, leftAt, leaveAt, leftPlaces, selectionIsDrawn, isSelectedBackward, run, isRtlAt,
-  lockedAtCaret, caretStepHere, wordMoveHere, cellMoveHere, lineMoveHere, pageMoveHere, pageLines, 
+  lockedAtCaret, caretStepHere, wordMoveHere, cellMoveHere, lineMoveHere, pageMoveHere, pageLines, shownRoot, placeOf, drawnOffset, nextFrame,
 }: Pick<EditorFunctions,
   'options' | 'fastDocument' | 'host' | 'hostWindow' | 'caretState' | 'kindAt' | 'count' | 'blockElement' | 'elementShowing' | 'selectionPlaces' | 'documentEnd' |
   'placeOfEdge' | 'elementOfHtml' | 'textOfCaretBlock' | 'sendTyping' | 'textKnownHere' | 'queue' | 'placeCaretWhenDrawn' | 'caretSoon' | 'waiting' | 'selectionMade' |
   'caretOutOfBodyMarkup' | 'caretOutOfLabel' | 'selectionRests' | 'inputs' | 'modelCaretFor' | 'modelSelectionFor' | 'modelRangeFor' | 'caretMoves' |
   'leftAt' | 'leaveAt' | 'leftPlaces' | 'selectionIsDrawn' | 'isSelectedBackward' | 'run' | 'isRtlAt' | 'lockedAtCaret' | 'caretStepHere' | 'wordMoveHere' | 'cellMoveHere' |
-  'lineMoveHere' | 'pageMoveHere' | 'pageLines' >) {
+  'lineMoveHere' | 'pageMoveHere' | 'pageLines' | 'shownRoot' | 'placeOf' | 'drawnOffset' | 'nextFrame'>) {
   /**
    * A move from a selection whose ends may not be drawn (VS Code cursorMoveOperations.ts): Left / Right end at its start or its end (moveLeft, moveRight), by the direction of the paragraph its
    * caret is in (cursorMoveCommands.ts _moveLeft, _moveRight: getTextDirection of the cursor's line); Up goes from its start and Down from its end (moveUp, moveDown), the others from the caret. Not the
@@ -186,6 +187,34 @@ export function useFastDocViewMovesInTurn({
     }
     return place
   }
+  /**
+   * Where a move by the drawn lines goes from `from`, once its row shows the text as it is now, for a key pressed before the user put the caret elsewhere, where it stays: the browser is asked with the page's own selection,
+   * given back in the same turn. Null: not told (the row is not drawn, its line goes on elsewhere, the focus is not in the text, a word is being composed). VS Code: cursorMoveCommands.ts `_moveToLineEnd`, by the lines laid out.
+   */
+  async function moveAsDrawn(from: Place, move: NonNullable<ReturnType<typeof caretMoveOf>>): Promise<Place | null> {
+    const isTable = kindAt(from.block) === 'table', isByLines = move.granularity === 'line'
+    if (isByLines && isTable) return null
+    for (let tries = 0; tries < 20; tries++) {
+      await (tries === 0 ? nextTick() : nextFrame())
+      const root = from.isLost || caretState.compositionStart ? null : shownRoot(from), text = textKnownHere(from.block)
+      if (!root || text === undefined) return null
+      const offset = drawnOffset(from, root, text, tries), at = offset === null ? null : domPositionBeside(root, offset, from.places ?? 0)
+      if (!at) continue
+      const selection = hostWindow.getSelection()!, { anchorNode, anchorOffset, focusNode, focusOffset } = selection
+      if (!anchorNode || !focusNode || root.closest('[contenteditable="true"]') !== hostWindow.document.activeElement) return null
+      selection.collapse(at.node, at.offset)
+      const locked = isByLines ? null : lockedAtCaret()
+      if (locked) moveToLineEnd(selection, locked, move.direction === 'forward', false)
+      else for (let i = 0; i < move.times; i++) selection.modify('move', move.direction, move.granularity)
+      const to = selection.focusNode, toOffset = selection.focusOffset
+      const place = to && (options.isShownAt?.(to, toOffset) ?? true) ? placeOf(to, toOffset) : null
+      selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+      // (into a table, or over what holds no text: not the browser's, lineMoveHere)
+      return place && (place.block === from.block || kindAt(place.block) === 'paragraph') ? place : null
+    }
+    return null
+  }
+
   function moveInTurn(move: NonNullable<ReturnType<typeof caretMoveOf>>, movesBefore: number): void {
     const left = leftPlaces(movesBefore)
     if (left) {      // the user has moved the caret since: only the keys after this move go by it
@@ -194,15 +223,18 @@ export function useFastDocViewMovesInTurn({
         const { block } = caret
         for (const beside of [block - 1, block, block + 1])
           if (beside >= 0 && beside < count() && isTextKind(kindAt(beside)) && textKnownHere(beside) === undefined) await textOfCaretBlock(beside)
+        const isByRows = move.granularity === 'line' || move.granularity === 'lineboundary'
+        // (without Shift, up from a selection's start and down from its end: cursorMoveOperations.ts moveUp, moveDown)
+        const byRows = isByRows && await moveAsDrawn(move.alter === 'move' && move.granularity === 'line' ? left[move.direction === 'backward' ? 0 : 1] : caret, move)
         if (move.alter === 'extend') {      // (the selection's start stays: cursorCommon.ts SingleCursorState.move)
-          const to = caret.isLost || from.isLost ? null : modelMove({ ...move, alter: 'move' }, [caret, caret], caret)
+          const to = caret.isLost || from.isLost ? null : isByRows ? byRows || null : modelMove({ ...move, alter: 'move' }, [caret, caret], caret)
           // (over a table's cells, or out of its table, the keys select cells: not told by the text alone)
           const isPlain = !!to && [from, caret, to].every(({ block }) => kindAt(block) !== 'table' || block === from.block)
             && (kindAt(from.block) !== 'table' || !crossesCellParagraph((textKnownHere(from.block) ?? CELL_MARK).slice(Math.min(from.offset, to.offset), Math.max(from.offset, to.offset))))
           leaveAt(movesBefore, isPlain ? inOrder(from, to!) : null, isPlain && isBefore(to!, from))
           return null
         }
-        const place = caret.isLost ? null : modelMove(move, left, caret)
+        const place = caret.isLost ? null : isByRows ? byRows || null : modelMove(move, left, caret)
         leaveAt(movesBefore, place && [place, place])
         return null
       }, true, { places: left, isLoose: true })

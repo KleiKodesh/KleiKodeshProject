@@ -125,16 +125,15 @@ const KEYS = {
   SETTINGS_BOOKS_VIEW: 'books.view',
   SETTINGS_CATALOG_ROOT_ORDER: 'books.rootOrder',
   SETTINGS_USER_SPACE_VIEW: 'userSpace.view',
-  SETTINGS_FILE_EXPLORER_LAST_PATH: 'fileExplorer.lastPath',
-  SETTINGS_FILE_EXPLORER_TREE_WIDTH: 'fileExplorer.treeWidth',
-  SETTINGS_FILE_EXPLORER_TREE_OPEN: 'fileExplorer.treeOpen',
-  SETTINGS_FILE_EXPLORER_VIEW: 'fileExplorer.view',
-  SETTINGS_FILE_EXPLORER_PREVIEW_OPEN: 'fileExplorer.previewOpen',
-  SETTINGS_FILE_EXPLORER_AS_PAGE: 'fileExplorer.asPage',
-  SETTINGS_FILE_EXPLORER_PLACE: 'fileExplorer.place',
-  SETTINGS_FILE_EXPLORER_COLUMNS: 'fileExplorer.columns',
-  SETTINGS_FILE_EXPLORER_SORT: 'fileExplorer.sort',
-  SETTINGS_FILE_EXPLORER_SEARCH_FOLDER: 'fileExplorer.searchFolder',
+  SETTINGS_FILE_PICKER_LAST_PATH: 'fileExplorer.lastPath',
+  SETTINGS_FILE_PICKER_TREE_WIDTH: 'fileExplorer.treeWidth',
+  SETTINGS_FILE_PICKER_TREE_OPEN: 'fileExplorer.treeOpen',
+  SETTINGS_FILE_PICKER_VIEW: 'fileExplorer.view',
+  SETTINGS_FILE_PICKER_PREVIEW_OPEN: 'fileExplorer.previewOpen',
+  SETTINGS_FILE_PICKER_AS_PAGE: 'fileExplorer.asPage',
+  SETTINGS_FILE_PICKER_COLUMNS: 'fileExplorer.columns',
+  SETTINGS_FILE_PICKER_SORT: 'fileExplorer.sort',
+  SETTINGS_FILE_PICKER_SEARCH_FOLDER: 'fileExplorer.searchFolder',
   SETTINGS_HOME_VIEW: 'home.view',
   SETTINGS_WEBSITES_VIEW: 'websites.view',
   SETTINGS_PDF_FILTERS: 'pdf.pageFilters',
@@ -196,7 +195,7 @@ export interface ReaderSearchSettings {
 export type KeepScreenOnMode = 'off' | 'always' | 'reading' | 'fullscreen'
 export type KeepScreenOnUnit = 'minutes' | 'hours'
 /** The file explorer page's views, Explorer's own. */
-export type FileExplorerView = 'extraLarge' | 'large' | 'medium' | 'small' | 'list' | 'details' | 'tiles' | 'content'
+export type FilePickerView = 'extraLarge' | 'large' | 'medium' | 'small' | 'list' | 'details' | 'tiles' | 'content'
 export type NewTabPage = 'homepage' | 'openfile' | 'hebrewbooks' | 'search'
 /**
  * How the book's lines are laid out: a block per line, or flowing on as one
@@ -300,8 +299,8 @@ const DEFAULTS = {
   catalogRootOrder: [] as number[],
   // The UserSpace page's own view, never linked to the catalog's. Cards by default, like the catalog and home.
   userSpaceView: 'cards' as BooksView,
-  fileExplorerTreeWidth: 220,
-  fileExplorerView: 'details' as FileExplorerView,
+  filePickerTreeWidth: 220,
+  filePickerView: 'details' as FilePickerView,
   homeView: 'cards' as HomeView,
   // The Websites page's own view, never linked to home's.
   websitesView: 'cards' as HomeView,
@@ -632,20 +631,18 @@ export const useSettingsStore = defineStore('settings', () => {
   const catalogRootOrder = ref<number[]>([...DEFAULTS.catalogRootOrder])
   const userSpaceView = ref<BooksView>(DEFAULTS.userSpaceView)
   // The file explorer page: the last folder ('' = This PC), and its side tree.
-  const fileExplorerLastPath = ref('')
-  const fileExplorerTreeWidth = ref(DEFAULTS.fileExplorerTreeWidth)
-  const fileExplorerTreeOpen = ref(true)
-  const fileExplorerView = ref<FileExplorerView>(DEFAULTS.fileExplorerView)
-  const fileExplorerPreviewOpen = ref(false)
-  /** Choosing a file to open: in a page of its own, not in a dialog over the open one. */
-  const fileExplorerAsPage = ref(false)
-  /** The open-file dialog's place and size as the reader left it; null = the middle, at its first size. */
-  const fileExplorerPlace = shallowRef<{ left: number; top: number; width: number; height: number } | null>(null)
+  const filePickerLastPath = ref('')
+  const filePickerTreeWidth = ref(DEFAULTS.filePickerTreeWidth)
+  const filePickerTreeOpen = ref(true)
+  const filePickerView = ref<FilePickerView>(DEFAULTS.filePickerView)
+  const filePickerPreviewOpen = ref(false)
+  /** Choosing a file to open: in a page, not in a dialog in its own window. */
+  const filePickerAsPage = ref(false)
   /** The widths the reader gave the columns of its list. */
-  const fileExplorerColumns = shallowRef<{ modified?: number; type?: number; size?: number }>({})
-  const fileExplorerSort = shallowRef<{ by: 'name' | 'modified' | 'created' | 'type' | 'size'; descending: boolean }>({ by: 'name', descending: false })
+  const filePickerColumns = shallowRef<{ modified?: number; type?: number; size?: number }>({})
+  const filePickerSort = shallowRef<{ by: 'name' | 'modified' | 'created' | 'type' | 'size'; descending: boolean }>({ by: 'name', descending: false })
   /** Its search looks in the open folder only, not in the whole computer. */
-  const fileExplorerSearchFolder = ref(false)
+  const filePickerSearchFolder = ref(false)
   /** Which layout the home page renders its suggestion cards in. */
   const homeView = ref<HomeView>(DEFAULTS.homeView)
   const websitesView = ref<HomeView>(DEFAULTS.websitesView)
@@ -955,16 +952,15 @@ export const useSettingsStore = defineStore('settings', () => {
     if (storedBooksView != null) booksView.value = storedBooksView
     const storedUserSpaceView = normalizeBooksView(lsGet<string>(workspaceDisplayKey(KEYS.SETTINGS_USER_SPACE_VIEW)))
     if (storedUserSpaceView != null) userSpaceView.value = storedUserSpaceView
-    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_LAST_PATH), fileExplorerLastPath)
-    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_TREE_WIDTH), fileExplorerTreeWidth)
-    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_TREE_OPEN), fileExplorerTreeOpen)
-    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_VIEW), fileExplorerView)
-    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_PREVIEW_OPEN), fileExplorerPreviewOpen)
-    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_AS_PAGE), fileExplorerAsPage)
-    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_PLACE), fileExplorerPlace)
-    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_COLUMNS), fileExplorerColumns)
-    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_SORT), fileExplorerSort)
-    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_SEARCH_FOLDER), fileExplorerSearchFolder)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_LAST_PATH), filePickerLastPath)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_TREE_WIDTH), filePickerTreeWidth)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_TREE_OPEN), filePickerTreeOpen)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_VIEW), filePickerView)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_PREVIEW_OPEN), filePickerPreviewOpen)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_AS_PAGE), filePickerAsPage)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_COLUMNS), filePickerColumns)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_SORT), filePickerSort)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_PICKER_SEARCH_FOLDER), filePickerSearchFolder)
     const storedHomeView = lsGet<HomeView>(workspaceDisplayKey(KEYS.SETTINGS_HOME_VIEW))
     if (storedHomeView === 'list' || storedHomeView === 'cards' || storedHomeView === 'tiles') homeView.value = storedHomeView
     const storedWebsitesView = lsGet<HomeView>(workspaceDisplayKey(KEYS.SETTINGS_WEBSITES_VIEW))
@@ -1088,16 +1084,15 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(catalogRootOrder, KEYS.SETTINGS_CATALOG_ROOT_ORDER)
   persistInWorkspace(booksView, KEYS.SETTINGS_BOOKS_VIEW)
   persistInWorkspace(userSpaceView, KEYS.SETTINGS_USER_SPACE_VIEW)
-  persistInWorkspace(fileExplorerLastPath, KEYS.SETTINGS_FILE_EXPLORER_LAST_PATH)
-  persistInWorkspace(fileExplorerTreeWidth, KEYS.SETTINGS_FILE_EXPLORER_TREE_WIDTH)
-  persistInWorkspace(fileExplorerTreeOpen, KEYS.SETTINGS_FILE_EXPLORER_TREE_OPEN)
-  persistInWorkspace(fileExplorerView, KEYS.SETTINGS_FILE_EXPLORER_VIEW)
-  persistInWorkspace(fileExplorerPreviewOpen, KEYS.SETTINGS_FILE_EXPLORER_PREVIEW_OPEN)
-  persistInWorkspace(fileExplorerAsPage, KEYS.SETTINGS_FILE_EXPLORER_AS_PAGE)
-  persistInWorkspace(fileExplorerPlace, KEYS.SETTINGS_FILE_EXPLORER_PLACE)
-  persistInWorkspace(fileExplorerColumns, KEYS.SETTINGS_FILE_EXPLORER_COLUMNS)
-  persistInWorkspace(fileExplorerSort, KEYS.SETTINGS_FILE_EXPLORER_SORT)
-  persistInWorkspace(fileExplorerSearchFolder, KEYS.SETTINGS_FILE_EXPLORER_SEARCH_FOLDER)
+  persistInWorkspace(filePickerLastPath, KEYS.SETTINGS_FILE_PICKER_LAST_PATH)
+  persistInWorkspace(filePickerTreeWidth, KEYS.SETTINGS_FILE_PICKER_TREE_WIDTH)
+  persistInWorkspace(filePickerTreeOpen, KEYS.SETTINGS_FILE_PICKER_TREE_OPEN)
+  persistInWorkspace(filePickerView, KEYS.SETTINGS_FILE_PICKER_VIEW)
+  persistInWorkspace(filePickerPreviewOpen, KEYS.SETTINGS_FILE_PICKER_PREVIEW_OPEN)
+  persistInWorkspace(filePickerAsPage, KEYS.SETTINGS_FILE_PICKER_AS_PAGE)
+  persistInWorkspace(filePickerColumns, KEYS.SETTINGS_FILE_PICKER_COLUMNS)
+  persistInWorkspace(filePickerSort, KEYS.SETTINGS_FILE_PICKER_SORT)
+  persistInWorkspace(filePickerSearchFolder, KEYS.SETTINGS_FILE_PICKER_SEARCH_FOLDER)
   persistInWorkspace(homeView, KEYS.SETTINGS_HOME_VIEW)
   persistInWorkspace(websitesView, KEYS.SETTINGS_WEBSITES_VIEW)
 
@@ -1332,16 +1327,15 @@ export const useSettingsStore = defineStore('settings', () => {
     booksView.value = DEFAULTS.booksView
     catalogRootOrder.value = [...DEFAULTS.catalogRootOrder]
     userSpaceView.value = DEFAULTS.userSpaceView
-    fileExplorerLastPath.value = ''
-    fileExplorerTreeWidth.value = DEFAULTS.fileExplorerTreeWidth
-    fileExplorerTreeOpen.value = true
-    fileExplorerView.value = DEFAULTS.fileExplorerView
-    fileExplorerPreviewOpen.value = false
-    fileExplorerAsPage.value = false
-    fileExplorerPlace.value = null
-    fileExplorerColumns.value = {}
-    fileExplorerSort.value = { by: 'name', descending: false }
-    fileExplorerSearchFolder.value = false
+    filePickerLastPath.value = ''
+    filePickerTreeWidth.value = DEFAULTS.filePickerTreeWidth
+    filePickerTreeOpen.value = true
+    filePickerView.value = DEFAULTS.filePickerView
+    filePickerPreviewOpen.value = false
+    filePickerAsPage.value = false
+    filePickerColumns.value = {}
+    filePickerSort.value = { by: 'name', descending: false }
+    filePickerSearchFolder.value = false
     homeView.value = DEFAULTS.homeView
     websitesView.value = DEFAULTS.websitesView
     applyCSSVariables()
@@ -1404,16 +1398,15 @@ export const useSettingsStore = defineStore('settings', () => {
     booksView,
     catalogRootOrder,
     userSpaceView,
-    fileExplorerLastPath,
-    fileExplorerTreeWidth,
-    fileExplorerTreeOpen,
-    fileExplorerView,
-    fileExplorerPreviewOpen,
-    fileExplorerAsPage,
-    fileExplorerPlace,
-    fileExplorerColumns,
-    fileExplorerSort,
-    fileExplorerSearchFolder,
+    filePickerLastPath,
+    filePickerTreeWidth,
+    filePickerTreeOpen,
+    filePickerView,
+    filePickerPreviewOpen,
+    filePickerAsPage,
+    filePickerColumns,
+    filePickerSort,
+    filePickerSearchFolder,
     homeView,
     websitesView,
     init, toggleWordLinkMarkers, toggleWordLinkMarkersForBook,

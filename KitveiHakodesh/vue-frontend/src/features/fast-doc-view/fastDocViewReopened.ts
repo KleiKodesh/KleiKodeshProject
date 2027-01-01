@@ -16,7 +16,7 @@ export type ParagraphsNow = ReadonlyMap<number, { readonly now: ParagraphNow | n
 /**
  * That paragraph in the file as it is now, of `count` paragraphs; null: not known. VS Code's edits of a file read again leave the lines that are the same at its start and at its end
  * (modelService.ts _computeEdits): a paragraph of those has its old number, or the number moved by as many as there are more. Not the whole file is compared, but the paragraph and the two
- * beside it: its own text and one beside it the same; or both beside it, in a file of as many paragraphs (its own words were changed).
+ * beside it: its own text and one beside it the same; or both beside it, in a file of as many paragraphs (its own words were changed). Neither: those near its old number (paragraphNear).
  * One of several alike side by side: alikeNow.
  */
 export async function paragraphNow(was: ParagraphBefore, count: number, textOf: (block: number) => Promise<string | undefined>): Promise<ParagraphNow | null> {
@@ -35,7 +35,17 @@ export async function paragraphNow(was: ParagraphBefore, count: number, textOf: 
     isOnly = alike !== best?.alike
     best = { block, text, alike }
   }
-  return isOnly && best ? { block: best.block, text: best.text } : null
+  if (best) return isOnly ? { block: best.block, text: best.text } : null
+  return await paragraphNear(was, count, textAt)
+}
+
+/** How far from its old number it is looked for. */
+const NEAR = 40
+/** It went up or down by another number than there are more (one put in above, one gone below): its own text with both beside it the same, once alone among those near its old number; null: not known. */
+async function paragraphNear(was: ParagraphBefore, count: number, textAt: (block: number) => Promise<string | null | undefined>): Promise<ParagraphNow | null> {
+  const from = Math.max(0, was.block - NEAR), texts = await Promise.all(Array.from({ length: Math.min(count, was.block + NEAR + 1) - from + 2 }, (_, i) => textAt(from - 1 + i)))
+  const found = texts.flatMap((text, i) => typeof text === 'string' && (text === was.typed || text === was.inFile) && texts[i - 1] === was.before && texts[i + 1] === was.after ? [{ block: from - 1 + i, text }] : [])
+  return found.length === 1 ? found[0]! : null
 }
 
 /**

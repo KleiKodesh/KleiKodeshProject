@@ -9,7 +9,7 @@ import { onWebviewEvent } from '@/webview-host/seforimDb'
 import { isFromWebsiteFrame } from '@/features/websites/websiteFrameSource'
 import { sendFastDocViewCommand } from '@/composables/fastDocViewCommands'
 import { useEventListener } from '@vueuse/core'
-import { explorerKey } from '@/features/file-explorer/explorerKeys'
+import { explorerKey } from '@/features/file-picker/explorerKeys'
 import { useAppNavigation } from '@/composables/useAppNavigation'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -402,12 +402,6 @@ export function useAppTitleBarShortcuts(options: {
   useEventListener(hostWindow, 'keydown',
     (e: KeyboardEvent) => {
       if (!shortcuts.capturing && (isTextEditingKey(e.target, shortcuts.idsFor(e)) || explorerKey(e))) return
-      // Under a modal dialog (the open-file dialog) the page and the tabs take no keys, as under Windows' own; nor does the browser.
-      if (!shortcuts.capturing && (e.target as Element | null)?.closest?.('[data-modal-dialog]')) {
-        const isBrowserKey = e.ctrlKey && !e.altKey && (/^(Key[FNPTU]|Digit[1-9]|Tab)$/.test(e.code))
-        if (isBrowserKey || shortcuts.which(e, PANE_IDS) || handleAppWide(e)) e.preventDefault()
-        return
-      }
       if (handlePageShortcut(e)) {
         e.preventDefault()
         return

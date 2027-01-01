@@ -132,6 +132,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         private async Task InstallAsync(CancellationToken cancellationToken)
         {
             string ours = SeforimLibraryDownloadLocations.DatabasePath;
+            OwnSeforimLibrary.ForgetMissingChoice();
             _progress.SetReplacedPath(SeforimDbPathResolver.Resolve().Path ?? "");
             // Ours can be on disk already while another library is in use (downloaded earlier, or the service stopped
             // just before the switch): only whole files get that name, and its daily update brings it up to date.
@@ -146,7 +147,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                     // Saving the choice restarts the service at once (the registry watcher): the apps hear of it first.
                     // Another library chosen meanwhile cancels this run, and then it stays the choice.
                     await Task.Delay(SwitchNotice, cancellationToken).ConfigureAwait(false);
-                    SeforimDbLibrarySwitcher.SwitchTo(ours, onCarryOverFailed: ex => CarryOverFailed?.Invoke(ex));
+                    SeforimDbLibrarySwitcher.SwitchTo(ours, onCarryOverFailed: ex => CarryOverFailed?.Invoke(ex), cancel: cancellationToken);
                 }
                 // After the switch: a stop before it leaves the request, and the next start finishes it.
                 SeforimLibraryDownloadPendingFlag.Clear();
@@ -190,6 +191,14 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                 try { _running.Cancel(); } catch (ObjectDisposedException) { }
                 return true;
             }
+        }
+
+        /// <summary>Our library was deleted: how its last download ended says nothing any more.</summary>
+        public void ForgetLastRun()
+        {
+            if (IsBusy) return;
+            _progress.SetReplacedPath("");
+            _progress.Phase(SeforimLibraryDownloadPhase.Idle);
         }
 
         // ── Update ──────────────────────────────────────────────────────────────────
