@@ -5,6 +5,7 @@ import { positionBeforeEmptyDrawnPart, domText } from '@/features/notebooks/note
 import type { Place } from './fastDocViewCaretState'
 import { ALL_PLACES, elementOfNode } from './fastDocViewEditorParts'
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
+import { paragraphBesideTable } from './fastDocViewNestedTableEdge'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
 /** What the other parts take of this one. */
@@ -12,6 +13,7 @@ export interface FastDocViewCaretOffMarkupFunctions {
   caretOutOfBodyMarkup: (at: Place) => Place | null
   caretOutOfLabel: (before?: boolean) => boolean
   caretBeforeMark: () => boolean
+  caretOffTableSide: () => boolean
 }
 
 export function useFastDocViewCaretOffMarkup({
@@ -92,5 +94,16 @@ export function useFastDocViewCaretOffMarkup({
     if (kindAt(rowBlock(row)) === 'paragraph' && isEmptySectionEnd(root)) placeCaret(paragraph, 0)
   }
 
-  return { caretBeforeMark, caretOutOfBodyMarkup, caretOffMarkup, caretOutOfLabel, caretOffSectionBreak }
+  /** A caret beside a table that stands in a cell (an arrow up or down, a click) goes into the paragraph it counts as being in. True when it was moved. */
+  function caretOffTableSide(): boolean {
+    const selection = hostWindow.getSelection(), anchor = selection?.anchorNode
+    if (!selection?.isCollapsed || anchor?.nodeType !== Node.ELEMENT_NODE || caretState.compositionStart || !host.value?.contains(anchor)) return false
+    const row = (anchor as Element).closest<HTMLElement>(BLOCK_ROW), root = row && rowTextRoot(row)
+    const paragraph = root && paragraphBesideTable(root, anchor, selection.anchorOffset)
+    if (!paragraph) return false
+    placeCaret(paragraph, 0)
+    return true
+  }
+
+  return { caretOffTableSide, caretBeforeMark, caretOutOfBodyMarkup, caretOffMarkup, caretOutOfLabel, caretOffSectionBreak }
 }
