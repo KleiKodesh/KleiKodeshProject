@@ -42,7 +42,3 @@ pub fn lines(english: bool) -> Vec<Line> {
     }
     out
 }
-
-pub fn any() -> bool {
-    !lines(false).is_empty()
-}

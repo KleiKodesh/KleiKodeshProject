@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::layout::Layout;
-use crate::system::registry::Hkcu;
+use crate::system::registry::{self, Hkcu};
 
 const KEY: &str = r"Software\VB and VBA Program Settings\KitveiHakodesh\Database";
 const VALUE: &str = "Path";
@@ -41,6 +41,64 @@ fn recorded_db(text: &str) -> Option<PathBuf> {
     folder.is_absolute().then(|| folder.join("seforim.db"))
 }
 
+/// Whose library it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    Otzaria,
+    Zayit,
+    Pardes,
+    /// The copy Kitvei Hakodesh downloaded.
+    Own,
+}
+
+/// The libraries on this computer, one of each program (Core's SeforimDbFoundLibraries).
+pub fn found(layout: &Layout) -> Vec<(Owner, String)> {
+    let roaming = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default();
+    let zayit = vec![roaming.join(r"io.github.kdroidfilter.seforimapp\databases\seforim.db")];
+    let places = [(Owner::Otzaria, otzaria_places()), (Owner::Zayit, zayit), (Owner::Pardes, pardes_places(&roaming)), (Owner::Own, vec![own_db(layout)])];
+    let first = |(owner, paths): (Owner, Vec<PathBuf>)| paths.into_iter().find(|p| p.is_file()).map(|p| (owner, p.display().to_string()));
+    places.into_iter().filter_map(first).collect()
+}
+
+/// Core's SeforimLibraryDownloadLocations.DatabasePath.
+fn own_db(layout: &Layout) -> PathBuf {
+    layout.file(r"books\seforim.db")
+}
+
+/// Pardes's own order (Core's PardesDbLocation): the environment variable, its saved Java preference, its default folder.
+fn pardes_places(roaming: &Path) -> Vec<PathBuf> {
+    let variable = std::env::var_os("SEFORIMAPP_DATABASE_PATH").map(PathBuf::from);
+    let preference = registry::hkcu_real_str(r"Software\JavaSoft\Prefs\io\github\efrul\pardes", "database_path").map(|raw| java_preference(&raw).into());
+    variable.into_iter().chain(preference).chain([roaming.join(r"io.github.efrul.pardes\databases\seforim.db")]).collect()
+}
+
+/// Undoes java.util.prefs.WindowsPreferences' escaping: "//" is a backslash, a backslash is "/", "/u" and 4 hex
+/// digits are that character, "/" and a letter are the upper-case letter.
+fn java_preference(raw: &str) -> String {
+    let chars: Vec<u16> = raw.encode_utf16().collect();
+    let (mut out, mut i) = (Vec::new(), 0);
+    let hex = |at: usize| chars.get(at..at + 4).and_then(|h| u16::from_str_radix(&String::from_utf16_lossy(h), 16).ok());
+    while i < chars.len() {
+        let next = chars.get(i + 1).copied();
+        let (unit, used) = match (char::from_u32(chars[i] as u32), next.and_then(|n| char::from_u32(n as u32))) {
+            (Some('\\'), _) => ('/' as u16, 1),
+            (Some('/'), Some('/')) => ('\\' as u16, 2),
+            (Some('/'), Some('u')) if hex(i + 2).is_some() => (hex(i + 2).unwrap_or_default(), 6),
+            (Some('/'), Some(letter)) => (letter as u16, 2),
+            _ => (chars[i], 1),
+        };
+        out.push(unit);
+        i += used;
+    }
+    String::from_utf16_lossy(&out)
+}
+
+/// The same file, by Windows' rules (letter case and the kind of slash do not count).
+pub fn same_path(a: &str, b: &str) -> bool {
+    let plain = |p: &str| p.trim().replace('/', r"\").to_lowercase();
+    plain(a) == plain(b)
+}
+
 fn saved(layout: &Layout) -> Option<String> {
     Hkcu::new(layout).get_str(KEY, VALUE).filter(|path| exists(path)).map(|path| path.trim().to_string())
 }
@@ -74,6 +132,13 @@ pub fn save(layout: &Layout, path: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_java_preference() {
+        assert_eq!(java_preference("/C:///Users///me///seforim.db"), r"C:\Users\me\seforim.db");
+        assert_eq!(java_preference("/D:///u05d0/u05d1///x"), r"D:\אב\x");
+        assert_eq!(java_preference("a/"), "a/");
+    }
 
     #[test]
     fn reads_the_folder_otzaria_recorded() {

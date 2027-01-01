@@ -22,7 +22,7 @@ fn icon(layout: &Layout) -> PathBuf {
     layout.install_dir.join(CALENDAR_DIR).join(ICON)
 }
 
-fn program(layout: &Layout) -> PathBuf {
+pub fn program(layout: &Layout) -> PathBuf {
     layout.install_dir.join(CALENDAR_DIR).join(CALENDAR_EXE)
 }
 
@@ -33,6 +33,10 @@ pub fn is_installed(layout: &Layout) -> bool {
 /// The program is there with its library (the payload brought them).
 pub fn has_program(layout: &Layout) -> bool {
     program(layout).exists() && layout.install_dir.join(CALENDAR_DLL).exists()
+}
+
+pub fn has_desktop_shortcut(layout: &Layout) -> bool {
+    layout.has_shortcut(&SHORTCUT_NAMES, true)
 }
 
 pub fn register(layout: &Layout, desktop_shortcut: bool, english: bool) -> std::io::Result<()> {
