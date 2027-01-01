@@ -1765,6 +1765,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         asksUnderWay: fastDocument.asksUnderWay(),
       }
     },
+    /** Resolves once the edits asked for by now are made, or have failed. */
+    editsSettled: () => props.editing?.settled() ?? Promise.resolve(),
     /** Saves the TOC's per-file state (search, expanded headings, scroll) as closing the panel does. */
     saveTocState,
     scrollToBlock: (index: number) => pagesView.value ? jumpInPages(index) : jumpInText(index),
