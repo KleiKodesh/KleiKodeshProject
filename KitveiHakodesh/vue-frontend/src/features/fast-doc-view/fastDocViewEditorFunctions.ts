@@ -90,7 +90,7 @@ export interface EditorFunctions extends FastDocViewCaretFormatFunctions, FastDo
   undoUnknown: () => void
   viaModel: { keysViaModel: number; refusedBecause: string }
   caretAway: () => void
-  isKeptOutOfWindow: (element: Element) => boolean
+  isKeptOutOfWindow: (element: Element, offset?: number) => boolean
   caretOutOfWindow: () => Place | null
   rangeNow: () => Range | null
   sentEdits: Set<SentEdit>

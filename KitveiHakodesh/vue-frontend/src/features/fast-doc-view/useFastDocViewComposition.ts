@@ -115,7 +115,7 @@ export function useFastDocViewComposition({
       // an end outside the text (a footer, the space between pages): composed where the caret was last, as a key is typed there
       if (!caretState.compositionStart.selected && caretState.lastCaret && !selectionPlaces()) {
         const element = elementShowing(caretState.lastCaret)
-        if (!element || isKeptOutOfWindow(element)) { composeInBox(); return }
+        if (!element || isKeptOutOfWindow(element, caretState.lastCaret.offset)) { composeInBox(); return }
         placeCaret(element, caretState.lastCaret.offset, caretState.lastCaret.places)
       }
     }

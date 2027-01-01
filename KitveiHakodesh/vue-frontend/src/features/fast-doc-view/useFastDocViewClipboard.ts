@@ -22,6 +22,7 @@
  * (edtwin.cxx MouseButtonUp: bNoParagraphFormats = HasSelection && IsSelOnePara && !IsSelFullPara). Ctrl+Shift+C / Ctrl+Shift+V
  * copy / apply the formatting without the brush, as Word.
  */
+import { elementOfNode, ROW_ELSEWHERE } from './fastDocViewEditorParts'
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -194,6 +195,8 @@ export function useFastDocViewClipboard(options: {
   function placeOptions(): boolean {
     const selection = hostWindow.getSelection()
     if (!selection || selection.rangeCount === 0 || !host.value?.contains(selection.anchorNode)) return false
+    // (in a row of a long table whose page is not drawn: no box)
+    if (elementOfNode(selection.anchorNode!)?.closest(ROW_ELSEWHERE)) { optionsAnchor.value = null; return true }
     const rect = selection.getRangeAt(0).getBoundingClientRect()
     if (rect.width === 0 && rect.height === 0 && rect.left === 0 && rect.top === 0) return false
     // the caret scrolled out of the text's view: the button hides until it is back

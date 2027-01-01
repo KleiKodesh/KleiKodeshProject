@@ -12,9 +12,9 @@ export interface FastDocViewFoundSelectionFunctions {
 }
 
 export function useFastDocViewFoundSelection({
-  host, hostWindow, caretState, blockElement, caretAway, selectionPlaces, placeOfEdge, caretPlace, selectionMade, selectPlaces, userMovedCaret, isSelectedBackward,
+  host, hostWindow, caretState, elementShowing, caretAway, selectionPlaces, placeOfEdge, caretPlace, selectionMade, selectPlaces, userMovedCaret, isSelectedBackward,
 }: Pick<EditorFunctions,
-  'host' | 'hostWindow' | 'caretState' | 'blockElement' | 'caretAway' | 'selectionPlaces' | 'placeOfEdge' | 'caretPlace' | 'selectionMade' | 'selectPlaces' |
+  'host' | 'hostWindow' | 'caretState' | 'elementShowing' | 'caretAway' | 'selectionPlaces' | 'placeOfEdge' | 'caretPlace' | 'selectionMade' | 'selectPlaces' |
   'userMovedCaret' | 'isSelectedBackward'>) {
   /** The selection is the drawing's now: the user's, or one a key that waited its turn made (no move after the keys behind it). */
   function selectionIsDrawn(): void {
@@ -46,7 +46,7 @@ export function useFastDocViewFoundSelection({
     if (!registry || !HighlightClass) { if (places) console.warn('[FastDocView] no CSS highlights: the find match is not drawn as a selection'); return }
     registry.delete(INACTIVE_SELECTION)
     if (!places) return
-    const startElement = blockElement(places[0].block), endElement = blockElement(places[1].block)
+    const startElement = elementShowing(places[0]), endElement = elementShowing(places[1])
     // cells: each by itself, not the text between them too
     const ofCells = startElement && startElement === endElement ? cellRanges(startElement, [places[0].offset, places[1].offset], !!places[0].isCell) : []
     if (ofCells.length) { registry.set(INACTIVE_SELECTION, new HighlightClass(...ofCells)); return }
@@ -70,6 +70,8 @@ export function useFastDocViewFoundSelection({
     landedSelection = places
     drawInactiveSelection(places)
   }
+  /** The held selection drawn where it stands now: its page was brought in since. */
+  const drawHeld = () => { if (landedSelection) drawInactiveSelection(landedSelection) }
   /**
    * The find bar takes the focus: the DOM selection goes with it, so the text's selection is kept and drawn inactive until the
    * text gets the focus back. Returns it (null: none in the text, or all of it is selected).
@@ -112,5 +114,5 @@ export function useFastDocViewFoundSelection({
     if (!selectPlaces(places[0], places[1])) console.warn('[FastDocView] the find match was not selected: its row is not drawn', places)
   })
 
-  return { selectionIsDrawn, landedSelection: () => landedSelection, isSelectionFound: () => isSelectionFound, landOnMatch, holdSelection, moveHeldCells, findSelection }
+  return { selectionIsDrawn, landedSelection: () => landedSelection, isSelectionFound: () => isSelectionFound, landOnMatch, drawHeld, holdSelection, moveHeldCells, findSelection }
 }

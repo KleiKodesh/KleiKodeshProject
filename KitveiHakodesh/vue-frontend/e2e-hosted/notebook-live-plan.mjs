@@ -64,6 +64,8 @@ const SCENARIOS = {
   'select-all': { rig: '--select-all', minutes: 8 },
   // a paragraph that holds only a picture: letters typed beside it, one after the other, stand in their order
   'beside-picture': { rig: '--beside-picture', minutes: 8 },
+  // a table over many pages: the caret, selections, copies, Find, the spelling marks, letters and moves over the pages' ends; also under merged cells
+  'long-table': { rig: '--long-table', minutes: 12 },
   // timing: Enter held for two seconds at the top of 50,000 paragraphs, one window and two
   'held-enter': { before: 'monaco-held-enter.mjs $monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', rig: '--held-enter --monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', minutes: 15 },
   // timing: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text (replace_cases: which)
