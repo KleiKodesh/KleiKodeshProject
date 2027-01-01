@@ -49,7 +49,7 @@ vi.mock('@/composables/useToast', () => ({ showToast }))
 
 import { useFastDocViewEditor } from '@/features/fast-doc-view/useFastDocViewEditor'
 import { FastDocViewPlaceChanged, FastDocViewTextChanged } from '@/features/fast-doc-view/fastDocViewEditing'
-import { isPutIn } from '@/features/fast-doc-view/fastDocViewReopened'
+import { isPutIn, paragraphNow } from '@/features/fast-doc-view/fastDocViewReopened'
 import { installTestClipboard } from '@/features/fast-doc-view/testClipboard'
 import { useNotebookDocument } from './useNotebookDocument'
 
@@ -241,6 +241,21 @@ describe('the file opened again with paragraphs more or fewer: what is put in go
     savedOutside()
     await t.notebook.edit(letter(1, 4, 'x')).catch(() => {})
     expect([['same', 'same', 'three', 'last'], ['samex', 'same', 'three', 'last']]).toContainEqual(service.texts)
+  })
+  it('three equal paragraphs side by side, as many paragraphs as before: only where those beyond them say which', async () => {
+    const was = { block: 2, typed: 'same', inFile: 'same', before: 'one', after: 'two', twins: [1, 1] as const, count: 5 }
+    const now = (texts: string[]) => paragraphNow(was, texts.length, async (block) => texts[block])
+    expect(await now(['one', 'same', 'same', 'same', 'two'])).toEqual({ block: 2, text: 'same' })
+    expect(await now(['new', 'one', 'same', 'same', 'same'])).toBeNull()
+    expect(await now(['same', 'same', 'same', 'two', 'last'])).toBeNull()
+    expect(await now(['new', 'one', 'same', 'same', 'same', 'two'])).toEqual({ block: 3, text: 'same' })
+    const t = await open('again three alike')
+    service.texts = ['same', 'same', 'same']
+    for (const block of [0, 1, 2]) await t.notebook.paragraphText(block)
+    service.newTexts = ['new', 'same', 'same']
+    savedOutside()
+    await expect(t.notebook.edit(letter(1, 4, 'x'))).rejects.toThrow(FastDocViewPlaceChanged)
+    expect(service.texts).toEqual(['new', 'same', 'same'])
   })
   it('another program wrote the same letter there: ours is one more', async () => {
     const t = await open('again same letter')

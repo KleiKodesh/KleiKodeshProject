@@ -2,8 +2,8 @@ import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { FastDocViewPlaceChanged } from './fastDocViewEditing'
 import { caretAfterTextChanges, movedAction, movedBlock, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeOf, textChangesBetween, thingPutBy, withTextChanges, type FastDocViewSplice } from './fastDocViewTextChange'
 
-/** A paragraph as a view had it when its file was opened again. `typed`: its text with the letters on their way; `inFile`: without them; the two beside it: null: there was none, undefined: not drawn. `count`: the paragraphs there were. */
-export interface ParagraphBefore { block: number; typed: string; inFile: string; before: string | null | undefined; after: string | null | undefined; count: number }
+/** A paragraph as a view had it when its file was opened again. `typed`: its text with the letters on their way; `inFile`: without them; the two beside it: null: there was none, undefined: not drawn. `twins`: as many right above it and right below it that say the same; `before` and `after` are those beyond them then. `count`: the paragraphs there were. */
+export interface ParagraphBefore { block: number; typed: string; inFile: string; before: string | null | undefined; after: string | null | undefined; twins?: readonly [number, number]; count: number }
 /** Where it is in the file opened again, and what it says there. */
 export interface ParagraphNow { block: number; text: string }
 /** By the number each had before; `now` null: not known where it is. Moved on with every edit made since (movedAgain); `isCut`: an Enter there, or a thing put in, was made since, or another view changed it. */
@@ -13,6 +13,7 @@ export type ParagraphsNow = ReadonlyMap<number, { readonly now: ParagraphNow | n
  * That paragraph in the file as it is now, of `count` paragraphs; null: not known. VS Code's edits of a file read again leave the lines that are the same at its start and at its end
  * (modelService.ts _computeEdits): a paragraph of those has its old number, or the number moved by as many as there are more. Not the whole file is compared, but the paragraph and the two
  * beside it: its own text and one beside it the same; or both beside it, in a file of as many paragraphs (its own words were changed).
+ One of several alike side by side only where what stands beyond them on both sides is the same.
  */
 export async function paragraphNow(was: ParagraphBefore, count: number, textOf: (block: number) => Promise<string | undefined>): Promise<ParagraphNow | null> {
   const textAt = async (block: number) => block < 0 || block >= count ? null : await textOf(block)
@@ -20,7 +21,14 @@ export async function paragraphNow(was: ParagraphBefore, count: number, textOf: 
   for (const block of new Set([was.block, was.block + count - was.count])) {
     const text = await textAt(block)
     if (typeof text !== 'string') continue
-    const beside = [[await textAt(block - 1), was.before], [await textAt(block + 1), was.after]].filter(([now, then]) => then !== undefined && now === then).length
+    const [above, below] = was.twins ?? [0, 0]
+    const isBeside = async (then: string | null | undefined, step: number, twins: number) => {
+      if (then === undefined) return false
+      for (let i = 1; i <= twins; i++) if (await textAt(block + i * step) !== text) return false
+      return await textAt(block + (twins + 1) * step) === then
+    }
+    const beside = Number(await isBeside(was.before, -1, above)) + Number(await isBeside(was.after, 1, below))
+    if (above + below > 0 && beside < 2) continue
     const isOwn = text === was.typed || text === was.inFile, alike = isOwn && beside > 0 ? 2 + beside : beside === 2 && count === was.count ? 1 : 0
     if (alike === 0 || alike < (best?.alike ?? 0)) continue
     isOnly = alike !== best?.alike
@@ -128,6 +136,7 @@ export async function placeNow(place: PlaceOfEdit, action: FastDocViewEditAction
   const found: number[] = []
   // one of two alike side by side: which, the paragraphs beside it tell, as those beside an empty one
   const isAlike = place.text === '' || place.beside.some(([, text]) => text === place.text)
+  if (place.beside.length > 0 && place.beside.every(([, text]) => text === place.text)) throw refused()      // (and where all those known are alike too, nothing does)
   for (const added of new Set([0, again.added])) {
     let isSame = true
     for (const [at, text] of [[place.block, place.text] as const, ...isAlike ? place.beside : []]) isSame &&= await reads(at + added, text)

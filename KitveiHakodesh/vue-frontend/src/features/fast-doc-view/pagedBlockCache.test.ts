@@ -71,7 +71,7 @@ describe('PagedBlockCache: splice', () => {
 })
 
 describe('kept heights', () => {
-  const height = (more: Partial<BlockHeight> = {}): BlockHeight => ({ key: 'a4', units: 640, isExact: true, keepsNext: false, turnsPage: false, ...more })
+  const height = (more: Partial<BlockHeight> = {}): BlockHeight => ({ key: 'a4', units: 640, isExact: true, isBeside: false, keepsNext: false, turnsPage: false, ...more })
   const measured = (count: number) => {
     const cache = new PagedBlockCache({ knownBlockCount: () => count } as unknown as PagedDocumentSource)
     for (let index = 0; index < count; index++) cache.store({ index, html: `block ${index}` })

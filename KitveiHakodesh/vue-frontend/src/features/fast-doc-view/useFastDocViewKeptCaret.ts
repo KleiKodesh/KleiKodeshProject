@@ -117,12 +117,27 @@ export function useFastDocViewKeptCaret({
     const typed = caretState.typing?.block === block ? caretState.typing.text : textKnownHere(block) ?? drawn(block)
     if (typed === undefined) return null
     const inFile = sentInFlight.textWithout(block) ?? (caretState.typing?.block === block ? caretState.typing.sentText : typed)
-    return { block, typed, inFile, before: block > 0 ? drawn(block - 1) : null, after: block + 1 < count() ? drawn(block + 1) : null, count: count() }
+    /** How many right beside it on that side say the same (in the rows drawn), and what the one beyond them says. */
+    const beside = (step: number): [number, string | null | undefined] => {
+      for (let twins = 0; ; twins++) {
+        const at = block + (twins + 1) * step, text = at < 0 || at >= count() ? null : drawn(at)
+        if (text !== inFile) return [twins, text]
+      }
+    }
+    const [above, before] = beside(-1), [below, after] = beside(1)
+    return { block, typed, inFile, before, after, ...(above + below > 0 && { twins: [above, below] as const }), count: count() }
   }
   /** The paragraphs of the caret, or of what was selected, in the file as it was before it was opened again last. */
   let before: readonly (ParagraphBefore | null)[] = []
-  /** `places`, read from the rows now: one in a row that shows the file as it was (`opens`) is looked for in its turn when it is in one of those paragraphs. */
+  /** That caret or selection while its paragraph is looked for: till then the browser's caret stands where the rows, drawn anew under it, have left it. */
+  let sought: { moves: number; ends: readonly Place[] } | null = null
+  /** `places`, read from the rows now: one in a row that shows the file as it was (`opens`) is looked for in its turn when it is in one of those paragraphs. One in a row drawn anew already is the caret's own, while that is looked for. */
   function asBefore(places: readonly Place[]): void {
+    const isLeftOver = !!sought && sought.moves === caretMoves() && places.length === 2 && places.every((place) => place.opens === undefined && !place.isLost && !place.inModel)
+    if (isLeftOver) {
+      for (const [end, place] of places.entries()) Object.assign(place, sought!.ends[end], { isLost: before[end] ? 'unlessSame' : true, was: before[end] ?? undefined, shown: before[end]?.typed })
+      return
+    }
     for (const place of places) {
       const was = place.opens === undefined ? null : before.find((one) => one?.block === place.block)
       if (was) Object.assign(place, { opens: undefined, isLost: 'unlessSame', was })
@@ -139,6 +154,7 @@ export function useFastDocViewKeptCaret({
     // What waits is numbered as the file was: in the caret's paragraph it goes where that is now (`isAhead`: looked for in its turn, settleLost); where any other is nobody knows, and what is to be done there is refused
     const opensBefore = opensNow()
     before = were
+    const seeks = sought = { moves, ends }
     void opened.then((found) => {
       if (opensNow() === opensBefore) return
       const places = new Set([...[...waiting].flatMap((one) => [...one.places ?? []]), caretState.modelCaret, caretState.lastCaret, caretState.typedCaret])
@@ -171,7 +187,7 @@ export function useFastDocViewKeptCaret({
       }
       const [start, end] = now as [Place, Place]
       return samePlace(start, end) ? { ...end, isKept: true } : isBackward ? { ...start, from: end, isKept: true } : { ...end, from: start, isKept: true }
-    }, true, { places: null, keepsDropped: true })
+    }, true, { places: null, keepsDropped: true }, undefined, undefined, undefined, { over: () => { if (sought === seeks) sought = null } })
     return isAhead ? [] : were.filter((was) => was !== null)
   }
 
