@@ -1,0 +1,139 @@
+/* The installer's windows in Windows 11's Fluent style, in Kitvei Hakodesh's colours.
+   Shapes, sizes and states: WinUI (microsoft-ui-xaml, dev/CommonStyles, TextBlock, CheckBox, Button).
+   Colours: the app's "default-light" / "default-dark" (KitveiHakodesh/vue-frontend/src/theme/themes.json). */
+
+@scope (.fluent) {
+:scope {
+  --card: #ffffff; --bg: #f8f8f8; --border: #e5e5e5; --text: #1f1f1f; --muted: #5a5a5a;
+  --accent: #7333ff; --on-accent: #ffffff; --hover: rgba(0, 0, 0, .06); --active: rgba(0, 0, 0, .09);
+  /* WinUI, where the app has no colour of its own: scrollbars and the line of a progress bar. */
+  --strong: rgba(0, 0, 0, .45);
+  width: 640px; border-radius: 8px; overflow: hidden; background: var(--bg); color: var(--text);
+  box-shadow: 0 0 0 1px #0003, 0 16px 40px #0005;
+  font: 14px 'Segoe UI Variable Text', 'Segoe UI', Tahoma, Arial, sans-serif; text-align: start; user-select: none; cursor: default;
+}
+:scope.dark {
+  --card: #2d2d2d; --bg: #1e1e1e; --border: #3b3b3b; --text: #ffffff; --muted: #a6a6a6;
+  --accent: #a57bff; --on-accent: #000000; --hover: rgba(255, 255, 255, .08); --active: rgba(255, 255, 255, .12);
+  --strong: rgba(255, 255, 255, .545);
+}
+:scope * { box-sizing: border-box; }
+:scope [data-act]:focus { outline: none; }
+:scope .button:focus-visible, :scope .check:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; border-radius: 4px; }
+
+/* The title bar is one surface with the window. */
+.titlebar { display: flex; align-items: center; height: 32px; font-size: 12px; }
+.titlebar img { width: 16px; height: 16px; margin: 0 16px; }
+.titlebar .name { flex: 1; }
+.titlebar i { width: 46px; height: 32px; line-height: 32px; text-align: center; font: 10px/32px 'Segoe Fluent Icons', 'Segoe MDL2 Assets'; }
+.titlebar i:not(.off):hover { background: var(--hover); }
+.titlebar i:last-child:hover { background: #c42b1c; color: #fff; }
+.titlebar i.off { opacity: .36; }
+
+/* ── Building blocks ── */
+.client { position: relative; display: flex; flex-direction: column; width: 640px; height: 460px; overflow: hidden; border-top: 1px solid var(--border); background: var(--card); }
+.v { display: flex; flex-direction: column; }
+.h { display: flex; flex-direction: row; }
+.v > *, .h > * { flex-shrink: 0; }
+.h > .fill, .v > .fill { flex: 1 1 0; min-width: 0; }
+
+/* WinUI's type scale: 12/16, 14/20, 18/24, 20/28. */
+.t { line-height: round(nearest, 1.4em, 4px); white-space: nowrap; unicode-bidi: plaintext; }
+:scope:dir(ltr) .t { text-align: left; }
+:scope:dir(rtl) .t { text-align: right; }
+.t.wrap { white-space: pre-wrap; overflow-wrap: break-word; }
+.muted { color: var(--muted); }
+.semi { font-weight: 600; }
+
+.button {
+  display: flex; align-items: center; justify-content: center; height: 32px; min-width: 96px; padding: 0 11px; white-space: nowrap;
+  border: 1px solid var(--border); border-radius: 4px; background: var(--card); color: var(--text);
+  font: inherit; transition: background-color .083s;
+}
+.button:hover { background-image: linear-gradient(var(--hover), var(--hover)); }
+.button:active { background-image: linear-gradient(var(--active), var(--active)); color: var(--muted); }
+.button.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.button.primary:hover { background: color-mix(in srgb, var(--accent) 90%, var(--bg)); }
+.button.primary:active { background: color-mix(in srgb, var(--accent) 80%, var(--bg)); }
+.button.off, .button.off.primary { pointer-events: none; color: color-mix(in srgb, var(--text) 36%, transparent); background: var(--hover); border-color: var(--border); }
+
+.check { width: 20px; height: 20px; }
+/* A pale box, and only the tick in the accent colour. */
+.check > span { display: block; width: 20px; height: 20px; border: 1px solid color-mix(in srgb, var(--text) 25%, transparent); border-radius: 6px; background-color: var(--card); transition: background-color .083s; }
+.check.on > span, .check.some > span { border: 0; background-color: color-mix(in srgb, var(--accent) 16%, var(--card)); }
+.check.on > span { padding: 4px; }
+.choice:hover .check.on > span, .choice:hover .check.some > span, .site:hover .check.on > span { background-color: color-mix(in srgb, var(--accent) 24%, var(--card)); }
+.check svg { display: block; width: 12px; height: 12px; stroke: var(--accent); }
+.check.off { opacity: .4; pointer-events: none; }
+.check:not(.on) svg { display: none; }
+
+.icon { position: relative; display: block; }
+.icon > img { display: block; width: 100%; height: 100%; }
+/* The add-in's badge: half the logo's size, a little outside its corner. */
+.icon .badge {
+  position: absolute; width: 50%; height: 50%; left: 58%; top: 58%; display: grid; place-items: center;
+  background: #fff; border: 1px solid #d0d0d0; border-radius: 50%; color: #185abd;
+}
+.icon .badge svg { width: 66%; height: 66%; }
+
+.title { gap: 2px; }
+.title .t:first-child { font-family: 'Segoe UI Variable Display', 'Segoe UI', sans-serif; font-size: 20px; font-weight: 600; }
+
+/* The email, language and theme, at the start of the bottom row. */
+.email { gap: 6px; margin-inline-end: 4px; align-items: center; font-size: 12px; color: var(--muted); }
+.email [data-act]:hover { color: var(--accent); }
+.chip { height: 20px; padding: 0 8px; line-height: 20px; font-size: 12px; border-radius: 4px; background: var(--accent); color: var(--on-accent); }
+.bar-button { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 4px; font-size: 12px; color: var(--muted); }
+.bar-button:hover { background: var(--hover); }
+.bar-button:active { background: var(--active); }
+.bar-button svg { width: 16px; height: 16px; }
+
+/* A page: what it says (it scrolls when there is more than fits), then the strip of buttons, always in place. */
+.page { flex: 1 1 0; min-height: 0; }
+.body { flex: 1 1 0; min-height: 0; padding: 16px 24px; gap: 12px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--strong) transparent; }
+.buttons { height: 64px; padding: 0 24px; gap: 8px; align-items: center; border-top: 1px solid var(--border); }
+
+/* ── First window ── */
+/* A white page, and a list of soft grey blocks without outlines. */
+.choices { gap: 8px; }
+.choice { background-color: var(--bg); border-radius: 8px; gap: 12px; align-items: center; min-height: 70px; padding: 7px 16px; transition: background-color .083s; }
+.choice .t + .t { font-size: 13px; }
+.choice:not(.off, .info):hover { background-image: linear-gradient(var(--hover), var(--hover)); }
+.choice:not(.off, .info):active { background-image: linear-gradient(var(--active), var(--active)); }
+.choice.off .icon { opacity: .4; }
+.choice.off .semi { color: var(--muted); }
+
+/* ── Library ── */
+/* Five cards fit when they are a little lower. */
+.choices:has(> :nth-child(5)) { gap: 6px; }
+.choices:has(> :nth-child(5)) .choice { min-height: 58px; }
+.choice.info { gap: 0; align-items: stretch; justify-content: center; }
+.press:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+.link { color: var(--accent); font-size: 13px; }
+.link:hover { text-decoration: underline; }
+.track { position: relative; height: 3px; margin: 8px 0; }
+.track::before { content: ''; position: absolute; inset: 1px 0; border-radius: .5px; background: var(--strong); }
+.track b { position: relative; display: block; height: 3px; border-radius: 1.5px; background: var(--accent); transition: width .167s; }
+.note { gap: 16px; padding: 4px 2px; }
+.note .t { font-size: 13px; }
+
+/* ── Allowed sites ── */
+/* Some of them: WinUI's third state, a dash. */
+.check.some > span { background-image: linear-gradient(var(--accent), var(--accent)); background-size: 10px 2px; background-position: center; background-repeat: no-repeat; }
+.chevron { width: 8px; height: 8px; margin: 0 6px; border: solid var(--muted); border-width: 1px 0 0 1px; transform: rotate(-45deg); }
+:scope:dir(ltr) .chevron { transform: rotate(135deg); }
+.choice.all { min-height: 44px; }
+.listing .body { overflow: hidden; }
+.view {
+  flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--strong) transparent;
+  border-radius: 8px; background: var(--bg);
+}
+.sites { display: grid; grid-template-columns: 1fr 1fr; align-content: start; padding: 4px; }
+.notes { padding: 12px 16px; }
+.notes .kind { font-size: 18px; margin-bottom: 4px; }
+.notes .kind:not(:first-child) { margin-top: 16px; }
+.notes .muted + .semi:not(.kind) { margin-top: 8px; }
+.site { align-items: center; gap: 12px; height: 32px; min-width: 0; padding: 0 11px; border-radius: 4px; }
+.site:hover { background: var(--hover); }
+.elide { overflow: hidden; text-overflow: ellipsis; }
+}
