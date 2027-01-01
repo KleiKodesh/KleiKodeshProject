@@ -503,7 +503,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
     session, fastDocument, caretState, kindAt, count, blockElement, opensOf, noteRefused, deselect, isNothing, placeInFile, textAt, textOfCaretBlock, viewSent, movingInputs,
     placeCaretWhenDrawn, waiting, replay, caretPlace, selectionMade, sendTyping, forgetKept, placesNow, caretMoves, leftAt, leaveAt, movesPressed,
     selectionRests: (...all) => selectionRests(...all), isClosing: (...all) => isClosing(...all), whenCaretsLetGo: (...all) => whenCaretsLetGo(...all),
-    forgetDropped: (...all) => forgetDropped(...all), settleChanges: (...all) => settleChanges(...all), readBesideLater: (...all) => readBesideLater(...all), asBefore,
+    forgetDropped: (...all) => forgetDropped(...all), settleChanges: (...all) => settleChanges(...all), readBesideLater: (...all) => readBesideLater(...all), asBefore, noCaret,
   })
   const {
     wordAtCaret, composedEdits, wordEnded, putComposed, putWord, savedWordAfter, settleWord, endedUnknown,

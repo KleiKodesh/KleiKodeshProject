@@ -47,7 +47,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
   let refuses = false
   const others: (() => void)[] = []
   let spliced: (first: number, oldLast: number, newLast: number, own: boolean) => void = () => {}, whole: (own: boolean) => void = () => {}
-  let opensAgain: NonNullable<FastDocViewEditorHooks['opensAgain']> = () => []
+  let opensAgain: NonNullable<FastDocViewEditorHooks['opensAgain']> = () => ({ asked: [], count: 0 })
   const session = {
     filePath: 'x.docx',
     edit: vi.fn(async (action: Record<string, unknown>, _drawn?: unknown, _madeBy?: unknown, atTurn?: () => Record<string, unknown> | null, beforeEdit?: FastDocViewBeforeEdit) => {
@@ -98,7 +98,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
   /** The file opened again as `now` (another program wrote it): its rows drawn from it before the editor goes on. */
   const openAgain = async (now: string[]) => {
     let told!: (now: ParagraphsNow) => void
-    const asked = opensAgain(new Promise((resolve) => { told = resolve }))
+    const { asked } = opensAgain(new Promise((resolve) => { told = resolve }))
     const paragraphs = await Promise.all(asked.map(async (was) => [was.block, await paragraphNow(was, now.length, async (block) => now[block])] as const))
     html.splice(0, html.length, ...now.map((text) => `<p>${text}</p>`))
     texts.splice(0, texts.length, ...now)
@@ -789,8 +789,8 @@ describe('the file opened again (another program wrote it, the service was start
     ['one below', [...WAS, 'new'], 'thr|ee words'], ['one gone above', WAS.slice(1), 'thr|ee words'], ['its own words changed', ['one', 'two', 'my three words', 'four', 'five'], 'my thr|ee words'],
     ['its paragraph gone', ['one', 'two', 'four', 'five'], null], ['its paragraph gone, the next one like the one before that', ['one', 'two', 'four', 'four', 'five'], null, ['one', 'two', 'three words', 'four', 'four', 'five']], ['paragraphs above and below', ['new', ...WAS, 'new'], null], ['another file altogether', ['a', 'b', 'c', 'd', 'e'], null],
   ])('%s', async (_, now, caret, was = WAS) => expect(await after(now, was as string[])).toBe(caret))
-  it('one of many alike, one more put in among them: which it was is not known', async () => {
-    expect(await after(['same', 'same', 'same', 'same', 'same', 'same'], ['same', 'same', 'same', 'same', 'same'])).toBeNull()
+  it('one of many alike, one more put in among them: by what is the same from the start (modelService.ts _computeEdits: the common start goes first)', async () => {
+    expect(await after(['same', 'same', 'same', 'same', 'same', 'same'], ['same', 'same', 'same', 'same', 'same'])).toBe('sam|e')
   })
 })
 

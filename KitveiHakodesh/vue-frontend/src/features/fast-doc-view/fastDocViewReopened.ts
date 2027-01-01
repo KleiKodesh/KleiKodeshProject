@@ -2,8 +2,12 @@ import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { FastDocViewPlaceChanged } from './fastDocViewEditing'
 import { caretAfterTextChanges, movedAction, movedBlock, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeOf, textChangesBetween, thingPutBy, withTextChanges, type FastDocViewSplice } from './fastDocViewTextChange'
 
-/** A paragraph as a view had it when its file was opened again. `typed`: its text with the letters on their way; `inFile`: without them; the two beside it: null: there was none, undefined: not drawn. `twins`: as many right above it and right below it that say the same; `before` and `after` are those beyond them then. `count`: the paragraphs there were. */
-export interface ParagraphBefore { block: number; typed: string; inFile: string; before: string | null | undefined; after: string | null | undefined; twins?: readonly [number, number]; count: number }
+/** The paragraphs a view had drawn when its file was opened again, side by side, by number: what each said, with the letters on their way and without them. */
+export type DrawnBefore = ReadonlyMap<number, readonly string[]>
+/** A paragraph as a view had it when its file was opened again. `typed`: its text with the letters on their way; `inFile`: without them; the two beside it: null: there was none, undefined: not drawn. `drawn`: it and those around it. `count`: the paragraphs there were. */
+export interface ParagraphBefore { block: number; typed: string; inFile: string; before: string | null | undefined; after: string | null | undefined; drawn?: DrawnBefore; count: number }
+/** What a view answers when its file is about to be opened again: the paragraphs it asks for, and those drawn as the file has them, of `count` (none: not known by the file's numbers). */
+export interface ViewBefore { asked: ParagraphBefore[]; drawn?: DrawnBefore; count: number }
 /** Where it is in the file opened again, and what it says there. */
 export interface ParagraphNow { block: number; text: string }
 /** By the number each had before; `now` null: not known where it is. Moved on with every edit made since (movedAgain); `isCut`: an Enter there, or a thing put in, was made since, or another view changed it. */
@@ -13,28 +17,63 @@ export type ParagraphsNow = ReadonlyMap<number, { readonly now: ParagraphNow | n
  * That paragraph in the file as it is now, of `count` paragraphs; null: not known. VS Code's edits of a file read again leave the lines that are the same at its start and at its end
  * (modelService.ts _computeEdits): a paragraph of those has its old number, or the number moved by as many as there are more. Not the whole file is compared, but the paragraph and the two
  * beside it: its own text and one beside it the same; or both beside it, in a file of as many paragraphs (its own words were changed).
- One of several alike side by side only where what stands beyond them on both sides is the same.
+ * One of several alike side by side: alikeNow.
  */
 export async function paragraphNow(was: ParagraphBefore, count: number, textOf: (block: number) => Promise<string | undefined>): Promise<ParagraphNow | null> {
   const textAt = async (block: number) => block < 0 || block >= count ? null : await textOf(block)
+  if (was.before === was.inFile || was.after === was.inFile) {
+    const block = await alikeNow(was.drawn ?? new Map(), was.block, was.count, count, textAt), text = block === null ? null : await textAt(block)
+    return block === null || typeof text !== 'string' ? null : { block, text }
+  }
   let best: ParagraphNow & { alike: number } | null = null, isOnly = true
   for (const block of new Set([was.block, was.block + count - was.count])) {
     const text = await textAt(block)
     if (typeof text !== 'string') continue
-    const [above, below] = was.twins ?? [0, 0]
-    const isBeside = async (then: string | null | undefined, step: number, twins: number) => {
-      if (then === undefined) return false
-      for (let i = 1; i <= twins; i++) if (await textAt(block + i * step) !== text) return false
-      return await textAt(block + (twins + 1) * step) === then
-    }
-    const beside = Number(await isBeside(was.before, -1, above)) + Number(await isBeside(was.after, 1, below))
-    if (above + below > 0 && beside < 2) continue
+    const beside = [[await textAt(block - 1), was.before], [await textAt(block + 1), was.after]].filter(([now, then]) => then !== undefined && now === then).length
     const isOwn = text === was.typed || text === was.inFile, alike = isOwn && beside > 0 ? 2 + beside : beside === 2 && count === was.count ? 1 : 0
     if (alike === 0 || alike < (best?.alike ?? 0)) continue
     isOnly = alike !== best?.alike
     best = { block, text, alike }
   }
   return isOnly && best ? { block: best.block, text: best.text } : null
+}
+
+/**
+ * Where paragraph `block` is that says the same as one beside it: its own number when all drawn from the first one up to it read as they did, else the one moved by as many as there are more when all from it on do
+ * (modelService.ts _computeEdits: _commonPrefix goes first, _commonSuffix of what is left); null: neither, or nothing but paragraphs alike was compared and the file goes on beyond them.
+ */
+async function alikeNow(drawn: DrawnBefore, block: number, countBefore: number, count: number, textAt: (block: number) => Promise<string | null | undefined>): Promise<number | null> {
+  const own = drawn.get(block)
+  if (!own) return null
+  const isSame = async (step: number, added: number) => {
+    let tells = false
+    for (let at = block; ; at += step) {
+      const was = drawn.get(at)
+      if (!was) return tells || at < 0 || at >= countBefore
+      const now = await textAt(at + added)
+      if (typeof now !== 'string' || !was.includes(now)) return false
+      tells ||= !was.some((text) => own.includes(text))
+    }
+  }
+  if (await isSame(-1, 0)) return block
+  return await isSame(1, count - countBefore) ? block + count - countBefore : null
+}
+/** The paragraphs of `drawn` that say the same as one beside them, each where it is now (throughEdit takes them on). All are read at once, and only where there are such. */
+export async function alikeParagraphs({ drawn, count: countBefore }: ViewBefore, count: number, textOf: (block: number) => Promise<string | undefined>): Promise<KnownParagraph[]> {
+  const isAlike = (block: number) => [block - 1, block + 1].some((at) => drawn!.get(at)?.at(-1) === drawn!.get(block)!.at(-1))
+  const alike = [...drawn?.keys() ?? []].filter(isAlike)
+  if (alike.length === 0) return []
+  const reads = new Map<number, Promise<string | undefined>>()
+  const textAt = async (block: number) => {
+    if (block < 0 || block >= count) return null
+    if (!reads.has(block)) reads.set(block, textOf(block))
+    return await reads.get(block)
+  }
+  for (const block of drawn!.keys()) for (const added of [0, count - countBefore]) void textAt(block + added)
+  return await Promise.all(alike.map(async (block) => {
+    const now = await alikeNow(drawn!, block, countBefore, count, textAt)
+    return { was: block, ours: drawn!.get(block)!.at(-1)!, now, file: now === null ? '' : (await textAt(now))! }
+  }))
 }
 
 /** The edit puts something in at a place and takes nothing out: a letter, an Enter, lines pasted at the caret, a note, a table. */
@@ -78,7 +117,7 @@ export function moveWaiting(waiting: Iterable<WaitingEdit>, madeIn: object, spli
 }
 
 /** A paragraph a view stood in as the file was opened again: its number (`was`) and text (`ours`) in the file as it was, and where it is and what it says in the file as it is, all with the edits made since. `now` null: not known where. */
-interface KnownParagraph { was: number; ours: string; now: number | null; file: string }
+export interface KnownParagraph { was: number; ours: string; now: number | null; file: string }
 /**
  * The file was opened again, the one before being the `from`th opening: the paragraphs the view asked for (`paragraphs`: as it was told of them, `known`: for what it has still on its way), and how many more there are than before.
  * `isSameFile`: no other program wrote it (the service was started anew: its journal holds the edits it had taken).
