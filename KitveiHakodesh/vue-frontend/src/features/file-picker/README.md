@@ -2,6 +2,21 @@
 
 The app's own open-file dialog, in place of Windows' (in dev only until the user says otherwise; releases keep the Windows dialog).
 
+**FilePicker.vue** only puts the parts together and says where the focus goes. New code goes into the part whose job it is, or into a new one.
+
+| Job | File |
+|---|---|
+| what the list shows, and what is chosen in it | `usePickerItems.ts` |
+| opening: clicks, the address, a typed name | `useFileOpening.ts` |
+| commands: cut, paste, delete, undo, rename, new folder, drop | `useFileCommands.ts` |
+| what the menus hold | `useFileMenus.ts` |
+| the keys | `usePickerKeys.ts` |
+| the file name and the names offered | `useFileNameField.ts`, drawn by `FilePickerNameField.vue` |
+| dialog's place and size, the tree's width | `usePickerFrame.ts`, `FilePickerTitleRow.vue`, `FilePickerEdges.vue` |
+| dialog to page and back | `usePlaceSwitch.ts` |
+| rows of the window, which only draw | `FilePickerCommandLine.vue`, `FilePickerBottomBar.vue`, `FilePickerSearchField.vue`, `FilePickerSearchScope.vue` |
+| the frame of every field | `FilePickerField.vue` |
+
 **useFilePicker.ts** - the folder, what is in it, back / forward / up, and the start at the saved folder or its nearest parent. A late answer for a folder already left is dropped. A change in the folder (Core `ExplorerFolderWatch`) comes as the names that changed and only those are put into the list (`apply`); the folder is read whole when they are not known. The last folder is kept for the next time (`settingsStore.filePickerLastPath`).
 
 **explorerPaths.ts** - Windows paths: steps, the folder above, a typed path. `''` is This PC.
