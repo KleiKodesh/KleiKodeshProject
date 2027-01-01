@@ -716,10 +716,18 @@ export function domPositionBeside(root: Element, offset: number, places: number)
 export function domPosition(root: Node, offset: number): DomPosition | null {
   let left = offset
   let target: DomPosition | null = null
+  // behind hidden letters that end at the place, when nothing seen begins there
+  let behindHidden: DomPosition | null = null
   walk(root, (node, locked) => {
     if (isOwnTextNode(node)) {
       const length = (node as Text).data.length
-      if (left <= length) { target = { node, offset: left }; return true }
+      if (left <= length) {
+        // at the edge of hidden letters the caret is on the side that is seen, or what is typed there would not be
+        const hidden = length > 0 && (left === 0 || left === length) ? hiddenRunOf(root, node) : null
+        if (!hidden) { target = { node, offset: left }; return true }
+        if (left < length) { target = behindHidden ?? { node: hidden.parentNode!, offset: indexOf(hidden) }; return true }
+        behindHidden = { node: hidden.parentNode!, offset: indexOf(hidden) + 1 }
+      }
       left -= length
     } else {
       const length = ownLength(node, locked)
@@ -736,7 +744,14 @@ export function domPosition(root: Node, offset: number): DomPosition | null {
     left--
     return false
   })
-  return target as DomPosition | null
+  return target ?? behindHidden as DomPosition | null
+}
+/** The outermost hidden run `node` is in, inside `root`. */
+function hiddenRunOf(root: Node, node: Node): Element | null {
+  let hidden: Element | null = null
+  for (let one = node.parentElement?.closest(HIDDEN_RUN); one && one !== root && root.contains(one); one = one.parentElement?.closest(HIDDEN_RUN)) hidden = one
+  // (a paragraph hidden whole is no run: nothing beside it in its line is seen)
+  return hidden?.matches(PARAGRAPHS) ? null : hidden
 }
 
 /** `emptyParagraph`: the place is in a table cell's paragraph with no text (placeCaret makes the text node to type in). */
