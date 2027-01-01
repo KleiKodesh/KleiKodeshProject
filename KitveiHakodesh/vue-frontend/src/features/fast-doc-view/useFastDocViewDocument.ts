@@ -14,6 +14,7 @@ import {
   type FastDocViewSummary,
 } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewReplacedRange, FastDocViewTextChanges } from './fastDocViewTextChange'
+import { spliceOfReread, type RereadSplice } from './fastDocViewReread'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import { isNoReach, movedPairs, movedReach, splicedAfter, type Splice } from './fastDocViewEditReach'
 import { isSameDrawing } from './fastDocViewFormatDrawing'
@@ -35,6 +36,8 @@ export const FAST_DOC_VIEW_MAX_BLOCKS_PER_REQUEST = 100
 export const FAST_DOC_VIEW_READ_AHEAD_BLOCKS = 100
 /** After an edit the blocks beyond the window are read once no other came for this long (viewportSemanticTokens.ts: `_tokenizeViewport`, 100 ms and up). */
 const READ_AHEAD_AFTER_EDIT_MS = 100
+/** How many rows on each side of the reader tell what was put in or taken out when a file is read again (whatWasPutIn). */
+const REREAD_ROWS = 40
 /** Index-building step on a first open: the most blocks one fastDocViewScan call may index.
  * The service also stops each call after a few ms, so a block fetch never waits long behind it. */
 export const FAST_DOC_VIEW_INDEX_BLOCKS_PER_SCAN = 5000
@@ -73,6 +76,8 @@ export interface FastDocViewDocumentOptions {
   recoverCopy?: (documentId: string) => Promise<void>
   /** The last block the reader sees or needs: a file opened again is shown once it is known that far. */
   readerBlock?: () => number
+  /** The Pages view is shown: a file read again is shown once its whole index is there (the pages are laid out by it; till then they stay as they were). */
+  needsWholeIndex?: () => boolean
   /** Editing mode: a block the editor holds (typing drawn and not sent yet) keeps its drawing when fetched again. */
   isBlockHeld?: (index: number) => boolean
   /** The window the view is in (its timers run on that window's clock). */
@@ -227,6 +232,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   let copiesShown = 0
   /** Counts the documents opened or reopened; a save the view follows (a new id for the same blocks) is not one: what is drawn stays. */
   const openedTimes = ref(0)
+  /** Counts the documents opened anew: what is drawn goes only then. A file read again, or saved, is the same one: its drawing stays and changes in place. */
+  const documentsOpened = ref(0)
   let followedId: string | undefined
   watch(() => summary.value?.documentId, (id) => { if (id !== followedId) openedTimes.value++ }, { flush: 'sync' })
   let reopening: Promise<void> | null = null
@@ -294,6 +301,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       if (generation !== openGeneration) return
       // the handle's summary, which these scans feed: a save by another holder meanwhile (a new id) is followed too
       if (!await scanTo(acquired, openOptions.reachIndex ?? 0, generation, (id) => { scannedId = id })) return
+      documentsOpened.value++
       showCopy(acquired, acquired.summary, generation)
       acquired = null
     } catch (caught) {
@@ -301,7 +309,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       // attach to it again); open it again, once
       if (acquired && isFastDocViewSourceChangedError(caught) && (scannedId == null || acquired.documentId === scannedId)) {
         // editing mode: the owner brings its copy back (the retry below attaches to it); else this view retires it
-        if (options.recoverCopy) await options.recoverCopy(acquired.documentId).catch(logged('useFastDocViewDocument: recoverCopy'))
+        const recoverCopy = options.recoverCopy ?? acquired.bringsBack
+        if (recoverCopy) await recoverCopy(acquired.documentId).catch(logged('useFastDocViewDocument: recoverCopy'))
         else acquired.retire()
       }
       void acquired?.release().catch(logged('useFastDocViewDocument: api.close'))
@@ -341,13 +350,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       held.onReplaced((saved) => followSavedCopy(held, saved)),
       held.onContentChanged((change) => followContentChange(held, change)),
       // after the retiring holder's own open began (it opens right after retiring): this view attaches to that copy
-      held.onRetired((isByEditor) => { void Promise.resolve().then(async () => {
+      held.onRetired(() => { void Promise.resolve().then(async () => {
         if (copy !== held) return
-        // a view that only reads found it: the one who edits it is asked, and this view follows when that one leaves it (VS Code: one model for all the views of a file)
-        if (!isByEditor && options.recoverCopy) {
-          await options.recoverCopy(held.documentId).catch(logged('useFastDocViewDocument: recoverCopy'))
-          return
-        }
         await reopenOrShowFailure(reopenCopy)
         // not opened again: the edits drawn here went with the copy, nothing waits for them
         if (copy === held) allDrawsSettled()
@@ -661,6 +665,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (countBefore !== blockCount.value) summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     cache.markStaleWhere(() => true)      // walks the cache (bounded), not the document
     refetchVersion.value++
+    if (reopening) return      // (the file is being read again: the pages are told once it is there, with what was put in or taken out)
     // the count unchanged: only read again (the Pages view lays out a page when it is shown); else renumbered from 0
     if (countBefore === blockCount.value) blocksChanged(0, countBefore - 1, countBefore - 1, { refetchOnly: true })
     else blocksChanged(0, countBefore - 1, blockCount.value - 1)
@@ -874,13 +879,33 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * copy's owner brings it back (recoverCopy) and this view follows the copy it then holds.
    */
   function reopen(): Promise<void> {
-    const recoverCopy = options.recoverCopy
+    const recoverCopy = options.recoverCopy ?? copy?.bringsBack
     const documentId = summary.value?.documentId
     if (!recoverCopy || !documentId) return reopenCopy()
     return (async () => {
       await recoverCopy(documentId)
       if (reopening) await reopening
     })()
+  }
+
+  /** What `opened`, the file read again, has more or less than the blocks drawn: told by the rows near the reader, against the same numbers there (spliceOfReread). Counted when asked: the view may draw an edit meanwhile. */
+  async function whatWasPutIn(opened: SharedOpenHandle): Promise<() => RereadSplice | null> {
+    const rows = () => {
+      const near = new Map<number, string>(), reader = Math.min(options.readerBlock?.() ?? 0, blockCount.value - 1)
+      for (const step of [-1, 1]) for (let at = step < 0 ? reader : reader + 1; Math.abs(at - reader) <= REREAD_ROWS; at += step) {
+        const block = cache.get(at)
+        if (!block) break
+        near.set(at, block.html)
+      }
+      return near
+    }
+    const { blockCount: count, documentId } = opened.summary, added = count - blockCount.value, now = new Map<number, string>()
+    const numbers = [...rows().keys()]
+    if (added !== 0 && numbers.length > 0) await Promise.all([0, added].map(async (by) => {
+      const first = Math.max(0, Math.min(...numbers) + by), end = Math.min(count, Math.max(...numbers) + by + 1)
+      if (end > first) for (const { index, html } of (await api.blocks(documentId, first, end - first)).blocks) now.set(index, html)
+    })).catch(logged('useFastDocViewDocument: the rows of a file read again'))      // (not known: all of it is another)
+    return () => spliceOfReread(rows(), (block) => now.get(block), blockCount.value, count)
   }
 
   /** Opens the file again (attaching to the copy another holder opened meanwhile), once for all waiters. */
@@ -896,20 +921,27 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         const opened = await openInService(path)
         let isKnown = false
         try {
-          isKnown = generation === openGeneration && await scanTo(opened, options.readerBlock?.() ?? 0, generation)
+          isKnown = generation === openGeneration && await scanTo(opened, options.needsWholeIndex?.() ? Infinity : options.readerBlock?.() ?? 0, generation)
         } finally {
           if (!isKnown) void opened.release().catch(logged('useFastDocViewDocument: api.close'))
         }
         if (!isKnown) return
+        const spliceNow = await whatWasPutIn(opened)
+        if (generation !== openGeneration) { void opened.release().catch(logged('useFastDocViewDocument: api.close')); return }
         if (copy === stale) {
           stopFollowingCopy?.()
           stopFollowingCopy = null
           copy = null
           void stale?.release().catch(logged('useFastDocViewDocument: api.close'))
         }
+        // what stays moves with what was put in or taken out (another number, the same drawing), and everything is read again in place
+        const splice = spliceNow()
+        if (splice) cache.splice(splice.first, splice.oldLast, splice.newLast)
         showCopy(opened, opened.summary, generation)
         clearReadError()
         contentVersion.value++
+        if (splice) blocksChanged(splice.first, splice.oldLast, splice.newLast)
+        blocksChanged(0, blockCount.value - 1, blockCount.value - 1, { refetchOnly: true })
       } finally {
         reopening = null
       }
@@ -1459,6 +1491,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   return {
     summary,
     openedTimes,
+    documentsOpened,
     blockCount,
     isIndexComplete,
     indexBuildFailed,

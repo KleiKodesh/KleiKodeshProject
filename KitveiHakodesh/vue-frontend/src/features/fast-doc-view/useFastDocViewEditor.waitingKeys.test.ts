@@ -425,7 +425,8 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
     const event = Object.assign(new InputEvent('beforeinput', { inputType: type, data, bubbles: true, cancelable: true }), { getTargetRanges: () => [] })      // (jsdom has none)
     if (!host.dispatchEvent(event)) { if (typed) typedAhead.push(typed); return }
     // the browser types it
-    const { startContainer, startOffset, endOffset, collapsed } = getSelection()!.getRangeAt(0), node = startContainer as Text
+    const { startContainer, startOffset, endOffset, collapsed } = getSelection()!.getRangeAt(0)
+    const node = startContainer instanceof Text ? startContainer : startContainer.appendChild(document.createTextNode(''))      // (an empty paragraph: Chromium makes its text node as it types)
     const letters = rowLetters.get(node.parentElement!.closest('[data-index]')!)!
     if (!typed && type !== 'deleteContentBackward') throw new Error(`the browser's ${type}`)
     const from = typed || !collapsed ? startOffset : startOffset - 1

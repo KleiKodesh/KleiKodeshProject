@@ -33,12 +33,12 @@ export interface FastDocViewInputQueueFunctions {
 export function useFastDocViewInputQueue({
   session, fastDocument, caretState, kindAt, count, blockElement, opensOf, noteRefused, deselect, isNothing, placeInFile, textAt, textOfCaretBlock, viewSent, movingInputs,
   placeCaretWhenDrawn, waiting, replay, caretPlace, selectionMade, sendTyping, forgetKept, placesNow, caretMoves, leftAt, leaveAt, movesPressed, selectionRests, isClosing,
-  whenCaretsLetGo, forgetDropped, settleChanges, readBesideLater, asBefore,
+  whenCaretsLetGo, forgetDropped, settleChanges, readBesideLater, asBefore, placeLost, reopenedAt,
 }: Pick<EditorFunctions,
   'session' | 'fastDocument' | 'caretState' | 'kindAt' | 'count' | 'blockElement' | 'opensOf' | 'noteRefused' | 'deselect' | 'isNothing' | 'placeInFile' | 'textAt' |
   'textOfCaretBlock' | 'viewSent' | 'movingInputs' | 'placeCaretWhenDrawn' | 'waiting' | 'replay' | 'caretPlace' | 'selectionMade' | 'sendTyping' | 'forgetKept' |
   'placesNow' | 'caretMoves' | 'leftAt' | 'leaveAt' | 'movesPressed' | 'selectionRests' | 'isClosing' | 'whenCaretsLetGo' | 'forgetDropped' | 'settleChanges' |
-  'readBesideLater' | 'asBefore'>) {
+  'readBesideLater' | 'asBefore' | 'placeLost' | 'reopenedAt'>) {
   /** session.opens when the queued work running now was asked for (null: none runs). */
   let workOpens: number | null = null
   let pendingInputs = 0
@@ -92,7 +92,7 @@ export function useFastDocViewInputQueue({
     editsDone = new Promise<void>((resolve) => { workEnded = () => { workOpens = null; resolve() } })
     const inTurn = async () => {
       if (!keepsTyping) caretState.modelTypedTo = null
-      const now: RunningInput = running = { moves, isUndo: made.isUndo, changes: [], texts: new Map(), opens: at.places?.[0]?.opens }
+      const now: RunningInput = running = { moves, isUndo: made.isUndo, changes: [], texts: new Map(), opens: made.isUndo ? undefined : at.places?.[0]?.opens }
       refusedOver = null
       try {
         const caret = await workNow(now)
@@ -280,6 +280,7 @@ export function useFastDocViewInputQueue({
         noteRefused()
         if (caretMoves() === moves) deselect()      // else the user chose another place since
       }
+      if (error instanceof RefusedAsChanged && !kept && moves <= reopenedAt()) placeLost(moves)
       tellFailed(error)
     }
   }

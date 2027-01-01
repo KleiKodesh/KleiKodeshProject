@@ -7,10 +7,12 @@
  * image keeps its width / height, so the row does not jump; the block re-renders once it is.
  *
  * Sources are kept per open document in a bounded map (oldest out first); object URLs are
- * revoked when they leave it, when the document changes and when the page goes away.
+ * revoked when they leave it and when the page goes away. The same file under a new id (saved, read again): each
+ * picture keeps the source it had until the new one can be drawn.
  */
 import { onScopeDispose, shallowRef, watch } from 'vue'
 import type { FastDocViewApi } from '@/webview-host/fastDocViewApi'
+import { pictureReady } from './fastDocViewPictureReady'
 
 /** The attribute the library writes (WordPictureHtml.PictureIdAttribute). */
 export const FAST_DOC_VIEW_PICTURE_ATTRIBUTE = 'data-word-picture'
@@ -48,6 +50,8 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
   /** pictureId -> its load under way */
   const pending = new Map<string, Promise<void>>()
   const failed = new Set<string>()
+  /** pictureId -> its source in the document's id before this one (the page shows one file), shown till the new one is ready. */
+  const outdated = new Map<string, string>()
   let sourcesDocumentId: string | undefined
   let missingReportedFor: string | undefined
 
@@ -55,8 +59,14 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
     if (source.startsWith('blob:')) URL.revokeObjectURL(source)
   }
 
-  function clear() {
-    for (const source of sources.value.values()) revoke(source)
+  function dropOutdated(pictureId: string) {
+    const source = outdated.get(pictureId)
+    if (source === undefined) return
+    outdated.delete(pictureId)
+    revoke(source)
+  }
+  function startOver() {
+    for (const [pictureId, source] of sources.value) { dropOutdated(pictureId); outdated.set(pictureId, source) }
     sources.value = new Map()
     pending.clear()
     failed.clear()
@@ -65,9 +75,9 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
   watch(documentId, (id) => {
     if (id === sourcesDocumentId) return
     sourcesDocumentId = id
-    clear()
+    startOver()
   }, { immediate: true })
-  onScopeDispose(clear)
+  onScopeDispose(() => { startOver(); for (const pictureId of [...outdated.keys()]) dropOutdated(pictureId) })
 
   function load(id: string, pictureId: string): Promise<void> {
     // registered before the read starts (a synchronous failure must not leave a settled entry behind), removed only by
@@ -82,10 +92,11 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
   async function loadSource(id: string, pictureId: string) {
     try {
       const source = await api.pictureSource(id, pictureId)
+      if (source && outdated.has(pictureId)) await pictureReady(source)
       if (documentId() !== id) { if (source) revoke(source); return }
       // no such picture (or the document closed meanwhile): the sized empty box stays, silently
       if (!source) {
-        failed.add(pictureId)
+        fail(pictureId)
         if (missingReportedFor !== id) { missingReportedFor = id; onMissing?.(id) }
         return
       }
@@ -97,13 +108,20 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
         revoke(oldest)
       }
       sources.value = next
+      dropOutdated(pictureId)
     } catch (error) {
       // a picture the service cannot give (gone, a format it does not serve) keeps its empty box
       // (the service call already printed its failure; one line per document, not per picture)
       if (documentId() !== id) return
       if (failed.size === 0) console.warn(`[fast-doc-view] picture ${pictureId}`, error)
-      failed.add(pictureId)
+      fail(pictureId)
     }
+  }
+  function fail(pictureId: string) {
+    failed.add(pictureId)
+    if (!outdated.has(pictureId)) return
+    dropOutdated(pictureId)
+    sources.value = new Map(sources.value)      // (drawn again, without it)
   }
 
   /** The block (or note) HTML with a `src` on every picture whose source is known; the others are requested. */
@@ -114,10 +132,9 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
     const known = sources.value
     return html.replace(PICTURE_ATTRIBUTE_PATTERN, (attribute, encoded: string) => {
       const pictureId = decodeAttribute(encoded)
-      const source = known.get(pictureId)
-      if (source) return `${attribute} src="${encodeAttribute(source)}"`
-      if (!pending.has(pictureId) && !failed.has(pictureId)) void load(id, pictureId)
-      return attribute
+      if (!known.has(pictureId) && !pending.has(pictureId) && !failed.has(pictureId)) void load(id, pictureId)
+      const source = known.get(pictureId) ?? outdated.get(pictureId)
+      return source ? `${attribute} src="${encodeAttribute(source)}"` : attribute
     })
   }
 

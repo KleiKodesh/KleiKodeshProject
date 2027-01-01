@@ -49,7 +49,7 @@ vi.mock('@/composables/useToast', () => ({ showToast }))
 
 import { useFastDocViewEditor } from '@/features/fast-doc-view/useFastDocViewEditor'
 import { FastDocViewPlaceChanged, FastDocViewTextChanged } from '@/features/fast-doc-view/fastDocViewEditing'
-import { isPutIn } from '@/features/fast-doc-view/fastDocViewReopened'
+import { isPutIn, paragraphNow } from '@/features/fast-doc-view/fastDocViewReopened'
 import { installTestClipboard } from '@/features/fast-doc-view/testClipboard'
 import { useNotebookDocument } from './useNotebookDocument'
 
@@ -118,7 +118,7 @@ describe('the file opened again with paragraphs more or fewer: what is put in go
   const standsIn = (t: Awaited<ReturnType<typeof open>>, block: number, typed: string, inFile: string, before: string | null, after: string | null) => {
     const told: unknown[] = []
     t.notebook.attachDrawer({ shapeOf: (action) => ({ before: service.texts.length, last: 'block' in action ? action.block : block }), beforeRedraw: () => {}, redrawn: () => {}, flush: async () => {},
-      opensAgain: (opened) => { void opened.then((now) => told.push([...now].map(([block, { now }]) => [block, now]))); return [{ block, typed, inFile, before, after, count: 3 }] } })
+      opensAgain: (opened) => { void opened.then((now) => told.push([...now].map(([block, { now }]) => [block, now]))); return { asked: [{ block, typed, inFile, before, after, count: 3 }], count: 3 } } })
     return told
   }
   it.each([
@@ -242,43 +242,32 @@ describe('the file opened again with paragraphs more or fewer: what is put in go
     await t.notebook.edit(letter(1, 4, 'x')).catch(() => {})
     expect([['same', 'same', 'three', 'last'], ['samex', 'same', 'three', 'last']]).toContainEqual(service.texts)
   })
-  /** The service ended with the edit out, and was started again: its journal brings the unsaved edits back, `texts` with them. */
-  const startedAnew = (texts: string[]) => { service.hasEdits = service.restarted = true; service.newTexts = texts; savedOutside() }
-  it.each([['had it already', 'twxo'], ['had not', 'two']])('the service ended before its answer to a letter, which it %s: the letter is there once, and the next one behind it', async (_, then) => {
-    const t = await open(`anew ${then}`)
-    standsIn(t, 1, 'twxyo', 'two', 'one', 'three')
-    startedAnew(['one', then, 'three'])
-    await Promise.all([t.notebook.edit(letter(1, 2, 'x'), { text: 'twxo' }), t.notebook.edit(letter(1, 3, 'y'), { text: 'twxyo' })])
-    expect(service.texts).toEqual(['one', 'twxyo', 'three'])
+  it('equal paragraphs side by side: by what is the same from the start, and to the end, as far as it was drawn', async () => {
+    const at = async (was: string[], block: number, now: string[], drawnFrom = 0, drawnTo = was.length) => (await paragraphNow({ block, typed: was[block]!, inFile: was[block]!, before: was[block - 1] ?? null, after: was[block + 1] ?? null,
+      drawn: new Map(was.slice(drawnFrom, drawnTo).map((text, i) => [i + drawnFrom, [text, text]])), count: was.length }, now.length, async (block) => now[block]))?.block ?? null
+    const was = ['one', 'same', 'same', 'same', 'two']
+    for (const block of [1, 2, 3]) {
+      expect(await at(was, block, ['new', ...was])).toBe(block + 1)
+      expect(await at(was, block, was.slice(1))).toBe(block - 1)
+      expect(await at(was, block, [...was, 'new'])).toBe(block)
+      expect(await at(was, block, was)).toBe(block)
+      expect(await at(was, block, ['new', ...was.slice(0, -1)])).toBeNull()      // (moved by one, the count the same)
+      expect(await at(was, block, [...was.slice(1), 'last'])).toBeNull()
+      expect(await at(was, block, ['new', ...was], 1, 4)).toBeNull()      // (only they were drawn)
+      expect(await at(was, block, ['new', ...was], 1, 5)).toBe(block + 1)
+    }
+    // one more among them: those before it stay (_commonPrefix goes first)
+    expect(await at(was, 2, ['one', 'same', 'same', 'same', 'same', 'two'])).toBe(2)
+    expect(await at(['', '', 'x', '', ''], 4, ['new', '', '', 'x', '', ''])).toBe(5)
   })
-  it.each([['had made it', ['one', 't', 'wo', 'three']], ['had not', ['one', 'two', 'three']]])('the service ended before its answer to an Enter, which it %s: it is made once, and the letter goes behind it', async (_, then) => {
-    const t = await open(`anew Enter ${then.length}`)
-    standsIn(t, 1, 'two', 'two', 'one', 'three')
-    startedAnew(then)
-    t.notebook.drawLocally(1, 1, 2, [[1, 't'], [2, 'wo']])
-    await Promise.all([t.notebook.edit({ action: 'split', block: 1, offset: 1 }, {}), t.notebook.edit(letter(2, 1, 'x'), { text: 'wxo' })])
-    expect(service.texts).toEqual(['one', 't', 'wxo', 'three'])
-  })
-  it('the same in another paragraph than the caret\'s, and for an Enter', async () => {
-    const t = await open('anew elsewhere')
-    startedAnew(['oxne', 'two', 'three'])
-    await t.notebook.edit(letter(0, 1, 'x'), { text: 'oxne' })
-    expect(service.texts).toEqual(['oxne', 'two', 'three'])
-    startedAnew(['o', 'xne', 'two', 'three'])
-    t.notebook.drawLocally(0, 1, 2, [[0, 'o'], [1, 'xne']])
-    await t.notebook.edit({ action: 'split', block: 0, offset: 1 }, {})
-    expect(service.texts).toEqual(['o', 'xne', 'two', 'three'])
-    expect(service.edits).toEqual([])
-  })
-  it('a paragraph that reads neither as before the letter nor as with it, a note: whether it is there is not known, it is not made again and told', async () => {
-    const t = await open('anew unsure')
-    standsIn(t, 1, 'twxo', 'two', 'one', 'three')
-    startedAnew(['one', 'twxxo', 'three'])
-    await expect(t.notebook.edit(letter(1, 2, 'x'), { text: 'twxo' })).rejects.toThrow(FastDocViewPlaceChanged)
-    await t.notebook.paragraphText(2)
-    startedAnew(['one', 'twxxo', 'three'])
-    await expect(t.notebook.edit({ action: 'insertNote', block: 2, offset: 1 })).rejects.toThrow(FastDocViewPlaceChanged)
-    expect(service.edits).toEqual([])
+  it('equal paragraphs, and only the text beside them known to the owner: not made', async () => {
+    const t = await open('again three alike')
+    service.texts = ['same', 'same', 'same']
+    for (const block of [0, 1, 2]) await t.notebook.paragraphText(block)
+    service.newTexts = ['new', 'same', 'same']
+    savedOutside()
+    await expect(t.notebook.edit(letter(1, 4, 'x'))).rejects.toThrow(FastDocViewPlaceChanged)
+    expect(service.texts).toEqual(['new', 'same', 'same'])
   })
   it('another program wrote the same letter there: ours is one more', async () => {
     const t = await open('again same letter')

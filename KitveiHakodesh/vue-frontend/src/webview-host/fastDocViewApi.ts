@@ -307,6 +307,9 @@ export function isFastDocViewSourceChangedError(error: unknown): boolean {
   return message.includes(FAST_DOC_VIEW_SOURCE_CHANGED)
 }
 
+/** That error for an id the service does not know: it was started again (WordWindowedDocumentSet.Use), the file may be as it was. */
+export const isFastDocViewNotOpenError = (error: unknown) => (error instanceof Error ? error.message : String(error)).includes(`${FAST_DOC_VIEW_SOURCE_CHANGED}: the document is not open`)
+
 /**
  * The service's error text when the library could not open the file:
  * "FastDocViewOpenFailed:<code>: detail" (Core FastDocViewOpenFailedException). The page shows

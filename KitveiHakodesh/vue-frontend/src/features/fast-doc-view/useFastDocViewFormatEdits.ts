@@ -28,12 +28,15 @@ export function useFastDocViewFormatEdits({
   session, fastDocument, host, hostWindow, caretState, kindAt, blockElement, opensNow, opensOfPlaces, isWholeDocument, opensOf, isOfThisFile, placeInFile, placeToFormat,
   isDrawnAsFetched, formatRefusal, rangeOf, viewSent, pendingInputs, replay, editHere, follow, commandRange, placesNow, modelRangeFor, caretMoves, leftPlaces, run,
   rangeInTurn, inTurn, isBlockHeld, drawingsOf, untilDrawn, putSelectionBack, keepSelected, focusBackSoon, reselect, caretFormatVersion, setCaretFormat,
-  caretFormatHere,
+  caretFormatHere, movesPressed,
 }: Pick<EditorFunctions,
   'session' | 'fastDocument' | 'host' | 'hostWindow' | 'caretState' | 'kindAt' | 'blockElement' | 'opensNow' | 'opensOfPlaces' | 'isWholeDocument' | 'opensOf' |
   'isOfThisFile' | 'placeInFile' | 'placeToFormat' | 'isDrawnAsFetched' | 'formatRefusal' | 'rangeOf' | 'viewSent' | 'pendingInputs' | 'replay' | 'editHere' | 'follow' |
   'commandRange' | 'placesNow' | 'modelRangeFor' | 'caretMoves' | 'leftPlaces' | 'run' | 'rangeInTurn' | 'inTurn' | 'isBlockHeld' | 'drawingsOf' |
-  'untilDrawn' | 'putSelectionBack' | 'keepSelected' | 'focusBackSoon' | 'reselect' | 'caretFormatVersion' | 'setCaretFormat' | 'caretFormatHere'>) {
+  'untilDrawn' | 'putSelectionBack' | 'keepSelected' | 'focusBackSoon' | 'reselect' | 'caretFormatVersion' | 'setCaretFormat' | 'caretFormatHere' | 'movesPressed'>) {
+  /** userActs when the key being made was pressed; none when it waited and the user has moved the caret since: what it acts on is not selected again over that (the next letter would take its place). */
+  const actsAtKey = () => movesPressed() === caretMoves() ? caretState.userActs : null
+
   /** What the formatting bar acts on, taken before its control takes the focus: the selection, else the caret. */
   function captureFormatTarget(keepsDrawing = true): CapturedSelection | null {
     const left = leftPlaces()
@@ -153,7 +156,7 @@ export function useFastDocViewFormatEdits({
     if (!drawn?.length) return null
     fastDocument.drawFormatLocally(drawn)
     // the rows are written in this turn's flush, before the frame: what was selected in them goes with their old nodes
-    const acts = caretState.userActs
+    const acts = actsAtKey()
     void nextTick(() => putSelectionBack(target, range, acts))
     const format: DrawnFormat = { blocks: drawn.map(([block, html]) => ({ block, html })) }
     formatsAhead.add(format)
@@ -215,7 +218,7 @@ export function useFastDocViewFormatEdits({
       return
     }
     focusBackSoon(target)
-    const acts = caretState.userActs, viewAtKey = viewSent()
+    const acts = actsAtKey(), viewAtKey = viewSent()
     const places = target.places && commandRange(target.places)
     const opens = target.opens ?? opensNow()
     inTurn(() => {
