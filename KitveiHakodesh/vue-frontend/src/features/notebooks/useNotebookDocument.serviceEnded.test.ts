@@ -58,7 +58,7 @@ describe('the service ended with an edit unanswered, and was started again', () 
   const open = async () => {
     setActivePinia(createPinia())
     Object.assign(service, { id: service.id + 1, texts: ['one', 'two', 'three'], saved: ['one', 'two', 'three'], journal: [], place: '', version: 0, ends: null, sent: [], stamp: 'file' })
-    const filePath = `ended-${++count}.docx`, notebook = useNotebookDocument(), redrawn = vi.fn(), opensAgain = vi.fn(() => [])
+    const filePath = `ended-${++count}.docx`, notebook = useNotebookDocument(), redrawn = vi.fn(), opensAgain = vi.fn(() => ({ asked: [], count: 3 }))
     notebook.attachDrawer({ shapeOf: (action) => ({ before: service.texts.length, last: 'endBlock' in action ? action.endBlock : 'block' in action ? action.block : -1 }), beforeRedraw: () => {}, redrawn, opensAgain, flush: async () => {} })
     await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath })
     const reader = await acquireSharedOpen(fastDocViewApi, filePath, 'reader'), replaced = vi.fn(), changed = vi.fn()

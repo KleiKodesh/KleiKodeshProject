@@ -2,7 +2,7 @@
 import type { WaitingRange, RunningInput } from './fastDocViewEditorParts'
 import type { Place, Edge } from './fastDocViewCaretState'
 import { isLostRange, placeOnly, inOrder, isBefore, isSavedWord, whereItIs } from './fastDocViewPlaces'
-import { RefusedAsChanged, FastDocViewTextChanged, FastDocViewPlaceOutsideParagraph } from './fastDocViewEditing'
+import { RefusedAsChanged, FastDocViewPlaceChanged, FastDocViewTextChanged, FastDocViewPlaceOutsideParagraph } from './fastDocViewEditing'
 import { domText, CELL_MARK } from '@/features/notebooks/notebookDomText'
 import { nextTick } from 'vue'
 import { editTrail } from './editTrail'
@@ -33,12 +33,12 @@ export interface FastDocViewInputQueueFunctions {
 export function useFastDocViewInputQueue({
   session, fastDocument, caretState, kindAt, count, blockElement, opensOf, noteRefused, deselect, isNothing, placeInFile, textAt, textOfCaretBlock, viewSent, movingInputs,
   placeCaretWhenDrawn, waiting, replay, caretPlace, selectionMade, sendTyping, forgetKept, placesNow, caretMoves, leftAt, leaveAt, movesPressed, selectionRests, isClosing,
-  whenCaretsLetGo, forgetDropped, settleChanges, readBesideLater, asBefore,
+  whenCaretsLetGo, forgetDropped, settleChanges, readBesideLater, asBefore, noCaret,
 }: Pick<EditorFunctions,
   'session' | 'fastDocument' | 'caretState' | 'kindAt' | 'count' | 'blockElement' | 'opensOf' | 'noteRefused' | 'deselect' | 'isNothing' | 'placeInFile' | 'textAt' |
   'textOfCaretBlock' | 'viewSent' | 'movingInputs' | 'placeCaretWhenDrawn' | 'waiting' | 'replay' | 'caretPlace' | 'selectionMade' | 'sendTyping' | 'forgetKept' |
   'placesNow' | 'caretMoves' | 'leftAt' | 'leaveAt' | 'movesPressed' | 'selectionRests' | 'isClosing' | 'whenCaretsLetGo' | 'forgetDropped' | 'settleChanges' |
-  'readBesideLater' | 'asBefore'>) {
+  'readBesideLater' | 'asBefore' | 'noCaret'>) {
   /** session.opens when the queued work running now was asked for (null: none runs). */
   let workOpens: number | null = null
   let pendingInputs = 0
@@ -279,6 +279,8 @@ export function useFastDocViewInputQueue({
       if (error instanceof FastDocViewTextChanged) {
         noteRefused()
         if (caretMoves() === moves) deselect()      // else the user chose another place since
+        // (where the caret is in the file opened again is not known: what is pressed behind it is refused too, never made where the drawing still shows a caret)
+        if (error instanceof FastDocViewPlaceChanged && caretMoves() === moves) noCaret()
       }
       tellFailed(error)
     }

@@ -28,7 +28,7 @@ import type { PagedEditReach } from '@fast-doc-view-paged'
 import { useDebounceFn } from '@vueuse/core'
 import { acquireSharedOpen, type FastDocViewCellsMoved, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { reachOf } from '@/features/fast-doc-view/fastDocViewEditReach'
-import { isPutIn, moveWaiting, paragraphNow, placeNow, spliceOf, throughEdit, type OpenedAgain, type ParagraphBefore, type ParagraphsNow, type PlaceOfEdit, type WaitingEdit } from '@/features/fast-doc-view/fastDocViewReopened'
+import { alikeParagraphs, isPutIn, moveWaiting, paragraphNow, placeNow, spliceOf, throughEdit, type OpenedAgain, type ParagraphsNow, type PlaceOfEdit, type ViewBefore, type WaitingEdit } from '@/features/fast-doc-view/fastDocViewReopened'
 import { FastDocViewEditSkipped, FastDocViewPlaceChanged, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, FastDocViewDrawnEditTakenBack, type FastDocViewBeforeEdit } from '@/features/fast-doc-view/fastDocViewEditing'
 import { madeAs, replacedBy, stepChangeOf, textChangeOf, thingPutBy, type FastDocViewReplacedRange, type FastDocViewSplice, type FastDocViewTextChanges } from '@/features/fast-doc-view/fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTiming, editTrail } from '@/features/fast-doc-view/editTrail'
@@ -98,7 +98,7 @@ interface NotebookView {
   blocks: Ref<NotebookBlock[]>
   /** Sends typing the view drew and did not send yet, so a redraw does not wipe it. */
   beforeRedraw: () => void
-  opensAgain?: (opened: Promise<ParagraphsNow>) => ParagraphBefore[]
+  opensAgain?: (opened: Promise<ParagraphsNow>) => ViewBefore
   /** The file was opened again: where what the view's edits go into is now (placeNow). */
   again?: OpenedAgain
   /** Everything typed sent, also what waits its turn in the view's editor. */
@@ -553,7 +553,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const asked = [...views].map((view) => {
       let tell!: (now: ParagraphsNow) => void
       const told = new Promise<ParagraphsNow>((resolve) => { tell = resolve })
-      return { view, tell, paragraphs: view.opensAgain?.(told) ?? [] }
+      return { view, tell, before: view.opensAgain?.(told) ?? { asked: [], count: countBefore } }
     })
     let isOpen = false
     try {
@@ -562,13 +562,14 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     } finally {
       const id = summary.value?.documentId, count = copy?.summary.blockCount ?? 0
       const textOf = (block: number) => fastDocViewParagraphText(id!, block).catch(() => fastDocViewParagraphText(id!, block, true)).catch(() => undefined)      // (one with a field in it: refused for typing)
-      for (const { view, tell, paragraphs } of asked) {
+      for (const { view, tell, before } of asked) {
         const found: OpenedAgain['paragraphs'] = new Map(), known: OpenedAgain['known'] = []
-        for (const was of paragraphs) if (!found.has(was.block)) {
+        for (const was of before.asked) if (!found.has(was.block)) {
           const now = isOpen ? await paragraphNow(was, count, textOf) : null
           found.set(was.block, { now })
           known.push({ was: was.block, ours: was.inFile, now: now && now.block, file: now?.text ?? '' })
         }
+        if (isOpen) for (const one of await alikeParagraphs(before, count, textOf)) if (!found.has(one.was)) known.push(one)
         view.again = { from, paragraphs: found, known, added: count - countBefore }
         tell(found)
       }

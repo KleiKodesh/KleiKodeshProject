@@ -141,13 +141,17 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
     return `${Object.keys(HALVES).length * 3} times`
   }, 170_000)
 
+  /** From here on a file opens after `__slowOpen` ms. */
+  const slowOpens = () => page.evaluate(() => {
+    if (window.__slowOpen !== undefined) return
+    window.__slowOpen = 0
+    const real = window.fetch, asks = (body) => { try { return new TextDecoder('latin1').decode(body).includes('fastDocViewOpen') } catch { return false } }
+    window.fetch = async (input, init) => { if (window.__slowOpen && asks(init?.body)) await new Promise((go) => setTimeout(go, window.__slowOpen)); return real(input, init) }
+  })
   // the caret goes to other paragraphs by the keys before the page has read the file again: what is typed there is in the paragraph it was typed in, or in none and told
   const GONE = [['Q ArrowUp ArrowUp Home ArrowRight Enter ArrowDown Home R', { beta: ['b', 'eta'], 'gama one': ['Rgama one'], 'delta two': ['delQta two'] }], ['Q ArrowUp Home ArrowRight Enter R', { 'gama one': ['g', 'Rama one'], 'delta two': ['delQta two'] }]]
   await check('file changed: a paragraph above, arrows to other paragraphs, an Enter and letters there: each in its own, or in none and told', async () => {
-    await page.evaluate(() => {
-      const real = window.fetch, asks = (body) => { try { return new TextDecoder('latin1').decode(body).includes('fastDocViewOpen') } catch { return false } }
-      window.fetch = async (input, init) => { if (window.__slowOpen && asks(init?.body)) await new Promise((go) => setTimeout(go, window.__slowOpen)); return real(input, init) }
-    })
+    await slowOpens()
     const wrong = [], now = ['new', ...WAS]
     let refused = 0
     for (const [keys, changed] of GONE) for (const slow of [0, 700]) for (const gap of [0, 20, 60]) {
@@ -194,6 +198,51 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
     if (wrong.length) throw new Error(`${wrong.length} of 12 wrong:\n      ${wrong.join('\n      ')}`)
     return `12 times, ${refused} with something refused and told`
   }, 170_000)
+
+  // arrows into paragraphs alike side by side, or blank: one put in above them, or the first taken out, moves them all, so which is which is known (VS Code: what is the same up to the file's end keeps its cursors, modelService.ts _computeEdits)
+  const ALIKE = { 'two alike': ['same', 'same'], 'two blank': ['', ''], 'three blank': ['', '', ''] }
+  for (const [name, alike] of Object.entries(ALIKE)) await check(`file changed: a paragraph put in above or the first one gone, arrows into ${name} side by side: the letters in the one they were typed in`, async () => {
+    await slowOpens()
+    const wrong = [], was = ['alfa', 'beta', 'gama one', 'delta two', ...alike, 'zeta']
+    const made = (keys) => {
+      const lines = [...was]
+      let at = AT, offset = 3
+      for (const key of keys) {
+        if (key === 'Home') offset = 0
+        else if (key === 'ArrowDown' || key === 'ArrowUp') offset = Math.min(offset, lines[at += key === 'ArrowDown' ? 1 : -1].length)
+        else { lines[at] = lines[at].slice(0, offset) + key + lines[at].slice(offset); offset++ }
+      }
+      return lines
+    }
+    for (const [change, changed] of [['one above', (lines) => ['new', ...lines]], ['the first gone', (lines) => lines.slice(1)]]) for (const slow of [0, 700])
+      for (const keys of [['Q', 'Home', 'ArrowDown', 'R'], ['Q', 'ArrowDown', 'Home', 'R', 'S'], ['ArrowDown', 'Home', 'R'], ['Q', 'Home', 'ArrowUp', 'R']]) for (const gap of [0, 20, 60, 150]) {
+        const file = path.join(root, `file-alike-${Date.now()}.docx`)
+        write(file, was)
+        await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
+        await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000)
+        await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+        await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
+        await isDrawn()
+        await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+        await waitFor('the rows', async () => (await page.locator('[data-index]:visible [data-fast-doc-view-text-root]').count()) >= was.length, 30_000)
+        await page.locator(`[data-index="${AT}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 3, y: 5 } })
+        await page.keyboard.press('Home')
+        for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
+        await page.waitForTimeout(250)
+        await page.evaluate((slow) => { window.__slowOpen = slow }, slow)
+        write(file, changed(was))
+        for (const key of keys) { await page.keyboard.press(key); if (gap) await page.waitForTimeout(gap) }
+        await waitFor('the edits made', async () => { const one = await state(); return one?.editorIdle === true && !one.editorPendingInputs && !one.unacknowledgedDraws }, 60_000)
+        await page.evaluate(() => { window.__slowOpen = 0 })
+        await page.keyboard.press('Control+s')
+        await waitFor('the save', async () => (await state())?.isSaved === true, 20_000).catch(() => {})
+        await page.waitForTimeout(250)
+        const inFile = readDocx(file).paragraphs
+        if (JSON.stringify(inFile) !== JSON.stringify(changed(made(keys)))) wrong.push(`${change}${slow ? ', opened slowly' : ''}, ${keys.join(' ')}, ${gap} ms: ${JSON.stringify(inFile)}`)
+      }
+    if (wrong.length) throw new Error(`${wrong.length} of 64 wrong:\n      ${wrong.join('\n      ')}`)
+    return '64 times'
+  }, 280_000)
 
   // as many paragraphs as before, all moved by one: the caret's is not found, so the letter and the Enter are refused, and with them what is pressed behind them
   await check('file changed: a paragraph above and one less below, an Enter refused, and the Backspace behind it too: no two paragraphs joined', async () => {

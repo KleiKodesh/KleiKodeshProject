@@ -21,6 +21,18 @@ describe('afterEmptyDrawnPart', () => {
   })
 })
 
+describe('placeCaret in an empty paragraph', () => {
+  it.each([['a paragraph', '<p></p>', 0], ['a cell\'s', '<table><tr><td><p>a</p></td><td><p></p></td></tr></table>', 2]])('%s: in it itself, no text node left behind (Chromium\'s arrows go over a paragraph with an empty one)', (_, html, offset) => {
+    const block = document.createElement('div')
+    block.innerHTML = html
+    document.body.append(block)
+    placeCaret(block, offset)
+    const empty = [...block.querySelectorAll('p')].at(-1)!, caret = getSelection()!
+    expect([caret.anchorNode, caret.anchorOffset, empty.childNodes.length]).toEqual([empty, 0, 0])
+    block.remove()
+  })
+})
+
 describe('placeCaret in a paragraph with no text but notes\' marks', () => {
   it('stands before the marks, the second time too', () => {
     const block = document.createElement('div')
