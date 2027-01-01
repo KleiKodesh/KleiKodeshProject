@@ -19,6 +19,18 @@ describe('a table in a cell: no caret beside it', () => {
     // within one table, and inside a paragraph: the browser's own
     expect([stepOverTableEdge(root, n!.firstChild!, 1, true), stepOverTableEdge(root, empty!, 0, true), stepOverTableEdge(root, m!.firstChild!, 0, true), stepOverTableEdge(root, z!.firstChild!, 1, true)]).toEqual([null, null, null, null])
   })
+  it('a table that stands first in the first cell: a step back from its first letter leaves the whole block', () => {
+    const root = document.createElement('div')
+    root.innerHTML = `<table><tbody><tr><td>${INNER}<p>t</p></td></tr></tbody></table>`
+    const [n, m] = root.querySelectorAll('p')
+    expect(stepOverTableEdge(root, n!.firstChild!, 0, false)).toEqual({ paragraph: null, isEnd: true })
+    expect([stepOverTableEdge(root, n!.firstChild!, 1, false), stepOverTableEdge(root, m!.firstChild!, 0, false)]).toEqual([null, null])
+    // the browser's step into it stops before the whole table
+    expect(paragraphBesideTable(root, root, 0)).toBe(n)
+    // the outer table's own first letter: the browser's own
+    root.innerHTML = '<table><tbody><tr><td><p>a</p></td></tr></tbody></table>'
+    expect(stepOverTableEdge(root, root.querySelector('p')!.firstChild!, 0, false)).toBeNull()
+  })
   it('a caret beside it counts as being in the paragraph after the place', () => {
     const { root, cell, paragraphs: [, a, n, , t] } = draw(`<p>a</p>${INNER}<p>t</p>`)
     expect([0, 1, 2, 3].map((at) => paragraphBesideTable(root, cell, at))).toEqual([null, n, t, null])
@@ -26,6 +38,6 @@ describe('a table in a cell: no caret beside it', () => {
   })
   it('what is drawn only between them (a label) is no paragraph', () => {
     const { root, paragraphs } = draw(`${INNER}<div contenteditable="false"><p>drawn</p></div><p>t</p>`)
-    expect(stepOverTableEdge(root, paragraphs[2]!.firstChild!, 1, true)?.paragraph.textContent).toBe('t')
+    expect(stepOverTableEdge(root, paragraphs[2]!.firstChild!, 1, true)?.paragraph?.textContent).toBe('t')
   })
 })

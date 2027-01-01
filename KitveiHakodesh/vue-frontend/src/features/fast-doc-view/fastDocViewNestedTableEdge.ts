@@ -7,8 +7,8 @@ import { domOffset, domText } from '@/features/notebooks/notebookDomText'
 import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from './fastDocViewEditableParts'
 import { elementOfNode } from './fastDocViewEditorParts'
 
-/** A paragraph's start or its end. */
-export interface ParagraphEdge { paragraph: HTMLElement; isEnd: boolean }
+/** A paragraph's start or its end; no paragraph: the text beside the whole block. */
+export interface ParagraphEdge { paragraph: HTMLElement | null; isEnd: boolean }
 
 const DRAWN_ONLY = `[contenteditable="false"], ${FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR}`
 
@@ -27,7 +27,9 @@ export function stepOverTableEdge(root: Element, node: Node, offset: number, for
   const paragraph = elementOfNode(node)?.closest(PARAGRAPH_SELECTOR), table = paragraph?.closest('table')
   if (!paragraph || !table || !root.contains(table) || domOffset(paragraph, node, offset) !== (forward ? domText(paragraph).length : 0)) return null
   const beside = paragraphBeyond(root, paragraph, forward)
-  return beside && beside.closest('table') !== table ? { paragraph: beside, isEnd: !forward } : null
+  // (none beside it in the block: the table stands first in the first cell)
+  const isOver = beside ? beside.closest('table') !== table : root.contains(table.parentElement!.closest('table'))
+  return isOver ? { paragraph: beside, isEnd: !forward } : null
 }
 
 /** The paragraph whose start a caret beside a table in a cell counts as (domOffset: the first after the place). Null: the caret is not beside one. */
@@ -35,6 +37,7 @@ export function paragraphBesideTable(root: Element, node: Node, offset: number):
   if (node.nodeType !== Node.ELEMENT_NODE || !root.contains(node)) return null
   const element = node as Element, child = element.childNodes[offset]
   if (child?.nodeName !== 'TABLE' && element.childNodes[offset - 1]?.nodeName !== 'TABLE') return null
-  if (child?.nodeType !== Node.ELEMENT_NODE || !element.closest('td, th') || element.closest(`${PARAGRAPH_SELECTOR}, ${DRAWN_ONLY}`)) return null
+  // (in a cell; or before a whole table that begins with one: the browser stops there on its way in)
+  if (child?.nodeType !== Node.ELEMENT_NODE || !(element.closest('td, th') || child.nodeName === 'TABLE') || element.closest(`${PARAGRAPH_SELECTOR}, ${DRAWN_ONLY}`)) return null
   return (child as Element).matches(PARAGRAPH_SELECTOR) ? child as HTMLElement : (child as Element).querySelector<HTMLElement>(PARAGRAPH_SELECTOR)
 }

@@ -101,10 +101,15 @@ already queued; a key sooner is made by the service and drawn with its answer. M
 | 23-31 ms | 2-34 ms | 1-26 ms |
 | 54 ms and more | 2-4 ms | 1-2 ms |
 
-Open bug: Shift+End / Home / up / down (Home and End alone too) behind an edit that waits, then a click before the answer: the move is not made, and told; the user pressed it and would see it made in VS Code, which has no such
-wait (cursorMoveCommands.ts `_moveToLineEnd` works from the model's cursor and the lines it has laid out). Case: a letter, Shift+End, a click in another paragraph, all within some 30 ms of a jump. Such a move is read from
-the drawn lines with the page's own selection, which is the click's by then (`moveInTurn`: only what the text alone tells, `modelMove`, is made behind it). To mend: find the line's end from the drawn row without that
-selection, once the row shows the edit.
+Home, End, up, down and the page keys (Shift held too) behind an edit that waits, then a click before the answer (2027-01-01): the move is made from the caret of its own press, for the keys pressed behind it; the click's caret
+stays (`moveAsDrawn`, useFastDocViewMovesInTurn.ts). The line's end is read from the drawn row once that shows the edit, by the browser, with the page's selection given back in the same turn (VS Code: cursorMoveCommands.ts
+`_moveToLineEnd`, from the model's cursor and the lines laid out). Before: not made, and told. Still refused and told: up and down from a table's cell or into one, over a page's edge, and a row that is not drawn any more.
+
+A format that waited while the user put the caret elsewhere selected its text again over that, and the next letter took the text's place (`actsAtKey`, useFastDocViewFormatEdits.ts: userActs was counted in its turn, not at its
+key). Steps: Pages view, Enter, two letters selected, Ctrl+B, End, x, a click in the paragraph above, y, 5 to 10 ms apart. VS Code: a command changes the cursor it was given alone (cursor.ts `_executeEditOperation`).
+
+Ctrl+Y with nothing to redo, or Ctrl+Z with nothing to undo, as the file is read again, and a letter behind it: the undo left no caret, and the letter went to the caret's old number, the paragraph above or below. The caret stays
+now, moved with its paragraph (`caretAsItWas`, useFastDocViewUndo.ts; VS Code: no edit, no cursor set). Tests: live `keys-in-turn` ("a press ... behind"), `file-changed` ("nothing to redo").
 
 After Ctrl+A (or Ctrl+Shift+Home / End) a key that moves the caret (2026-12-31, live `select-all`):
 
@@ -428,6 +433,9 @@ Chromium's arrows stop before such a table and after it, in the cell itself and 
 a text position, so there is no such place here (`fastDocViewNestedTableEdge.ts`): Left and Right go over the table's edge to the text beside it (`tableEdgeStepHere`), and a caret that comes there another
 way goes into the paragraph it counts as being in (`caretOffTableSide`, at the key and when the selection is told). Before: an arrow press more at each edge, a letter typed there was drawn in a
 line of its own until the answer, and Backspace right after it did not take it. Test: live `nested-end`.
+
+A table that stands first in the first cell has no text beside it in its block: the step back from its first letter goes to the text before the whole table (`stepOverTableEdge` gives no paragraph, `stepBeside`), and the
+step into it, where the browser stops before the whole table, goes to its first letter. Before, in the continuous view, Left did not move the caret there.
 
 ## The caret beside a picture and the like (2026-12-28)
 
