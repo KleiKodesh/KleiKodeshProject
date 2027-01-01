@@ -777,6 +777,7 @@ export function useFastDocViewEditor(options: EditorOptions) {
         console.warn('[FastDocView] a key was refused: the caret is not in the text', { type, text })
         throw caretState.isCaretGone ? new RefusedAsChanged() : new RefusedEdit()
       }
+      if (start.isLost || end.isLost) throw new RefusedAsChanged()      // (looked for in its turn, and not found: settleLost)
       follow(start, end)
       editsOver(start, end)
       const collapsed = isNothing(start, end)

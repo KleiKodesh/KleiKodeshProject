@@ -2,6 +2,7 @@
 import type { FastDocViewReplayedInput, WaitingRange } from './fastDocViewEditorParts'
 import { editTrail } from './editTrail'
 import { samePlace, isEmptiedAt, caretOf } from './fastDocViewPlaces'
+import { RefusedAsChanged } from './fastDocViewEditing'
 import type { Place, VirtualSelection } from './fastDocViewCaretState'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import type { ClipboardWriting } from './fastDocViewClipboardWriting'
@@ -123,6 +124,7 @@ export function useFastDocViewInputReplay({
         tellKeysDropped(1)
         return null
       }
+      if (start.isLost || end.isLost) throw new RefusedAsChanged()      // (looked for in its turn, and not found: settleLost)
       follow(start, end)
       const now = running()
       if (now) now.opens ??= start.opens
