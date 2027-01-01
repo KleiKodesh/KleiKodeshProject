@@ -125,5 +125,36 @@ export async function runNestedEnd({ page, check, waitFor, root }) {
       }
       if (wrong.length) throw new Error(`${wrong.length} wrong:\n      ${wrong.join('\n      ')}`)
     }, 90_000)
+    // an empty paragraph first, then the table: the step back from the table goes into it, the next one out of the whole table
+    await check(`nested end, ${view}: the arrow back from a table that stands behind an empty paragraph, and out of the whole table`, async () => {
+      const wrong = []
+      for (const gap of [0, 200]) {
+        const behind = path.join(root, `nested-behind-${isPaged ? 'pages' : 'flow'}-${gap}.docx`)
+        writeDocxParts(behind, {
+          '[Content_Types].xml': contentTypes, '_rels/.rels': relationships,
+          'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${p('above')}${table([[p('') + table([[p('b'), p('c')]], 900) + p('t'), p('side')]], 3000)}${p('below')}</w:body></w:document>`,
+        })
+        await page.evaluate((p) => { const name = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p }) }, behind)
+        await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+        await waitFor('the index', () => page.evaluate(() => window.__fastDocViewTest?.state()?.isIndexComplete === true), 60_000)
+        await page.evaluate((isPaged) => window.__fastDocViewTest.setPagesView(isPaged), isPaged)
+        const first = page.locator('td table td:visible', { hasText: /^b$/ }).first()
+        await first.waitFor({ timeout: 30_000 })
+        await page.waitForTimeout(500)
+        const seen = []
+        await first.click()
+        await page.keyboard.press('Home')
+        await page.waitForTimeout(200)
+        for (const key of ['ArrowLeft', 'ArrowLeft', 'x']) {
+          await page.keyboard.press(key)
+          await page.waitForTimeout(gap)
+          seen.push(await page.evaluate(() => { const { anchorNode: node, anchorOffset } = getSelection(); return `${node?.nodeName} in ${node?.parentElement?.nodeName} "${node?.textContent}" ${anchorOffset}` }))
+        }
+        await page.waitForTimeout(800)
+        const texts = (await page.evaluate(async () => { const all = []; for (let i = 0; i < 3; i++) all.push((await window.__fastDocViewTest.blockFromService(i)).replace(/<[^>]*>/g, '')); return all })).join(' / ')
+        if (!/^abovex /.test(texts)) wrong.push(`${gap} ms: ${texts}; the caret ${seen.join(', ')}`)
+      }
+      if (wrong.length) throw new Error(wrong.join('\n      '))
+    }, 90_000)
   }
 }
