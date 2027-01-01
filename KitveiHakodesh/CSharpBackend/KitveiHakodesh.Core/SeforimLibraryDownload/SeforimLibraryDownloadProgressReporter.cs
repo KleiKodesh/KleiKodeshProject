@@ -32,6 +32,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                     ReleaseTag = _progress.ReleaseTag,
                     Failure = _progress.Failure,
                     Detail = _progress.Detail,
+                    ReplacedPath = _progress.ReplacedPath,
                 };
             }
         }
@@ -39,6 +40,11 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         public void SetReleaseTag(string tag)
         {
             lock (_gate) _progress.ReleaseTag = tag;
+        }
+
+        public void SetReplacedPath(string path)
+        {
+            lock (_gate) _progress.ReplacedPath = path;
         }
 
         /// <summary>Starts a phase, reported at once.</summary>

@@ -1,6 +1,6 @@
 import { computed, readonly, ref } from 'vue'
 import { serviceCall, serviceStream } from '@/webview-host/serviceClient'
-import { onDbPathChanged } from '@/webview-host/seforimDb'
+import { dbReady, onDbPathChanged } from '@/webview-host/seforimDb'
 import { t } from '@/i18n'
 
 /** Core's SeforimLibraryDownloadPhase, by value. */
@@ -43,6 +43,8 @@ interface SeforimLibraryDownloadFrame {
   detail?: string | null
   pending: boolean
   running: boolean
+  /** The library in use that a download the user asked for takes the place of; empty = none. */
+  replacedPath: string
 }
 
 const frame = ref<SeforimLibraryDownloadFrame | null>(null)
@@ -62,7 +64,9 @@ function watchSeforimLibraryDownload(): void {
         for await (const f of serviceStream<SeforimLibraryDownloadFrame>('seforimLibraryDownloadStream', {})) {
           frame.value = f
           if (f.phase === SeforimLibraryDownloadPhase.Completed) {
-            await onDbPathChanged('', 'downloaded')
+            // In place of another library: what was kept of its books goes, and the reload waits for the service to change over.
+            if (f.replacedPath) await (await import('@/webview-host/bridge')).expectServiceRestart()
+            await onDbPathChanged(f.replacedPath, 'downloaded')
             return
           }
         }
@@ -112,15 +116,38 @@ export function useSeforimLibraryDownload() {
 
   const isRunning = computed(() => frame.value?.running ?? false)
 
+  /** How much of the current phase is done. */
+  const percent = computed(() => {
+    const f = frame.value
+    return f && f.total > 0 ? Math.floor((f.received * 100) / f.total) : 0
+  })
+
+  const hasFailed = computed(() => frame.value?.phase === SeforimLibraryDownloadPhase.Failed)
+
   const statusText = computed(() => {
     const f = frame.value
     if (!f) return ''
     if (f.phase === SeforimLibraryDownloadPhase.Failed) return t(failureText[f.failure] || 'composables.libraryDownload.failedDisk')
     const key = phaseText[f.phase]
     if (!key) return ''
-    const percent = f.total > 0 ? Math.floor((f.received * 100) / f.total) : 0
-    return t(key, { percent, received: gigabytes(f.received), total: gigabytes(f.total) })
+    return t(key, { percent: percent.value, received: gigabytes(f.received), total: gigabytes(f.total) })
   })
+
+  /**
+   * There is no library yet, and a download of one has something to say: it runs, or it stopped. Also from the end of
+   * it until the page reloads. False while there is a library: its own daily update goes on silently.
+   */
+  const isLibraryOnTheWay = computed(
+    () => frame.value?.phase === SeforimLibraryDownloadPhase.Completed || (!dbReady.value && statusText.value !== ''),
+  )
+
+  /** The same while another library is in use and the one the user asked for comes in its place: the books stay on screen. */
+  const isReplacementOnTheWay = computed(() => !isLibraryOnTheWay.value && !!frame.value?.replacedPath && statusText.value !== '')
+
+  /** The user read why it stopped. */
+  function dismissFailure(): void {
+    if (frame.value) frame.value = { ...frame.value, replacedPath: '' }
+  }
 
   async function start(): Promise<void> {
     frame.value = await serviceCall<SeforimLibraryDownloadFrame>('startSeforimLibraryDownload', {})
@@ -135,5 +162,5 @@ export function useSeforimLibraryDownload() {
     await serviceCall('cancelSeforimLibraryDownload', {})
   }
 
-  return { frame: readonly(frame), isRunning, statusText, start, importArchive, cancel }
+  return { frame: readonly(frame), isRunning, percent, hasFailed, statusText, isLibraryOnTheWay, isReplacementOnTheWay, dismissFailure, start, importArchive, cancel }
 }

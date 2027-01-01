@@ -79,7 +79,7 @@ Common/               reusable, knows nothing about this app. FLAT — no subfol
                       which is how Core finds its own files (see below)
 Settings/             registry-backed app settings + seforim DB path resolution
 SeforimDb/            SQL strings, queries, models — the ONE reader for seforim.db
-SeforimLibraryDownload/  downloads Otzaria's library when none is installed, resumably, and
+SeforimLibraryDownload/  downloads Otzaria's library when the user asks (ours then replaces the one in use), resumably, and
                       keeps that copy current with update patches (the ONE writer of seforim.db)
 SeforimDbFullTextSearch/   feeds and searches the FTS index (engine logic is FtsLib's)
 SeforimDbCatalog/     TOC index (search engine documents API) over the same corpus

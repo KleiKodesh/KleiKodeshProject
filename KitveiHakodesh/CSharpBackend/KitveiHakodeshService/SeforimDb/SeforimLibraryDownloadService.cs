@@ -38,6 +38,7 @@ public sealed class SeforimLibraryDownloadService(
         _stopping = stoppingToken;
         _downloader.Changed += OnChanged;
         _downloader.Completed += OnCompleted;
+        _downloader.CarryOverFailed += ex => logger.LogWarning(ex, "Could not carry user settings over to the downloaded library");
         await _downloader.WatchPendingFlagAsync(stoppingToken);
 
         try

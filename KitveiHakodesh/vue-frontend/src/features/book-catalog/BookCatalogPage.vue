@@ -10,6 +10,8 @@ import { useBookCatalog } from './useBookCatalog'
 import { useCatalogPageShell } from './useCatalogPageShell'
 import BookCatalogTitleBar from './BookCatalogTitleBar.vue'
 import BookCatalogSearch from './BookCatalogSearch.vue'
+import CatalogLibraryDownload from './CatalogLibraryDownload.vue'
+import { useSeforimLibraryDownload } from '@/composables/useSeforimLibraryDownload'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import InputSpinner from '@/components/InputSpinner.vue'
 import FilterPills from '@/components/FilterPills.vue'
@@ -239,6 +241,7 @@ onMounted(() => {
 // Add an extra book library (a .db like seforim.db) right here, as Settings > Library does; its
 // books then show in the catalog with the green database glyph.
 const addLibraryError = ref('')
+const { isLibraryOnTheWay, isReplacementOnTheWay } = useSeforimLibraryDownload()
 async function addLibrary() {
   addLibraryError.value = ''
   const picked = await pickLocalFilePath({ dbOnly: true })
@@ -360,8 +363,10 @@ defineExpose({ path })
       item-test-id="catalog-root-pill"
     />
     <MessageBanner v-if="addLibraryError" class="error-msg" :message="addLibraryError" @dismiss="addLibraryError = ''" />
+    <CatalogLibraryDownload v-if="isReplacementOnTheWay && !embedded" strip />
     <div ref="contentRef" class="books-content" :class="{ 'is-opening': openingFolder }">
-      <LoadingAnimation v-if="loading" />
+      <CatalogLibraryDownload v-if="isLibraryOnTheWay" />
+      <LoadingAnimation v-else-if="loading" />
       <div v-else-if="error" class="state error">
         <MessageBanner class="error-msg" :message="error" :dismissible="false" />
         <button class="retry-btn" @click="load()">{{ $t('bookCatalog.retry') }}</button>

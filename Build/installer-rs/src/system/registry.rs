@@ -76,3 +76,7 @@ fn hklm_views(path: &str) -> impl Iterator<Item = RegKey> + '_ {
 pub fn hkcu_real_str(path: &str, name: &str) -> Option<String> {
     RegKey::predef(HKEY_CURRENT_USER).open_subkey(path).ok()?.get_value(name).ok()
 }
+
+pub fn hkcu_real_dword(path: &str, name: &str) -> Option<u32> {
+    RegKey::predef(HKEY_CURRENT_USER).open_subkey(path).ok()?.get_value(name).ok()
+}

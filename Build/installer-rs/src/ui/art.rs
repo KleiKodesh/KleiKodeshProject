@@ -1,65 +1,9 @@
-//! The pictures: product logos, icons (SVG paths, drawn by `gfx::rasterize`) and the product
-//! screenshots in each look (images/shots/<he|en>/<light|dark>/<name>.png).
+//! The pictures: product logos and icons (SVG paths, drawn by `gfx::rasterize`).
 
 use super::gfx::{rgb, Part, Shape};
-use crate::i18n::Text;
 
 pub const KLEIKODESH_LOGO: &[u8] = include_bytes!("../../images/kleikodesh-logo.png");
 pub const TUTOR_LOGO: &[u8] = include_bytes!("../../images/tutor.png");
-pub const OTZARIA_LOGO: &[u8] = include_bytes!("../../images/otzaria.png");
-
-/// One screenshot in its four looks: Hebrew light, Hebrew dark, English light, English dark.
-pub type Shot = [&'static [u8]; 4];
-
-macro_rules! shot {
-    ($name:literal) => {
-        [
-            include_bytes!(concat!("../../images/shots/he/light/", $name, ".png")),
-            include_bytes!(concat!("../../images/shots/he/dark/", $name, ".png")),
-            include_bytes!(concat!("../../images/shots/en/light/", $name, ".png")),
-            include_bytes!(concat!("../../images/shots/en/dark/", $name, ".png")),
-        ]
-    };
-}
-
-pub fn pick(shot: &Shot, english: bool, dark: bool) -> &'static [u8] {
-    shot[(english as usize) * 2 + dark as usize]
-}
-
-/// One gallery slide: its caption and screenshot.
-pub struct Slide {
-    pub title: Text,
-    pub shot: Shot,
-}
-
-/// The Word add-in's gallery.
-pub static ADDIN_SLIDES: [Slide; 8] = [
-    Slide { title: Text::new("כתבי הקודש", "Kitvei Hakodesh"), shot: shot!("kitvei-home") },
-    Slide { title: Text::new("עיצוב תורני — פסקאות", "Torah formatting: paragraphs"), shot: shot!("pane-docdesign") },
-    Slide { title: Text::new("עיצוב תורני — איזון טורים", "Torah formatting: columns"), shot: shot!("pane-docdesign-columns") },
-    Slide { title: Text::new("עיצוב תורני — מרווחים", "Torah formatting: spacing"), shot: shot!("pane-docdesign-spacing") },
-    Slide { title: Text::new("ניקוד", "Nakdan"), shot: shot!("pane-nakdan") },
-    Slide { title: Text::new("חיפוש רגקס", "Regex search"), shot: shot!("pane-regex") },
-    Slide { title: Text::new("דרך האתרים", "Websites"), shot: shot!("pane-websites") },
-    Slide { title: Text::new("קיוויקס", "Kiwix"), shot: shot!("pane-kiwix") },
-];
-
-/// Kitvei Hakodesh's gallery.
-pub static KITVEI_SLIDES: [Slide; 9] = [
-    Slide { title: Text::new("ספריה תורנית מבית אוצריא", "A Torah library by Otzaria"), shot: shot!("kitvei-home") },
-    Slide { title: Text::new("עיון בספר", "Reading a book"), shot: shot!("kitvei-book") },
-    Slide { title: Text::new("חיפוש בכל הספרייה", "Search the whole library"), shot: shot!("kitvei-search") },
-    Slide { title: Text::new("חיפוש קבצים במחשב", "Find files on this computer"), shot: shot!("kitvei-filesearch") },
-    Slide { title: Text::new("מציג מסמכים", "Document viewer"), shot: shot!("kitvei-docx") },
-    Slide { title: Text::new("מציג PDF", "PDF viewer"), shot: shot!("kitvei-pdf") },
-    Slide { title: Text::new("היברו-בוקס", "HebrewBooks"), shot: shot!("kitvei-hebrewbooks") },
-    Slide { title: Text::new("מילון", "Dictionary"), shot: shot!("kitvei-dictionary") },
-    Slide { title: Text::new("לוח שנה", "Calendar"), shot: shot!("kitvei-calendar") },
-];
-
-/// The typing tutor: one screenshot, the card's blurb as its caption.
-pub static TUTOR_SLIDES: [Slide; 1] = [Slide { title: Text::new("", ""), shot: shot!("tutor") }];
-
 /// images/kitvei-logo.svg
 pub static KITVEI_LOGO: Shape = Shape {
     view: 800.0,
@@ -105,15 +49,6 @@ pub static ADDIN: Shape = Shape {
     }],
 };
 
-/// images/done.svg: a lavender disc with a purple tick.
-pub static DONE: Shape = Shape {
-    view: 48.0,
-    parts: &[
-        Part { d: "M3 24 A21 21 0 1 1 45 24 A21 21 0 1 1 3 24 Z", color: Some(rgb(0xDDD6FB)), stroke: None },
-        Part { d: "M14.5 24.5 L21 31 L34 17.5", color: Some(rgb(0x7B3BEB)), stroke: Some((4.2, true)) },
-    ],
-};
-
 /// images/moon.svg
 pub static MOON: Shape = Shape {
     view: 24.0,
@@ -137,15 +72,9 @@ pub static SUN: Shape = Shape {
 /// The checkbox tick (12 x 12, stroke 1.8).
 pub static TICK: Shape = Shape { view: 12.0, parts: &[Part { d: "M 2 6.5 L 5 9.5 L 10 3", color: None, stroke: Some((1.8, false)) }] };
 
-/// The warning triangle (16 units drawn 18 px, stroke 1.5 px, round
-/// corners); the "!" is text on top.
-pub static WARN: Shape = Shape {
-    view: 16.0,
-    parts: &[
-        Part { d: "M 8 1.5 L 15 14 L 1 14 Z", color: None, stroke: None },
-        Part { d: "M 8 1.5 L 15 14 L 1 14 Z", color: None, stroke: Some((1.5 * 16.0 / 18.0, true)) },
-    ],
-};
+/// An arrow at a row's end: it opens a page.
+pub static OPENS_LEFT: Shape = Shape { view: 12.0, parts: &[Part { d: "M 8 1.5 L 3.5 6 L 8 10.5", color: None, stroke: Some((1.0, false)) }] };
+pub static OPENS_RIGHT: Shape = Shape { view: 12.0, parts: &[Part { d: "M 4 1.5 L 8.5 6 L 4 10.5", color: None, stroke: Some((1.0, false)) }] };
 
 /// Fluent's scroll arrows (up / down), 8 x 6.
 pub static ARROW_UP: Shape = Shape { view: 8.0, parts: &[Part { d: "M 0 6 L 4 1 L 8 6 Z", color: None, stroke: None }] };

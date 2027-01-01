@@ -3,8 +3,8 @@
 //!  * Windows 10 or later - everything (user, 2026-12-22): the native parts and their shipped Visual C++
 //!    runtime need Windows 10's Universal CRT and API sets; Windows 7 / 8.1 are refused.
 //!  * .NET Framework 4.8  - the add-in and the app. Built into Windows 10 1903+ / 11;
-//!    on older systems we point to the download page.
-//!  * VSTO runtime        - the add-in. Ships with current Office; otherwise we point to
+//!    on older systems the user is asked to install it (`Component`).
+//!  * VSTO runtime        - the add-in. Ships with current Office; otherwise the same, from
 //!    Microsoft's download page (it has no stable direct link).
 //!  * WebView2 runtime    - the add-in (any version) and Kitvei Hakodesh (`WEBVIEW2_MINIMUM`). Missing or too
 //!    old: the Evergreen bootstrapper runs silently, per user. When that does not help (no internet) the
@@ -18,8 +18,40 @@ use std::path::Path;
 
 use crate::system::{download, launch, registry};
 
-pub const DOTNET_PAGE: &str = "https://dotnet.microsoft.com/download/dotnet-framework/net48";
-pub const VSTO_PAGE: &str = "https://www.microsoft.com/download/details.aspx?id=105890";
+/// Microsoft's parts that only the user can install; nothing can be installed without them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Component {
+    DotNet48,
+    VstoRuntime,
+}
+
+impl Component {
+    pub fn name(self) -> &'static str {
+        match self {
+            Component::DotNet48 => ".NET Framework 4.8",
+            Component::VstoRuntime => "VSTO Runtime",
+        }
+    }
+
+    pub fn page(self) -> &'static str {
+        match self {
+            Component::DotNet48 => "https://dotnet.microsoft.com/download/dotnet-framework/net48",
+            Component::VstoRuntime => "https://www.microsoft.com/download/details.aspx?id=105890",
+        }
+    }
+}
+
+/// The first of them that is missing. `core`: the add-in or the app is wanted; `addin`: the add-in is.
+pub fn missing_component(core: bool, addin: bool) -> Option<Component> {
+    if core && !dotnet48_installed() {
+        Some(Component::DotNet48)
+    } else if addin && !vsto_runtime_installed() {
+        Some(Component::VstoRuntime)
+    } else {
+        None
+    }
+}
+
 /// Microsoft's small online setup: run here, and the "download the update" link when that did not help.
 pub const WEBVIEW2_BOOTSTRAPPER: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 /// The full setup, for a computer without internet: shown as text too, so it can be copied by hand.
@@ -45,11 +77,11 @@ pub fn older_than_windows10(layout: &crate::layout::Layout) -> bool {
     (layout.sandboxed && std::env::var_os("KK_FAKE_OLD_WINDOWS").is_some()) || !windows10_or_later()
 }
 
-pub fn dotnet48_installed() -> bool {
+fn dotnet48_installed() -> bool {
     registry::hklm_dword(r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full", "Release").is_some_and(|release| release >= DOTNET_48_RELEASE)
 }
 
-pub fn vsto_runtime_installed() -> bool {
+fn vsto_runtime_installed() -> bool {
     let by_registry = [r"SOFTWARE\Microsoft\VSTO Runtime Setup\v4R", r"SOFTWARE\Microsoft\VSTO Runtime Setup\v4"]
         .iter()
         .any(|key| registry::hklm_str(key, "Version").is_some_and(|v| !v.is_empty()));
@@ -82,10 +114,6 @@ pub fn install_webview2(download_dir: &Path) -> Result<(), String> {
     } else {
         Err(format!("WebView2 setup exit code {code}"))
     }
-}
-
-pub fn open_page(url: &str) {
-    let _ = launch::open(Path::new("explorer.exe"), &[url]);
 }
 
 #[cfg(test)]

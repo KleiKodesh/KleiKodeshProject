@@ -1,6 +1,4 @@
-//! The Word add-in options set from the installer (and only from it):
-//!  * which tools the ribbon shows: `VB and VBA Program Settings\KleiKodesh\Ribbon\{id}_Visible`
-//!    = "True"/"False", the add-in's own settings format, read by its `getVisible`;
+//! The Word add-in options set from the installer (which tools the ribbon shows is set in the add-in itself):
 //!  * which sites the Websites pane lists: `IsVisible` in `WebSitesWhitelist.json` beside
 //!    the add-in. Entries with `AllowedUrls` are login helpers, not listed sites, and are
 //!    left untouched;
@@ -11,12 +9,12 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::i18n::Text;
 use crate::layout::Layout;
 use crate::system::registry::Hkcu;
 
-const RIBBON: &str = r"Software\VB and VBA Program Settings\KleiKodesh\Ribbon";
 const SITES_FILE: &str = "WebSitesWhitelist.json";
+/// A button shows unless its `<id>_Visible` is "False" (the add-in reads it).
+const RIBBON: &str = r"Software\VB and VBA Program Settings\KleiKodesh\Ribbon";
 /// The macros template the add-in ships, and every name it ever installed (for removal).
 const MACROS_FILE: &str = "KleiKodeshMacros.en.dotm";
 const MACROS_SOURCE: &str = r"Resources\KleiKodeshMacros.en.dotm";
@@ -24,27 +22,14 @@ pub const MACRO_TEMPLATES: [&str; 3] = [MACROS_FILE, "KleiKodeshMacros.he.dotm",
 /// The list the add-in ships with, used until the add-in's own copy exists.
 const DEFAULT_SITES: &str = include_str!("../../../../KleiKodeshVsto/WebSitesTaskPane/WebSitesTaskPane/WebSitesWhitelist.json");
 
-/// Ribbon control ids, in ribbon order.
-pub const TOOLS: [(&str, Text); 7] = [
-    ("KitveiHakodesh", Text::new("כתבי הקודש", "Kitvei Hakodesh")),
-    ("HebrewBooks", Text::new("היברו-בוקס", "HebrewBooks")),
-    ("Kiwix", Text::new("קיוויקס", "Kiwix")),
-    ("WebSites", Text::new("דרך האתרים", "Websites")),
-    ("DocDesign", Text::new("עיצוב תורני", "Torah formatting")),
-    ("Nakdan", Text::new("ניקוד", "Nakdan")),
-    ("RegexFind", Text::new("חיפוש רגקס", "Regex search")),
-];
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Site {
     pub name: String,
     pub visible: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AddinSettings {
-    /// Same order as `TOOLS`.
-    pub tools_visible: Vec<bool>,
     pub sites: Vec<Site>,
     /// The VBA macros template is installed in Word's STARTUP folder.
     pub macros: bool,
@@ -52,22 +37,15 @@ pub struct AddinSettings {
 
 impl AddinSettings {
     pub fn load(layout: &Layout) -> Self {
-        let reg = Hkcu::new(layout);
-        let tools_visible =
-            TOOLS.iter().map(|(id, _)| reg.get_str(RIBBON, &format!("{id}_Visible")).is_none_or(|v| !v.eq_ignore_ascii_case("false"))).collect();
         let sites = listed_sites(&read_sites(layout))
             .map(|entry| Site { name: entry["Name"].as_str().unwrap_or_default().to_string(), visible: entry["IsVisible"].as_bool().unwrap_or(true) })
             .collect();
         let macros = layout.word_startup_dir.join(MACROS_FILE).exists();
-        Self { tools_visible, sites, macros }
+        Self { sites, macros }
     }
 
     /// Writes both. The sites file goes beside the add-in, so this runs after its files exist.
     pub fn save(&self, layout: &Layout) -> std::io::Result<()> {
-        let reg = Hkcu::new(layout);
-        for ((id, _), visible) in TOOLS.iter().zip(&self.tools_visible) {
-            reg.set_str(RIBBON, &format!("{id}_Visible"), if *visible { "True" } else { "False" })?;
-        }
         let mut all = read_sites(layout);
         if let Value::Array(entries) = &mut all {
             let mut wanted = self.sites.iter();
@@ -104,6 +82,19 @@ impl AddinSettings {
             std::fs::copy(source, layout.word_startup_dir.join(MACROS_FILE))?;
         }
         Ok(())
+    }
+}
+
+/// Which buttons the user shows on Word's ribbon (set in the add-in's own settings): (value, "True" / "False").
+pub fn ribbon_choices(layout: &Layout) -> Vec<(String, String)> {
+    let Some(key) = Hkcu::new(layout).open(RIBBON) else { return Vec::new() };
+    let names = key.enum_values().flatten().map(|(name, _)| name).filter(|name| name.ends_with("_Visible"));
+    names.filter_map(|name| key.get_value(&name).ok().map(|value| (name, value))).collect()
+}
+
+pub fn restore_ribbon_choices(layout: &Layout, choices: &[(String, String)]) {
+    for (name, value) in choices {
+        let _ = Hkcu::new(layout).set_str(RIBBON, name, value);
     }
 }
 

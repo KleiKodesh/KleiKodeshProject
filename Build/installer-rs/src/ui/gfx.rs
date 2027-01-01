@@ -31,55 +31,64 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
     m(0) | m(8) | m(16)
 }
 
-/// Slint's `color.darker(f)`: the HSV value divided by (1 + f).
-pub fn darker(c: Color, f: f32) -> Color {
-    let ch = |s: u32| (((c >> s) & 0xff) as f32 / (1.0 + f)).round() as u32;
-    ch(0) | ch(8) << 8 | ch(16) << 16
-}
-
-/// The installer's palette (the accent is the app's default purple, themes.json).
+/// The installer's colours: Kitvei Hakodesh's own light and dark (themes.json), and WinUI's where it has none.
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub dark: bool,
-    pub bg: Color,
-    pub header: Color,
+    /// The page, and the soft blocks on it (also the title bar).
+    pub page: Color,
+    pub card: Color,
     pub border: Color,
     pub text: Color,
     pub muted: Color,
     pub accent: Color,
-    pub danger: Color,
-    /// Fluent's scrollbar thumb (#00000073 light, #FFFFFF14 dark) over the background.
-    pub thumb: Color,
-    /// Fluent's scrollbar track while hovered.
-    pub track: Color,
+    pub on_accent: Color,
+    /// A scroll bar's thumb, and the line a progress bar fills.
+    pub strong: Color,
+}
+
+impl Theme {
+    /// `c` under the mouse, and while pressed.
+    pub fn hover(&self, c: Color) -> Color {
+        if self.dark {
+            mix(c, WHITE, 0.08)
+        } else {
+            mix(c, BLACK, 0.06)
+        }
+    }
+    pub fn active(&self, c: Color) -> Color {
+        if self.dark {
+            mix(c, WHITE, 0.12)
+        } else {
+            mix(c, BLACK, 0.09)
+        }
+    }
 }
 
 pub fn theme(dark: bool) -> Theme {
     if dark {
         Theme {
             dark,
-            bg: rgb(0x202020),
-            header: rgb(0x2b2b2b),
-            border: rgb(0x3a3a3a),
-            text: rgb(0xf3f3f3),
-            muted: rgb(0xa0a0a0),
+            page: rgb(0x2d2d2d),
+            card: rgb(0x1e1e1e),
+            border: rgb(0x3b3b3b),
+            text: WHITE,
+            muted: rgb(0xa6a6a6),
             accent: rgb(0xa57bff),
-            danger: rgb(0xff99a4),
-            thumb: mix(rgb(0x202020), WHITE, 0x14 as f32 / 255.0),
-            track: rgb(0x2c2c2c),
+            on_accent: BLACK,
+            strong: mix(rgb(0x2d2d2d), WHITE, 0.545),
         }
     } else {
         Theme {
             dark,
-            bg: rgb(0xffffff),
-            header: rgb(0xf3f3f3),
-            border: rgb(0xe0e0e0),
-            text: rgb(0x1b1b1b),
-            muted: rgb(0x616161),
+            page: WHITE,
+            card: rgb(0xf8f8f8),
+            border: rgb(0xe5e5e5),
+            text: rgb(0x1f1f1f),
+            muted: rgb(0x5a5a5a),
             accent: rgb(0x7333ff),
-            danger: rgb(0xc42b1c),
-            thumb: mix(WHITE, BLACK, 0x73 as f32 / 255.0),
-            track: rgb(0xf0f0f0),
+            on_accent: WHITE,
+            strong: mix(WHITE, BLACK, 0.45),
         }
     }
 }
@@ -326,9 +335,9 @@ impl Canvas<'_> {
         RECT { left: self.px(r.x), top: self.px(r.y), right: self.px(r.right()), bottom: self.px(r.bottom()) }
     }
 
-    /// The height Slint gives `lines` lines of this font: line height times lines, rounded up.
-    pub fn line_height(&mut self, font: Font) -> f32 {
-        font.size() * self.fonts.line_ratio(self.dc, font.1)
+    /// WinUI's line heights: 12/16, 14/20, 18/24, 20/28.
+    fn line_height(font: Font) -> f32 {
+        (font.size() * 1.4 / 4.0).round() * 4.0
     }
 
     /// The width of one line in device pixels, as Slint's (unhinted): measured with the font
@@ -360,13 +369,15 @@ impl Canvas<'_> {
         w
     }
 
-    /// The text broken into lines that fit `width` (logical), at spaces and line ends.
+    /// The text broken into lines that fit `width` (logical), at spaces and line ends; a longer word
+    /// (a file's path) is cut where it must.
     fn wrap_lines(&mut self, s: &str, font: Font, width: f32) -> Vec<String> {
         let max = width * self.s + 0.01;
         let mut out = Vec::new();
         for para in s.split('\n') {
             let mut line = String::new();
-            for word in para.split(' ').filter(|w| !w.is_empty()) {
+            let words: Vec<String> = para.split(' ').filter(|w| !w.is_empty()).flat_map(|w| self.cut_word(w, font, max)).collect();
+            for word in &words {
                 if line.is_empty() {
                     line = word.to_string();
                     continue;
@@ -384,10 +395,29 @@ impl Canvas<'_> {
         out
     }
 
+    /// A word in pieces that fit `max` (device pixels): one, unless it is longer.
+    fn cut_word(&mut self, word: &str, font: Font, max: f32) -> Vec<String> {
+        let space = self.line_width(" ", font);
+        let mut pieces = vec![String::new()];
+        if self.line_width(word, font) <= max {
+            return vec![word.to_string()];
+        }
+        for c in word.chars() {
+            let longer = format!("{}{c}", pieces[pieces.len() - 1]);
+            if pieces[pieces.len() - 1].is_empty() || self.line_width(&longer, font) + space <= max {
+                let last = pieces.len() - 1;
+                pieces[last] = longer;
+            } else {
+                pieces.push(c.to_string());
+            }
+        }
+        pieces
+    }
+
     /// The size the text takes in logical pixels: (width, height), as Slint's layout reports
     /// it (rounded up); `wrap` breaks it to `width`.
     pub fn measure(&mut self, s: &str, font: Font, width: f32, wrap: bool) -> (f32, f32) {
-        let lh = self.line_height(font);
+        let lh = Self::line_height(font);
         if s.is_empty() {
             return (0.0, lh.ceil());
         }
@@ -529,13 +559,15 @@ impl Canvas<'_> {
         if s.is_empty() || r.w <= 0.0 {
             return;
         }
-        let lh = self.line_height(st.font);
+        let lh = Self::line_height(st.font);
+        // The letters stand in the middle of their line.
+        let above = (lh - st.font.size() * self.fonts.line_ratio(self.dc, st.font.1)) / 2.0;
         let rtl = is_rtl(s);
         let lines = if st.wrap { self.wrap_lines(s, st.font, r.w) } else { vec![s.to_string()] };
         let total = lines.len() as f32 * lh;
         let top = if st.vcenter { r.y + (r.h - total) / 2.0 } else { r.y };
         for (i, line) in lines.iter().enumerate() {
-            self.draw_line(r, top + i as f32 * lh, line, st, rtl);
+            self.draw_line(r, top + above + i as f32 * lh, line, st, rtl);
         }
     }
 
@@ -587,32 +619,16 @@ impl Canvas<'_> {
         self.blend(self.px(x), self.px(y), n, n, &pixels, 255);
     }
 
-    /// An embedded PNG scaled into `r`, more transparent by `alpha`; `round` clips it to a
-    /// rounded rectangle (outer box, radius) like Slint's clipping parent.
-    pub fn image(&self, r: R, png: &'static [u8], alpha: u8, round: Option<(R, f32)>) {
+    /// An embedded PNG scaled into `r`.
+    pub fn image(&self, r: R, png: &'static [u8]) {
         let d = self.dev(r);
         let (w, h) = (d.right - d.left, d.bottom - d.top);
         if w <= 0 || h <= 0 {
             return;
         }
-        let Some(mut pixels) = scaled_png(png, w, h) else { return };
-        if let Some((outer, radius)) = round {
-            let o = self.dev(outer);
-            let rad = radius * self.s;
-            for yy in 0..h {
-                for xx in 0..w {
-                    let px = (d.left + xx) as f32 + 0.5 - o.left as f32;
-                    let py = (d.top + yy) as f32 + 0.5 - o.top as f32;
-                    let cov = rr_coverage(px, py, (o.right - o.left) as f32, (o.bottom - o.top) as f32, rad);
-                    if cov < 1.0 {
-                        let p = &mut pixels[(yy * w + xx) as usize];
-                        let scale = |v: u32| ((v as f32) * cov).round() as u32;
-                        *p = scale(*p & 0xff) | scale((*p >> 8) & 0xff) << 8 | scale((*p >> 16) & 0xff) << 16 | scale(*p >> 24) << 24;
-                    }
-                }
-            }
+        if let Some(pixels) = scaled_png(png, w, h) {
+            self.blend(d.left, d.top, w, h, &pixels, 255);
         }
-        self.blend(d.left, d.top, w, h, &pixels, alpha);
     }
 
     /// Clips drawing to `r` until `restore` (with the token returned).

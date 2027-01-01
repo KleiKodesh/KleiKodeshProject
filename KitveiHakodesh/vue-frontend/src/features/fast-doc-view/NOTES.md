@@ -410,6 +410,12 @@ Headers and footers (requirement for the Insert tab's header work): a page break
 after it, and each takes its header anew from its own number: odd / even, first page, page number, also when it is laid out only
 later. Different odd and even is a command (`w:evenAndOddHeaders`), together with `w:titlePg`, number starts and sections.
 
+## The caret in an empty paragraph (2027-01-01)
+
+It is put in the paragraph itself (`placeCaret`, notebookDomText.ts), as a click puts it. A text node without a letter, alone in a `<p>`, makes Chromium's up and down go over that
+paragraph (tried in bare Chromium: with it, rows 2 -> 4; without it, or with a `<br>` beside it, 2 -> 3). One was left behind in each empty paragraph the caret had been put in. Steps, continuous
+view: Enter, Enter, Up, Up, Down, a letter: it went into the paragraph before. Test: keys-in-turn, "arrows over blank paragraphs the caret was in".
+
 ## The caret beside a picture and the like (2026-12-28)
 
 A picture in the line, a symbol, a note's mark, a content control, ... has a place but no letter in the text the offsets count (FastDocView NOTES.md, "The caret beside what counts no text"). The drawing marks each

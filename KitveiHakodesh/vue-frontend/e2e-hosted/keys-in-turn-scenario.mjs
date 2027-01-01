@@ -53,6 +53,7 @@ const CASES = [
   { name: 'copy behind italic and an arrow, pasted', text: LINE, at: 1, keys: ['+>', '+>', 'Control+i', '>', '+>', 'Control+c', '>', 'Control+v'], right: ['שורהה אחת'], isBrowsersCopy: true },
   { name: 'cut behind bold, an arrow, pasted', text: LINE, at: 1, keys: ['+>', '+>', 'Control+b', 'Control+x', '>', 'Control+v'], right: ['שהור אחת'], isBrowsersCopy: true },
   { name: 'a word behind bold and an arrow', text: LINE, at: 1, keys: ['+>', 'Control+b', '>', 'ime:xy', 'z'], right: ['שוxyzרה אחת'] },
+  { name: 'arrows over blank paragraphs the caret was in', text: LINE, at: 8, keys: ['Enter', 'Enter', 'ArrowUp', 'ArrowUp', 'ArrowDown', 'x'], right: [LINE, 'x', ''] },
   { name: 'a word behind Enter', text: LINE, at: 4, keys: ['Enter', 'ime:xy', 'z'], right: ['שורה', 'xyz אחת'] },
   { name: 'a word, an arrow over a picture, a word', text: 'אבPSגד', at: 2, keys: ['ime:xy', '>', 'ime:zw'], right: ['אבxyPzwSגד'] },
   { name: 'a letter, an arrow over a picture, a letter', text: 'אבPSגד', at: 2, keys: ['x', '>', 'y'], right: ['אבxPySגד'] },
