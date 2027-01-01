@@ -126,9 +126,8 @@ between the two with no press or key (as in the table's row above) is lost, and 
 Ctrl+S (`save`), Save As (`saveAs`) and deleting a notebook (`remove`, useNotebookDocument.ts) wait for what waits in the OTHER windows of the same document too, as the file menu's Save does (`sendTyped`); a letter that cannot be
 sent fails the save. VS Code has one model for all its windows' editors.
 
-Open, older: a window that only reads the document in the Pages view does not show what is typed in another window or tab till it is saved (FastDocViewPage.vue makes `useFastDocViewPagedEditing`, which tells the pages of an
-edit, for an edited page alone; read in the continuous view it follows at once). Steps: open a .docx, Pages view, move its tab to a window of its own; open the same file in a tab, press edit, type a letter: the window keeps
-the old text. VS Code: one model, every editor of it follows.
+A window that only reads the document in the Pages view is told of every change as the continuous view is, and stays as it is over a save (`useFastDocViewPagedFollowing`; until 2027-01-01 it showed what was typed
+elsewhere only once it was saved). The breaks of pages laid out from text not saved are not kept as the file's (`isChanged`, FastDocViewPagedView.vue). VS Code: one model, every editor of it follows.
 
 Seen while this was made, not mended (2026-12-29 to 31): a letter typed over several paragraphs and the letters after it are two undo steps, one in VS Code (LibreOffice not read); the styles gallery keeps the old name of a
 style renamed, until the document is read again (useFastDocViewStyles.ts refreshes on a whole change only); behind an undo over five paragraphs a table's cells are marked for some 8 ms.
@@ -410,6 +409,14 @@ takes no room (`.paged-break-line`): the pages were laid out without it, and wha
 Headers and footers (requirement for the Insert tab's header work): a page break put in, removed or undone shifts the pages
 after it, and each takes its header anew from its own number: odd / even, first page, page number, also when it is laid out only
 later. Different odd and even is a command (`w:evenAndOddHeaders`), together with `w:titlePg`, number starts and sections.
+
+## The Pages view while the file is read again (2027-01-01)
+
+The pages stay, with the focus, the caret, the zoom and the scroll place (until then the whole view was taken out and made anew: the focus fell to the page's body, and keys pressed till the new pages stood went nowhere, untold).
+VS Code: modelService.ts `updateModel` changes the one model by `_computeEdits`, the editor stays. Here (`reopenCopy`, useFastDocViewDocument.ts): `spliceOfReread` tells what was put in or taken out from the rows near the
+reader, the same from the start first, then from the end; the held blocks and the pages move by it, and all else is read again in place: the pages shown now, the others when shown or idle, so the work goes by the screen.
+Where the change is above all those rows its place is not known: it is put right above them. Sections, headers, notes and pictures are read again too (`readAgain`, FastDocViewPagedView.vue). The text read stays at its height
+(`holdsReader`), also with the focus here, where VS Code's moves: our choice. The pages wait for the file's whole index. Only a document opened anew makes a new view (`documentsOpened`). Live: `pages-reread`, `file-changed-pages`.
 
 ## The caret in an empty paragraph (2027-01-01)
 

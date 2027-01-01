@@ -13,6 +13,8 @@ import { inWindowOfApp } from './windows-of-app.mjs'
 const textsOf = (name) => JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'i18n', 'locales', 'he', name), 'utf8'))
 const NOTEBOOKS = textsOf('notebooks.json'), SAVE_AS = textsOf('fastDocView.json').saveFile.saveAs
 const NOT_WRITTEN = NOTEBOOKS.changedMeanwhile, NOT_MADE = [NOT_WRITTEN, NOTEBOOKS.keysDropped.split(' | ')[0], ...[2, 3, 4, 5].map((count) => NOTEBOOKS.keysDropped.split(' | ')[1].replace('{count}', count))]
+/** A paragraph on its page. */
+const PAGED_ROWS = '.paged-page:not([data-retiring]) .paged-block[data-block]:visible', pagedRow = (at) => `.paged-page:not([data-retiring]) .paged-block[data-block="${at}"]:visible`
 const WAS = ['alfa', 'beta', 'gama one', 'delta two', 'same', 'same', 'zeta'], AT = 3
 /** `at`: the caret's paragraph and letters before it; `now`: the file after the other program; `right`: the file after Q and R; null: they are in no paragraph, and told. */
 /** What was done before, and the letters' time apart. `unsaved`: a letter typed in the first paragraph, not saved: asked at Ctrl+S, the file's version taken. */
@@ -31,7 +33,12 @@ const CASES = [
   { name: 'nothing changed in it, saved again', now: WAS, right: WAS.map((one) => one === 'delta two' ? 'delQRta two' : one) },
 ]
 
-export async function runFileChanged({ page, check, waitFor, root, log, connectAgain }) {
+/** `isPaged`: the rows of one caret in one window, in the Pages view; the other checks set their own views and run once, without it. */
+export async function runFileChanged({ page, check: checkNamed, waitFor, root, log, connectAgain, isPaged = false }) {
+  const IN_WINDOWS = /another window|window of its own|Ctrl\+S|Save As/
+  const check = (name, ...rest) => isPaged ? IN_WINDOWS.test(name) ? undefined : checkNamed(name.replace('file changed:', 'file changed, Pages view:'), ...rest) : checkNamed(name, ...rest)
+  const ROWS = isPaged ? PAGED_ROWS : '[data-index]:visible [data-fast-doc-view-text-root]', rowAt = (at) => isPaged ? pagedRow(at) : `[data-index="${at}"]:visible [data-fast-doc-view-text-root]`
+  await page.evaluate((isPaged) => { window.__isPaged = isPaged }, isPaged)
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
   const write = (file, texts) => writeDocxParts(file, {
     '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
@@ -52,7 +59,7 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
     await isDrawn()
     await waitFor('the messages of the check before gone', () => page.evaluate(() => { document.querySelector('.toast-text')?.click(); return !document.querySelector('.toast-text') }), 15_000)
     await page.evaluate(() => {
-      window.__fastDocViewTest.setPagesView(false)
+      window.__fastDocViewTest.setPagesView(window.__isPaged)
       window.__told = []
       // (a message put in place of another one: its text alone changes)
       window.__toldBy ??= new MutationObserver((records) => { for (const { type, target, addedNodes } of records) for (const node of type === 'characterData' ? [target] : addedNodes) {
@@ -61,15 +68,15 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
       } })
       window.__toldBy.observe(document.body, { childList: true, subtree: true, characterData: true })
     })
-    const roots = page.locator('[data-index]:visible [data-fast-doc-view-text-root]')
+    const roots = page.locator(ROWS)
     await waitFor('the rows', async () => (await roots.count()) >= WAS.length, 30_000)
     if (isUnsaved) {
-      await page.locator('[data-index="0"]:visible [data-fast-doc-view-text-root]').first().click({ position: { x: 3, y: 5 } })
+      await page.locator(rowAt(0)).first().click({ position: { x: 3, y: 5 } })
       await page.keyboard.press('Home')
       await page.keyboard.press('x')
       await waitFor('the letter in the edits', async () => (await state())?.editorIdle === true && !(await state()).unacknowledgedDraws, 20_000)
     }
-    await page.locator(`[data-index="${at}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 3, y: 5 } })
+    await page.locator(rowAt(at)).first().click({ position: { x: 3, y: 5 } })
     await page.keyboard.press('Home')
     for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
     if (isTakenBack) {      // (a letter and its undo: nothing to save, the steps are there)
@@ -121,10 +128,10 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
       await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
       await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
       await isDrawn()
-      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
-      const roots = page.locator('[data-index]:visible [data-fast-doc-view-text-root]')
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(window.__isPaged))
+      const roots = page.locator(ROWS)
       await waitFor('the rows', async () => (await roots.count()) >= WAS.length, 30_000)
-      await page.locator(`[data-index="${AT}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 3, y: 5 } })
+      await page.locator(rowAt(AT)).first().click({ position: { x: 3, y: 5 } })
       await page.keyboard.press('Home')
       for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
       await page.waitForTimeout(400)
@@ -163,13 +170,13 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
       await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
       await isDrawn()
       await page.evaluate(() => {
-        window.__fastDocViewTest.setPagesView(false)
+        window.__fastDocViewTest.setPagesView(window.__isPaged)
         window.__toldGone = []
         window.__toldGoneBy ??= new MutationObserver(() => { for (const one of document.querySelectorAll('.toast-text')) window.__toldGone.push(one.textContent.trim()) })
         window.__toldGoneBy.observe(document.body, { childList: true, subtree: true, characterData: true })
       })
-      await waitFor('the rows', async () => (await page.locator('[data-index]:visible [data-fast-doc-view-text-root]').count()) >= WAS.length, 30_000)
-      await page.locator(`[data-index="${AT}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 3, y: 5 } })
+      await waitFor('the rows', async () => (await page.locator(ROWS).count()) >= WAS.length, 30_000)
+      await page.locator(rowAt(AT)).first().click({ position: { x: 3, y: 5 } })
       await page.keyboard.press('Home')
       for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
       await page.waitForTimeout(400)
@@ -223,9 +230,9 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
         await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
         await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
         await isDrawn()
-        await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
-        await waitFor('the rows', async () => (await page.locator('[data-index]:visible [data-fast-doc-view-text-root]').count()) >= was.length, 30_000)
-        await page.locator(`[data-index="${AT}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 3, y: 5 } })
+        await page.evaluate(() => window.__fastDocViewTest.setPagesView(window.__isPaged))
+        await waitFor('the rows', async () => (await page.locator(ROWS).count()) >= was.length, 30_000)
+        await page.locator(rowAt(AT)).first().click({ position: { x: 3, y: 5 } })
         await page.keyboard.press('Home')
         for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
         await page.waitForTimeout(250)
@@ -259,13 +266,13 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
       await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
       await isDrawn()
       await page.evaluate(() => {
-        window.__fastDocViewTest.setPagesView(false)
+        window.__fastDocViewTest.setPagesView(window.__isPaged)
         window.__toldRefused = []
         window.__toldRefusedBy ??= new MutationObserver(() => { for (const one of document.querySelectorAll('.toast-text')) window.__toldRefused.push(one.textContent.trim()) })
         window.__toldRefusedBy.observe(document.body, { childList: true, subtree: true, characterData: true })
       })
-      await waitFor('the rows', async () => (await page.locator('[data-index]:visible [data-fast-doc-view-text-root]').count()) >= was.length, 30_000)
-      await page.locator(`[data-index="${at}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 3, y: 5 } })
+      await waitFor('the rows', async () => (await page.locator(ROWS).count()) >= was.length, 30_000)
+      await page.locator(rowAt(at)).first().click({ position: { x: 3, y: 5 } })
       await page.waitForTimeout(250)
       await page.evaluate(() => { window.__toldRefused = [] })
       write(file, changed(was))
@@ -301,14 +308,14 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
       await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
       await isDrawn()
       await page.evaluate(() => {
-        window.__fastDocViewTest.setPagesView(false)
+        window.__fastDocViewTest.setPagesView(window.__isPaged)
         window.__toldRefused = []
         window.__toldRefusedBy ??= new MutationObserver(() => { for (const one of document.querySelectorAll('.toast-text')) window.__toldRefused.push(one.textContent.trim()) })
         window.__toldRefusedBy.observe(document.body, { childList: true, subtree: true, characterData: true })
       })
       await waitFor('the messages before gone', () => page.evaluate(() => { document.querySelector('.toast-text')?.click(); window.__toldRefused = []; return !document.querySelector('.toast-text') }), 15_000)
-      await waitFor('the rows', async () => (await page.locator('[data-index]:visible [data-fast-doc-view-text-root]').count()) >= texts.length, 30_000)
-      await page.locator(`[data-index="${at}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 3, y: 5 } })
+      await waitFor('the rows', async () => (await page.locator(ROWS).count()) >= texts.length, 30_000)
+      await page.locator(rowAt(at)).first().click({ position: { x: 3, y: 5 } })
       await page.keyboard.press('Home')
       await page.waitForTimeout(300)
       write(file, now)
@@ -494,17 +501,17 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
     }
   }, 90_000)
 
-  for (const isTakenBack of [false, true]) await check(`file changed: read in a window of its own, edited in a tab${isTakenBack ? ', a letter taken back before' : ''}: both follow, and our own save is no such change`, async () => {
-    const file = path.join(root, `file-changed-two-${isTakenBack}.docx`)
+  for (const isPaged of [false, true]) for (const isTakenBack of [false, true]) await check(`file changed: read in a window of its own${isPaged ? ' in the Pages view' : ''}, edited in a tab${isTakenBack ? ', a letter taken back before' : ''}: both follow, and our own save is no such change`, async () => {
+    const file = path.join(root, `file-changed-two-${isPaged}-${isTakenBack}.docx`)
     write(file, WAS)
     const open = () => page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); return window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p, windowKey: '' }).id }, file)
     const rowsOf = (where) => where.evaluate(() => [...document.querySelectorAll('[data-index] .fast-doc-view-block-text, .paged-page:not([data-retiring]) .paged-block[data-block]')].filter((one) => one.offsetParent !== null).map((one) => one.textContent.replace(/\u200b/g, '').trim()))
     const reads = await open()
     await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000)
-    await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), false)      // (read in the Pages view it does not follow letters till they are saved: NOTES.md, open)
+    await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), isPaged)
     await page.waitForTimeout(700)
     await page.evaluate((id) => { window.__khTest.tabStore.moveTabToWindow(id, null) }, reads)
-    await inWindowOfApp({ connectAgain, waitFor }, 'the reader\'s window', `() => document.title.includes('two-${isTakenBack}') && !!document.querySelector('.fast-doc-view-block-text, .paged-block')`, async (other) => {
+    await inWindowOfApp({ connectAgain, waitFor }, 'the reader\'s window', `() => document.title.includes('two-${isPaged}-${isTakenBack}') && !!document.querySelector('.fast-doc-view-block-text, .paged-block')`, async (other) => {
       await open()
       await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
       await waitFor('its text to edit', async () => (await state())?.isIndexComplete && (await state()).editorIdle === true, 60_000)

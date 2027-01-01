@@ -115,6 +115,7 @@ import { documentRefusal, editRefusalReason, isNotRead, isStopped } from './fast
 import { editorInlineCompletionTarget, noteInlineCompletionTarget, useFastDocViewInlineCompletion } from './useFastDocViewInlineCompletion'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
+import { useFastDocViewPagedFollowing } from './useFastDocViewPagedFollowing'
 
 const props = defineProps<{
   /** Editing mode (a notebook): the session's file, its blocks drawn editable (fastDocViewEditing). Absent: a reader tab. */
@@ -157,6 +158,7 @@ const fastDocument = useFastDocViewDocument({
   api: fastDocViewApi,
   // editing mode: the copy's owner brings a lost copy back; a block with typing not sent, or a format not in the file yet, keeps its drawing
   recoverCopy: props.editing ? (documentId) => props.editing!.recoverCopy(documentId) : undefined,
+  needsWholeIndex: () => pagesView.value && !!pagedView.value,
   readerBlock: () => (pagesView.value ? pagedView.value?.topBlock() : renderedRange.value.end) ?? 0,
   hostWindow: () => hostWindow,
   isBlockHeld: (index) => !!editor && (editor.isBlockHeld(index) || editor.isFormatAhead(index)),
@@ -197,6 +199,7 @@ const pagedEditing = props.editing ? useFastDocViewPagedEditing({
   onBlocksChanged: fastDocument.onBlocksChanged,
   isFileBehind: () => fastDocument.unacknowledgedDraws() > 0,
 }) : null
+if (!props.editing) useFastDocViewPagedFollowing({ pages: () => pagesView.value ? pagedView.value : null, onBlocksChanged: fastDocument.onBlocksChanged })
 if (props.editing) {
   editor = useFastDocViewEditor({
     session: props.editing,
@@ -383,12 +386,8 @@ watch(() => `${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`, (
   initialIndex.value = pagedView.value?.topBlock() ?? initialIndex.value
   initialPagedAnchor.value = null
 }, { flush: 'pre' })
-/** The file opened again remounts it too: at the very place it was. */
-watch(fastDocument.openedTimes, () => {
-  if (!pagesView.value || !pagedView.value || !pagedAnchor) return
-  initialIndex.value = pagedAnchor.block
-  initialPagedAnchor.value = pagedAnchor
-}, { flush: 'sync' })
+/** A file read again: the pages stay, their blocks are told as an edit's are, and what else they are laid out by is read again. */
+watch(fastDocument.openedTimes, () => { pagedView.value?.readAgain() }, { flush: 'sync' })      // (before its blocks are told: the text read is held from then on)
 /** The place last told by the Pages view shown. */
 let pagedAnchor: { block: number; offset: number; delta: number } | null = null
 /** The pages' exact reading position is the tab's (its block is the continuous view's too: that view opens there). */
@@ -1766,6 +1765,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         asksUnderWay: fastDocument.asksUnderWay(),
       }
     },
+    /** Resolves once the edits asked for by now are made, or have failed. */
+    editsSettled: () => props.editing?.settled() ?? Promise.resolve(),
     /** Saves the TOC's per-file state (search, expanded headings, scroll) as closing the panel does. */
     saveTocState,
     scrollToBlock: (index: number) => pagesView.value ? jumpInPages(index) : jumpInText(index),
@@ -2825,7 +2826,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
         <FastDocViewPagedView
           v-else-if="pagesView && fastDocument.summary.value"
           ref="pagedView"
-          :key="`${pagedEditing ? fastDocument.openedTimes.value : fastDocument.summary.value.documentId}|${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`"
+          :key="`${fastDocument.documentsOpened.value}|${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`"
           :api="fastDocViewApi"
           :read-blocks="fastDocument.readBlocks"
           :read-notes="fastNotes.readNotes"

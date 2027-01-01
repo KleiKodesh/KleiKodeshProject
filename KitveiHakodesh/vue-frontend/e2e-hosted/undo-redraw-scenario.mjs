@@ -533,6 +533,9 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
       for (const isAfter of [false, true]) {
         await first()
         await takeOut(top + 1 - moved)
+        // (in the file, and read back: on a machine whose disk took 3 s a read late for the paragraph before was taken for the undo's, and the gate closed with both still to come)
+        await page.evaluate(() => window.__fastDocViewTest.editsSettled())
+        await waitFor('the rows read back', async () => (await state())?.asksUnderWay === 0, 30_000, 20)
         await holdRows(true)
         try {
           await page.keyboard.press('Control+z')

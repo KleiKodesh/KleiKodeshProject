@@ -92,13 +92,17 @@ const MAX_PER_CALL = 100
 const settingsStore = useSettingsStore()
 /** The clean-text and divine-name settings change line lengths: each combination keeps its own saved page breaks. */
 const textKey = (key: string) => `${key}|${settingsStore.cleanTextFlags}|${settingsStore.censorCacheKey}`
+/** Another view changed the text since the pages opened: their breaks are not the file's, and not kept as its. */
+let isChanged = false
 // editing: the pages change with the text, so no page index is saved or loaded
 const layoutStore: PagedLayoutStore | undefined = !props.editable && props.api.pagedLayout && props.api.savePagedLayout
-  ? { load: key => props.api.pagedLayout!(documentId(), textKey(key)), save: (key, data) => props.api.savePagedLayout!(documentId(), textKey(key), data) }
+  ? { load: key => props.api.pagedLayout!(documentId(), textKey(key)), save: async (key, data) => { if (!isChanged) await props.api.savePagedLayout!(documentId(), textKey(key), data) } }
   : undefined
 
 // ── Pictures: the pages keep their HTML (measured once), so each picture keeps its source while the view is open ──
 const pictureSources = new Map<string, Promise<string | null>>()
+/** Those of a file read again since: shown till their blocks are drawn anew. */
+const oldPictures: Promise<string | null>[] = []
 const PICTURE_PATTERN = new RegExp(`${FAST_DOC_VIEW_PICTURE_ATTRIBUTE}="([^"]*)"`, 'g')
 const decodeAttribute = (value: string) => value.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 const encodeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
@@ -324,7 +328,7 @@ watch(() => [props.summary.knownBlockCount, props.summary.isIndexComplete] as co
 onBeforeUnmount(() => {
   if (editRefresh !== null) clearTimeout(editRefresh)
   // the pictures' object URLs end with the view
-  for (const request of pictureSources.values()) void request.then(url => { if (url?.startsWith('blob:')) URL.revokeObjectURL(url) })
+  for (const request of [...oldPictures, ...pictureSources.values()]) void request.then(url => { if (url?.startsWith('blob:')) URL.revokeObjectURL(url) })
   pictureSources.clear()
 })
 
@@ -367,7 +371,25 @@ function headersChanged(stories: readonly number[] | null, othersShown: boolean)
   }).catch(logged('FastDocViewPagedView: headers changed'))
 }
 
+/** The text read stays at its height while the pages above it are laid out anew, from a file read again till the next edit here. */
+let holdsReader = false
+/** The file was read again: its sections, headers, notes and pictures may be others. (Its blocks are told by themselves: blocksChanged, blocksRefetched.) */
+async function readAgain(): Promise<void> {
+  isChanged = true
+  holdsReader = true
+  for (const request of pictureSources.values()) oldPictures.push(request)
+  pictureSources.clear()
+  if (!source) return
+  await nextTick()      // (told in the moment the file is taken: the new count reaches this view with its next draw)
+  await source.refresh(true)
+  void headersChanged(null, true)
+  await afterNotes(() => notesChanged('list'))
+  // (laid out before the new sections were known)
+  await host.value?.blocksRefetched(0, source.knownBlockCount() - 1)
+}
+
 defineExpose({
+  readAgain: () => { readAgain().catch(logged('FastDocViewPagedView: the file read again')) },
   /** The headers and footers changed, no block did: those whose text did (null: any may have), and whether the sections may show others. */
   headersChanged,
   /** Resolves once the headers and footers changed until now are drawn. */
@@ -390,11 +412,18 @@ defineExpose({
   /** Blocks [first, last] read again, the count unchanged: the shown pages laid out again now, the others when shown. */
   blocksRefetched: (first: number, last: number) => host.value?.blocksRefetched(first, last) ?? Promise.resolve(),
   /** The browser changed the drawn block `node` is in (typing): it is drawn anew with its page. */
-  typedInto: (node: Node) => host.value?.typedInto(node),
+  typedInto: (node: Node) => {
+    holdsReader = false
+    host.value?.typedInto(node)
+  },
   /** Blocks changed in place, the count kept ([first, last] pairs): only those laid out again, the shown pages now, the rest when idle. */
-  blocksChangedInPlace: (pairs: readonly number[], reach: PagedEditReach) => host.value?.blocksChangedInPlace(pairs, reach) ?? Promise.resolve(),
+  blocksChangedInPlace: (pairs: readonly number[], reach: PagedEditReach) => {
+    isChanged = true
+    return host.value?.blocksChangedInPlace(pairs, reach) ?? Promise.resolve()
+  },
   /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. `reach`: what else reads otherwise. */
   blocksChanged: (first: number, oldLast: number, newLast: number, reach: PagedEditReach, keep: HTMLElement | null = null, drawnHtml?: string) => {
+    isChanged = true
     source?.renumber(first, oldLast, newLast)
     return host.value?.blocksChanged(first, oldLast, newLast, reach, keep, drawnHtml) ?? Promise.resolve()
   },
@@ -424,6 +453,7 @@ defineExpose({
     :read-aloud-word="readAloudWord"
     :editable="editable"
     :is-edited-elsewhere="isEditedElsewhere"
+    :holds-reader="() => holdsReader"
     :page-filled="pageFilled"
     :before-page-filled="beforePageFilled"
     :row-drawn="rowDrawn"
