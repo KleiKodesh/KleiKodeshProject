@@ -23,6 +23,7 @@
  * the user chooses: keep this version (saved over the file) or take the file's (the edits dropped). A save while Word
  * holds the file without sharing is tried again every few seconds; undo goes on across saves.
  */
+import { ServiceUnavailableError } from '@/webview-host/serviceAvailability'
 import { computed, ref, shallowReactive, shallowRef, type Ref } from 'vue'
 import type { PagedEditReach } from '@fast-doc-view-paged'
 import { useDebounceFn } from '@vueuse/core'
@@ -73,6 +74,8 @@ export class NotebookNotDeleted extends Error {}
 const SAVE_AFTER_MS = 2000
 /** The editor has sent what was typed by then (its own wait is at most 500 ms). */
 const TYPING_SENT_AFTER_MS = 1000
+/** An edit that found no service is asked for again after this (each try goes on for some 1.5 s itself: serviceClient.ts postRpc). */
+const ASKED_AGAIN_AFTER_MS = 500
 /** A save Word's lock refused is tried again after this. */
 const SAVE_RETRY_AFTER_MS = 3000
 /** Typing has the paragraphs' lengths read again after this many characters (they are the scroll bar's weights). */
@@ -320,7 +323,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (!isHeldUnsaved.value) {
       isHeldUnsaved.value = true
       const key = keyOf(location)
-      useBookViewStore().registerDocumentGuard(`notebook\n${key}`, { key, title: location.title, hasUnsavedChanges: () => isHeldUnsaved.value, pendingSave: afterPendingSave, savesByItself, save: async () => await saveHeld() !== false, discard, revert: takeBack })
+      useBookViewStore().registerDocumentGuard(`notebook\n${key}`, { key, title: location.title, hasUnsavedChanges: () => isHeldUnsaved.value, pendingSave: afterPendingSave, savesByItself, save: () => withoutWaiting(async () => await saveHeld() !== false), discard, revert: takeBack })
     }
     saveAgainLater()
   }
@@ -380,11 +383,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   }
   /** For a close: the save running now over, and what waits in the editors in the document too, so `hasUnsaved` is exact. Null: no save runs and nothing waits. */
   function afterPendingSave(): Promise<void> | null {
-    if (!pendingSave && ![...views].some((view) => view.isBusy?.())) return null
     const lost = editsLost
-    return Promise.resolve(pendingSave).then(sendTyped)
+    if (!pendingSave && editsWaiting.value === 0 && ![...views].some((view) => view.isBusy?.())) return null
+    return withoutWaiting(() => Promise.resolve(pendingSave).then(sendTyped)
       .catch((error) => console.error('[notebooks] sending the typing before a close failed', error))
-      .then(() => enqueue(async () => { if (editsLost !== lost) throw new Error('What was typed could not be put in the document.') }))
+      .then(() => enqueue(async () => { if (editsLost !== lost) throw new Error('What was typed could not be put in the document.') })))
   }
 
   /** The last save asked for, until it is over, however it ends (the edit queue runs them one after the other): closing its tab waits for it before it asks. */
@@ -669,6 +672,37 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         if (isAsItWas) return { value: await call(summary.value!.documentId), reopened: false }
       } else throw error
       return { value: await call(summary.value!.documentId), reopened: true }
+    }
+  }
+
+  /** The edit that waits for the service now: asks again at once. */
+  let askAgainNow: (() => void) | null = null
+  /** The closes under way: while there is one, an edit that finds no service fails as it did, and is told. */
+  let closesAsked = 0
+  /**
+   * An edit, asked for again for as long as the service is away: its letters stay drawn, what comes after it waits in the queue, and the app's banner tells that the service is away (serviceAvailability.ts). VS Code keeps
+   * what the other side had not acknowledged and sends it again once it is there, for 3 hours (ipc.net.ts PersistentProtocol, ProtocolConstants.ReconnectionGraceTime); here as long as the document is open.
+   */
+  async function whenServiceIsBack<T>(call: () => Promise<T>): Promise<T> {
+    for (;;) {
+      try {
+        return await call()
+      } catch (error) {
+        if (!(error instanceof ServiceUnavailableError) || closesAsked > 0) throw error
+        await new Promise<void>((resolve) => { askAgainNow = resolve; setTimeout(resolve, ASKED_AGAIN_AFTER_MS) })
+        askAgainNow = null
+        if (closesAsked > 0) throw error
+      }
+    }
+  }
+  /** For a close, which would wait for ever: what waits for the service fails now, and so does what finds none until `work` is over. */
+  async function withoutWaiting<T>(work: () => Promise<T>): Promise<T> {
+    closesAsked++
+    askAgainNow?.()
+    try {
+      return await work()
+    } finally {
+      closesAsked--
     }
   }
 
@@ -995,7 +1029,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const place = waited?.place, lastBehind = 'block' in action ? last - action.block : 0
     /** Its place found in a file opened since it was given; the edit as it was to be made on the file before. */
     let givenBefore: FastDocViewEditAction | null = null
-    const { value: result, reopened } = await onOpenCopy(async (id) => {
+    const { value: result, reopened } = await whenServiceIsBack(() => onOpenCopy(async (id) => {
       if (atTurn && isTried) given = action = editAtTurn(atTurn)
       isTried = true
       if (waited && place && place.opens !== opens) {
@@ -1008,7 +1042,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       // drawn here already, or with more drawn after it (its numbers are not the file's): nothing to bring
       const shown = drawn || view.ahead > 0 ? null : view.shownRange?.()
       return shown ? fastDocViewEdit(id, action, shown) : fastDocViewEdit(id, action)
-    }).catch(async (error: unknown) => {
+    })).catch(async (error: unknown) => {
       if (error instanceof FastDocViewPlaceChanged) view.placeLost?.()
       if (EDIT_TRAIL_ON && 'block' in action) {
         const { block } = action

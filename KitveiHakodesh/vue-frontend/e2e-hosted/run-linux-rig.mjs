@@ -210,14 +210,16 @@ function writeReply(number, reply) {
 
 /**
  * As ServiceRpcRelay.cs: the body goes to the service untouched, its answer comes back untouched. A service that is not there, or goes in the middle of it: another one is waited for, up to 20 s, and the call sent
- * once more (KitveiHakodeshServiceSelfStartingChannel.cs CallAsync -> KitveiHakodeshServiceLauncher.EnsureRunningAsync, StartupTimeout); then the page is told.
+ * once more (KitveiHakodeshServiceSelfStartingChannel.cs CallAsync -> KitveiHakodeshServiceLauncher.EnsureRunningAsync, StartupTimeout); then the page is told that the start failed, and for 10 s each call at once
+ * (StartFailureMemory).
  */
+let startFailedAt = -Infinity
 function answerService(request, response) {
   const { pathname, searchParams } = new URL(request.url, `http://${SERVICE}`)
   if (request.method === 'OPTIONS') { response.writeHead(204, CORS); response.end(); return }
   if (pathname === '/replies') { response.writeHead(200, CORS); response.flushHeaders(); replies = response; return }
   if (pathname !== '/rpc') { request.resume(); response.writeHead(202, CORS); response.end(); return }      // a stream: no answer here (above)
-  const unavailable = (why) => { response.writeHead(503, { ...CORS, 'X-KHS-Unavailable': 'NotRunning' }); response.end(String(why)) }
+  const unavailable = (why, reason = 'NotRunning') => { response.writeHead(503, { ...CORS, 'X-KHS-Unavailable': reason }); response.end(String(why)) }
   const parts = []
   request.on('data', (part) => parts.push(part)).on('end', () => {
     const body = Buffer.concat(parts)
@@ -225,8 +227,9 @@ function answerService(request, response) {
     const gone = async (asked, why) => {
       if (isAgain) { unavailable(why); return }
       isAgain = true
+      if (Date.now() - startFailedAt < 10_000) { unavailable(why, 'StartFailed'); return }
       for (const end = Date.now() + 20_000; (!service || service === asked) && Date.now() < end;) await new Promise((go) => setTimeout(go, 20))
-      if (!service || service === asked) unavailable(why)
+      if (!service || service === asked) { startFailedAt = Date.now(); unavailable(why, 'StartFailed') }
       else send()
     }
     const send = () => {

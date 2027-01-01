@@ -34,7 +34,8 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
     'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${texts.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`,
   })
   write(file, CASES.map((_, i) => textOf(i)))
-  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
+  // (it goes by itself once a call is answered, and may come back: neither is waited for)
+  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click({ timeout: 2000 }).catch(() => {}), { noWaitAfter: true })
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const shown = (block) => page.evaluate((block) => document.querySelector(`[data-index="${block}"] [data-fast-doc-view-text-root]`)?.textContent ?? '', block)
   const saved = () => readDocx(file).paragraphs
@@ -155,6 +156,54 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
     if (JSON.stringify(paragraphs) !== JSON.stringify(right) || JSON.stringify(seen) !== JSON.stringify(right) || told.length > 0) throw new Error(`wanted ${JSON.stringify(right)}, the page ${JSON.stringify(seen)}, the file ${JSON.stringify(paragraphs)}, told ${JSON.stringify(told)}`)
     if (isBold && !/<w:b\/>/.test(documentXml)) throw new Error('not bold')
     return 'made once'
+  }, 120_000)
+  // longer than the app waits for it (20 s)
+  const rows = () => page.locator('[data-index]:visible [data-fast-doc-view-text-root]').allTextContents()
+  const caretInTwo = async (name) => {
+    const file = path.join(root, name)
+    write(file, ['one', 'two', 'three'])
+    await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+    await waitFor('its text to edit', async () => { const now = await state(); return now?.isIndexComplete && now.editorIdle === true }, 60_000)
+    await page.evaluate(() => { window.__fastDocViewTest.setPagesView(false); window.__told = [] })
+    await waitFor('the rows', async () => (await rows()).length >= 3, 30_000)
+    await page.locator('[data-index="1"]:visible [data-fast-doc-view-text-root]').first().click({ position: { x: 3, y: 5 } })
+    await page.keyboard.press('End')
+    await page.waitForTimeout(300)
+    return file
+  }
+  const typeFive = async () => { for (const key of ['Q', 'R', 'Enter', 'S', 'T']) { await page.keyboard.press(key); await page.waitForTimeout(40) } }
+  await check('service dies: away for 25 s: what was typed meanwhile stays, and is made once it is back', async () => {
+    const file = await caretInTwo('service-dies-long.docx')
+    const right = JSON.stringify(['one', 'twoQR', 'ST', 'three'])
+    let during = ''
+    await serviceDies(async () => {
+      await typeFive()
+      await page.waitForTimeout(25_000)
+      during = JSON.stringify(await rows())
+    })
+    await waitFor('the edits made', async () => { const now = await state(); return now?.editorIdle === true && !now.editorPendingInputs && !now.unacknowledgedDraws }, 60_000)
+    const after = JSON.stringify(await rows()), told = await page.evaluate(() => window.__told)
+    await page.keyboard.press('Control+s')
+    await waitFor('the save', async () => (await state())?.isSaved === true, 20_000)
+    const inFile = JSON.stringify(readDocx(file).paragraphs)
+    if (during !== right || after !== right || inFile !== right || told.length) throw new Error(`wanted ${right}, while it was away ${during}, after ${after}, the file ${inFile}, told ${JSON.stringify(told)}`)
+    return 'made once'
+  }, 120_000)
+  // a close does not wait for a service that may never come: what could not be put in the document is told, the tab stays open
+  await check('service dies: a tab closed while it is away for long tells what is lost, and does not hang', async () => {
+    await caretInTwo('service-dies-close.docx')
+    let toldAfter = 0
+    await serviceDies(async () => {
+      await typeFive()
+      await page.waitForTimeout(22_000)
+      if ((await page.evaluate(() => window.__told)).length) throw new Error('told before the close')
+      const from = Date.now()
+      await page.evaluate(() => { const { tabStore } = window.__khTest; tabStore.closeTab(tabStore.activeTabId) })
+      await waitFor('the lost edits told', () => page.evaluate(() => window.__told.length > 0), 15_000)
+      toldAfter = Date.now() - from
+    })
+    return `told after ${toldAfter} ms: ${JSON.stringify(await page.evaluate(() => window.__told))}, open: ${await page.evaluate(() => window.__khTest.tabStore.tabs.some((tab) => tab.title === 'service-dies-close.docx'))}`
   }, 120_000)
   // 26 keys, letters, Enters and Backspaces by chance, the service ended at a random moment among them and away for a while: all of it stands, and undo and redo go back and forth over it
   const ROUNDS = Number(process.env.SERVICE_DIES_ROUNDS || 20), FROM = Number(process.env.SERVICE_DIES_FROM || 0)

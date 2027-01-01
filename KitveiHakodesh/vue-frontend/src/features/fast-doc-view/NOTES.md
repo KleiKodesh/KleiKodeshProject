@@ -133,6 +133,11 @@ the old text. VS Code: one model, every editor of it follows.
 Seen while this was made, not mended (2026-12-29 to 31): a letter typed over several paragraphs and the letters after it are two undo steps, one in VS Code (LibreOffice not read); the styles gallery keeps the old name of a
 style renamed, until the document is read again (useFastDocViewStyles.ts refreshes on a whole change only); behind an undo over five paragraphs a table's cells are marked for some 8 ms.
 
+The service away for longer than a call waits for it (2027-01-01): an edit that finds no service is asked for again every half second (`whenServiceIsBack`, useNotebookDocument.ts); its letters stay drawn, what is typed after
+it waits behind it, and the app's own banner tells that the service is away. VS Code keeps what the other side did not acknowledge and sends it again when it is there, for 3 hours (ipc.net.ts PersistentProtocol, `endAcceptReconnection`,
+`ProtocolConstants.ReconnectionGraceTime`). Before, the letters were taken back after the first call. A close does not wait for it: what waits fails then, and is told as any edit that failed (`withoutWaiting`).
+Limit: "try again" in the banner loads the whole page again (serviceAvailability.ts `retryService`), and what waits goes with it; App.vue's `beforeunload` has the browser ask first.
+
 Work: a command that waits is one queued input; a step over a picture reads the caret's one paragraph (`thingsAt`), what changed in it since it was drawn worked out once (`MovedInText`). Nothing follows the document's size.
 Tests: live `keys-in-turn` (each case slowly, held back and 0-30 ms apart, both views), `file-changed`, `service-dies` (Linux rig alone).
 
